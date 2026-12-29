@@ -1,6 +1,6 @@
 """Local world runtime. One event-loop owner per character, a snapshot per viewer."""
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import count
@@ -297,6 +297,8 @@ class Player:
     festival_stamp: tuple = field(default=(), repr=False)
     # Last instance to project space_data.fuben_info on this connection.
     dungeon_panel: bytes | None = None
+    arrival_actions: dict[tuple[str, bytes, int, str], Callable[[], Awaitable[None]]] = field(
+        default_factory=dict, repr=False)
 
     @property
     def actor(self):
@@ -370,6 +372,8 @@ class World:
                                                 immediate=True), name='festival-refresh')
             group.create_task(self.app.periodic('wars', interval, lambda: wars.tick(self, time.time()),
                                                 immediate=True), name='guild-war-tick')
+            group.create_task(self.app.periodic('guild-sit', interval, lambda: guild_sit.expire(self),
+                                                immediate=True), name='guild-sit-tick')
             group.create_task(self.app.periodic('bounty-jail', interval,
                                                 lambda: b2_xingdang_jail.tick(self, time.time()),
                                                 immediate=True), name='bounty-jail-tick')
@@ -783,7 +787,8 @@ class World:
             # later would call the two-argument scene listener with just old.
             props.props.extend(assignments({'reverse_aggro_table': {}, 'space_data': {}}))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
-        player = Player(session, view, travel, combat=combat)
+        # Match the instance sent by PlayerAvatar.enter, including when a visitor returns home.
+        player = Player(session, view, travel, combat=combat, space_id=self.app.space.id)
         if self.app.config.catalog_items:
             player.festival_stamp = festival_view['_stamp']
             if restored['base'].get('dead_client_info'):
@@ -873,6 +878,15 @@ class World:
         login_revision = player.actor.properties.revision
         player.task = asyncio.create_task(self._watch(player, login_revision), name=f'world-view-{key}')
 
+    def _avatars(self, scene_id, viewer, simulator=None):
+        if not self.app.config.share_avatars:
+            return {}
+        space_id = getattr(viewer, 'space_id', None)
+        return {key: p.actor for key, p in self.players.items()
+                if not p.pending and p.actor.body.spaceno == scene_id
+                and (viewer is None or getattr(p, 'space_id', None) == space_id)
+                and (simulator is not False or not p.actor.properties.has_root('wardrobe'))}
+
     def candidates(self, scene_id=None, *, simulator=None, viewer=None, radius=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
         if self.app.config.catalog_items:
@@ -886,13 +900,10 @@ class World:
             if scene_id == wars.CAVE_SPACE:
                 return {}
             if scene_id == wars.FORCE_SPACE:
-                if not viewer or not viewer.space_id:
+                if not getattr(viewer, 'space_id', None):
                     return {}
                 actors = wars.force_candidates(self, viewer)
-                if self.app.config.share_avatars:
-                    actors.update({key: p.actor for key, p in self.players.items()
-                                   if not p.pending and p.actor.body.spaceno == scene_id
-                                   and p.space_id == viewer.space_id})
+                actors.update(self._avatars(scene_id, viewer))
                 return actors
             # The ordinary duel can use the same map as the fair mode.
             if pvp.battle_for(self, viewer) or scene_id not in lunjian.arenas(self.tw):
@@ -902,11 +913,9 @@ class World:
             if scene_id in lunjian.arenas(self.tw):
                 return (lunjian_battle.candidates_for(self, viewer) or {}) if viewer else {}
             if scene_id == self.tw.get('guild_sit_config', 588)['map_id']:
-                if viewer is None or not viewer.space_id:
+                if not getattr(viewer, 'space_id', None):
                     return {}
-                members = {key: p.actor for key, p in self.players.items()
-                           if not p.pending and p.actor.body.spaceno == scene_id
-                           and p.space_id == viewer.space_id and self.app.config.share_avatars}
+                members = self._avatars(scene_id, viewer)
                 members = p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
                 return members | guild.steward_candidates(self, viewer)
             if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
@@ -947,10 +956,7 @@ class World:
                 result.update((g, a) for g, a in residents.items() if a.placement not in owned)
         if self.monsters:
             result.update(public_candidates(self.monsters, scene_id, viewer))
-        if self.app.config.share_avatars:
-            result.update({key: p.actor for key, p in self.players.items()
-                           if not p.pending and p.actor.body.spaceno == scene_id
-                           and (simulator is not False or not p.actor.properties.has_root('wardrobe'))})
+        result.update(self._avatars(scene_id, viewer, simulator))
         return result
 
     async def flush_owner(self, player):
@@ -1020,8 +1026,6 @@ class World:
                     await pvp.recover_locked(self, player)
                 await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
-                if self.app.config.catalog_items and guild_sit.hall(self).seats:
-                    await guild_sit.expire(self)
                 async with player.lock, asyncio.timeout(5):
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
@@ -1091,6 +1095,7 @@ class World:
         if player is None or player.session is not session:
             return
         del self.players[session.entity.guid]
+        player.arrival_actions.clear()
         failures = []
 
         @contextmanager

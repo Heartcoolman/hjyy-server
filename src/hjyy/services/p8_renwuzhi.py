@@ -90,7 +90,6 @@ import math
 import random
 import time
 
-from hjyy.protocol.entity_id import new_id
 from hjyy.services import day_play, money_exchange
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -2084,9 +2083,7 @@ async def _enter(world, player, target):
     if scene == player.actor.body.spaceno:
         await world.transform_locked(player, xyz, yaw, source='chapter')
         return
-    private = world.tw.get('scene_info', scene).get('is_persona')
-    await world.visits.story_transfer(player, scene, xyz, yaw, 'persona',
-                                      space_id=world.app.codec.wire(new_id()) if private else None)
+    await world.visits.story_transfer(player, scene, xyz, yaw, 'persona')
 
 
 def _entry_target(tw, row):
@@ -2295,7 +2292,8 @@ async def travel(session, name, args):
     """Intercept only the active story's map or its TW exit, or an owned training exit."""
     if name not in ('apply_enter_space', 'apply_exit_space', 'apply_quit_space'):
         return False
-    from . import b3_collect_look, chapter, story_engine, visits
+    from hjyy.entities.avatar_members.imp_instance import normalize_control
+    from . import b3_collect_look, chapter, visits
     world = session.app.world
     player = getattr(world, 'players', {}).get(session.entity.guid)
     if not player or player.session is not session:
@@ -2321,21 +2319,15 @@ async def travel(session, name, args):
                 return await b3_collect_look.exit_training(world, player)
             return False
         dest, instance, control = args
-        # renwuzhi_task_service:180,203 sends (space, ''). imp_space:321–332
-        # appends exactly these two true flags (wire ivalue). No client pose
-        # or private instance id is accepted for persona travel.
-        if instance not in ('', b'') or type(control) is not dict:
-            return False
-        if control and (control.keys() != {'call_from_client', 'not_has_map_change'}
-                        or any(type(v) not in (int, bool) or v != 1 for v in control.values())):
+        # renwuzhi_task_service:180,203 sends (space, ''). The common flags
+        # grant no authority to supply a pose or a private instance id.
+        if instance not in ('', b'') or normalize_control(control) is None:
             return False
         info = tw.rows['scene_info'].get(scene, {})
-        if info.get('is_persona') and dest == info.get('out_space_no_online', 5):
-            target = story_engine.transfer_target(tw, {}, dest)
-            if target:
-                if info.get('out_point'):
-                    target = dest, info['out_point'], target[2]
-                await _enter(world, player, target)
+        if info.get('is_persona') and dest == (info.get('out_space_no_online') or visits.DEFAULT_RETURN_SCENE):
+            yaw = tw.rows['scene_info'].get(dest, {}).get('orientation')
+            target = world.visits.return_point(player, (dest, info.get('out_point'), yaw))
+            await _enter(world, player, target)
             return True
         active = _instances(tw, player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER))
         if not active:

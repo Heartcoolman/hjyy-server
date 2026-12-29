@@ -286,13 +286,33 @@ class Manager:
         if self.replies.get(pid):
             await self.deliver(player)
 
-    async def request(self, session, name, args):
+    def request_player(self, session, *, pending_dummy=False):
+        """Only a room owner may queue a start or leave before landing."""
         pid = session.entity.wire_id
         player = self.book.active(pid)
-        if not player or player.session is not session:
+        if player is not None:
+            return player if player.session is session else None
+        if pending_dummy and (connection := self.book.connections.get(pid)):
+            player = connection.player
+            if (player.session is session and session.state == 'IN_GAME' and player.pending
+                    and session.char is not None
+                    and pid_of(player) == pid and player.actor.body.id == session.char.id
+                    and session.app.space.occupants.get(session.char.id) is session.char
+                    and self.world.players.get(player.actor.guid) is player
+                    and self.dummy.instance_for_player(player) is not None):
+                return player
+
+    async def request(self, session, name, args):
+        pid = session.entity.wire_id
+        start = name == 'rpc_dummy_stat_start'
+        player = self.request_player(session, pending_dummy=start)
+        if player is None:
             return
         async with player.lock:
-            if self.book.active(pid) is not player or player.session is not session:
+            if self.request_player(session, pending_dummy=start) is not player:
+                return
+            if start and player.pending:
+                self.dummy.defer_start(player, args)
                 return
             self._expire()
             if name in CALLS:
