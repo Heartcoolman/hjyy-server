@@ -11,7 +11,7 @@ from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.prop_codec import decode_args, encode_args
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (consumables, day_play, equipment, forces_panel, growth,
-                           item_settings, mail, recovery, stacks)
+                           item_settings, mail, recovery, stacks, title)
 from hjyy.services.combat import Combat
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, TaskItems, item_entries
 from hjyy.services.tw_data import TwData
@@ -169,7 +169,8 @@ class ItemPlans(unittest.TestCase):
         return state
 
     def test_locked_rows_map_to_the_four_kinds(self):
-        cases = {3390764: 'title', 371097: 'emotion', 3105167: 'chat_custom',
+        self.assertTrue(title.is_title_item(self.tw.get('stuff_items', 3390764)))
+        cases = {3390764: None, 371097: 'emotion', 3105167: 'chat_custom',
                  830400: 'book'}
         for no, kind in cases.items():
             self.assertEqual(consumables.playtest_kind(self.tw.rows['stuff_items'][no]),
@@ -185,25 +186,18 @@ class ItemPlans(unittest.TestCase):
     def test_title_plan_grants_title_and_refuses_repeat_or_missing_root(self):
         state = self.state()
         row = self.tw.rows['stuff_items'][3390764]
-        plan = consumables.plan_playtest_item(state, self.tw, row, NOW)
-        self.assertEqual(plan.kind, 'title')
-        self.assertEqual(plan.errcode, stacks.OK)
-        self.assertEqual(plan.replies, (
-            ('title_do_event', {'event': 1, 'errcode': 0, 'data': {'tid': '32061'}}),))
-        self.assertEqual(plan.gaps, ())
+        self.assertIsNone(consumables.plan_playtest_item(state, self.tw, row, NOW))
+        self.assertEqual(title._apply_item(state, self.tw, row, NOW),
+                         (stacks.OK, title.ADD_TITLE, {'tid': '32061'}, None))
         self.assertEqual(state['title']['title']['32061'], {})
-        again = consumables.plan_playtest_item(state, self.tw, row, NOW)
-        self.assertEqual(again.errcode, stacks.BAD_ITEM)
-        self.assertEqual(again.replies, ())
-        self.assertEqual(again.gaps, ('already_owned',))
+        self.assertEqual(title._apply_item(state, self.tw, row, NOW),
+                         (stacks.BAD_ITEM, None, None, 'already_owned'))
         missing = self.state()
         del missing['title']
-        plan = consumables.plan_playtest_item(missing, self.tw, row, NOW)
-        self.assertEqual(plan.gaps, ('missing_title_root',))
-        unknown = consumables.plan_playtest_item(
-            self.state(), self.tw, self.tw.rows['stuff_items'][339001], NOW)
-        self.assertEqual(unknown.replies, ())
-        self.assertEqual(unknown.gaps, ('unknown_title',))
+        self.assertEqual(title._apply_item(missing, self.tw, row, NOW),
+                         (stacks.BAD_ITEM, None, None, 'missing_title_root'))
+        self.assertEqual(title._apply_item(self.state(), self.tw, self.tw.get('stuff_items', 339001), NOW),
+                         (stacks.BAD_ITEM, None, None, 'unknown_title'))
 
     def test_emotion_chat_and_book_plans_send_the_client_callbacks(self):
         state = self.state()
@@ -305,7 +299,7 @@ class ItemRoutes(Harness):
                 self.assertEqual(self.count(props, no), 0)
                 self.assertEqual(world.flushed, 1)
                 self.assertEqual(world.receipts[0][1],
-                                 f'use_playtest_{kind}'.encode())
+                                 b'use_title' if kind == 'title' else f'use_playtest_{kind}'.encode())
                 self.assertEqual(world.app.db.delivered.await_count, 1)
                 self.assertEqual(world.gaps.records, [
                     ('playtest_r2c', 'rpc_use_stuff', 'book_first_reward_unavailable')
@@ -389,7 +383,7 @@ class SmallGiftRules(unittest.TestCase):
         cls.tw = TwData.load()
 
     def test_window_level_duplicate_and_reward(self):
-        state = {'base': {'level': 40}}
+        state = {'base': {'level': 40, 'server_level': self.tw.get('small_gift_conf', 1)['lv_server1']}}
         self.assertEqual(imp_playtest_r2c.small_gift_reward(self.tw), 507093)
         self.assertEqual(imp_playtest_r2c.small_gift_status(self.tw, state, NOW), 0)
         today = day_play.game_day(self.tw, NOW)
@@ -407,7 +401,9 @@ class SmallGiftRules(unittest.TestCase):
         self.assertEqual(imp_playtest_r2c.small_gift_status(self.tw, state, before), 800606)
         self.assertEqual(imp_playtest_r2c.small_gift_status(self.tw, state, after), 800606)
         self.assertEqual(imp_playtest_r2c.small_gift_status(
-            TwData(rows={}), state, NOW), 0)
+            TwData(rows={}), state, NOW), 800606)
+        self.assertEqual(imp_playtest_r2c.small_gift_status(
+            self.tw, {'base': {'level': 40}}, NOW), 106041)
 
 
 class SmallGift(Harness):
@@ -420,6 +416,7 @@ class SmallGift(Harness):
 
     async def test_daily_claim_is_atomic_once_per_day_and_grants_507093(self):
         state = self.make_state(50)
+        state['base']['server_level'] = self.tw.get('small_gift_conf', 1)['lv_server1']
         world, player, props, session = self.make_player(state)
         self.now = NOW
         await self.call(session)
@@ -462,6 +459,7 @@ class SmallGift(Harness):
             ('playtest_r2c', 'rpc_small_gift_get_free_gift', 'invalid_argument')])
 
         state = self.make_state(50)
+        state['base']['server_level'] = self.tw.get('small_gift_conf', 1)['lv_server1']
         self.fill_bag(state, 40, excluded=(507093,))
         world, player, props, session = self.make_player(state)
         before = props.snapshot(View.STORE)

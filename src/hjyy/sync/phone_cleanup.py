@@ -14,9 +14,8 @@ ROOTS = {
         'life_equip_no': Rule(int, PUBLIC | KEEP),
         'life_equip_open_umbrella': Rule(int, PUBLIC | KEEP),
     }),
-    'interactcom': Rule(dict, PRIVATE | KEEP | Flag.HOMEWORLD_NEED, children={
-        'chair_info': Rule(dict, PUBLIC | Flag.SOUL_NEED, keys=(str, bytes), item=Rule(str, PUBLIC)),
-    }),
+    # p9p11.extend adds all scene fields, including the transient chair map.
+    'interactcom': Rule(dict, PRIVATE | KEEP | Flag.HOMEWORLD_NEED),
     'damage_stat_data': Rule(dict, PRIVATE | Flag.SOUL_NEED, children={
         'initiate_skill_data': _details('skill_id', 'type', 'is_buff'),
         'bear_data': _details('No', 'type', 'fromer_type'),

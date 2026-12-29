@@ -351,7 +351,6 @@ CATALOG = replace(LIVE, children={
     'activity_info': replace(R2_ROOTS['activity_info'], children={
         **R2_ROOTS['activity_info'].children, **p8_achieve_book.ACTIVITY_CHILDREN}),
     'identity': _IDENTITY_ROOT,
-    'base': _BASE_ROOT,
     **gifts.ROOTS,
     'trial_charge_ts': Rule(int, SERVER | KEEP),
     'base': replace(_BASE_ROOT, children={

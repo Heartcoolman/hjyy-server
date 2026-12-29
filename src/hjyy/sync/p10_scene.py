@@ -55,6 +55,9 @@ MOUNTS_DATA_CHILDREN = {
     for k in ('has_saddles', 'dressed_mount_saddles')
 }
 INTERACTCOM_CHILDREN = {
+    # other_avatar/interactcom.py:33 CustomMapType, ALL_CLIENTS | SOUL_NEED.
+    # interactcom.py:298,311 iterates eid keys unchanged. Local seats use
+    # integer serials, remote entities use wire IDs, legacy keys can be text.
     'chair_info': Rule(dict, _SOUL, keys=(str, bytes, int), item=Rule(str, PUBLIC)),
     'boat_use_ts': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'boat_pos_idx': Rule(int, _SOUL),

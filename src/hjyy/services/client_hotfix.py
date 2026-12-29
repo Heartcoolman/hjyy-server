@@ -11,17 +11,6 @@ callback as NetRpcHelperProxy:19–40 -> imp_rpc_helper:72. Match the installed
 imp_chat wire forms; chat_social._profiles always limits fields to the public
 projection. Do not redirect :311 (UwsgiHttpHelper adds an e_c envelope).
 IdManager:46 validates PIDs. hefu_map_consts:12,20 resolves merged hosts.
-TeamService.on_server_event:58 dispatches action/errcode. float_menu.py:286,328
-and team_main.py:1153 distinguish self kick/leave from teammate notices.
-
-GuiderDialog:112,115,174 runs exec_func before registering the move listener.
-PersonaPeizhi:661–678 can emit E_GUIDER_MOVE_NODE synchronously for an empty
-list. Defer execution one timer turn while the same dialog step is live.
-
-9B: cloth_new/cloth_main.py:338,607 forces an equip_view_plan write at
-initialization. uwsgi_http_helper.py:120,175 reports an offline error to
-:615, which triggers a second lookup and error at :187,196. Skip only that
-initial write without claiming a successful save.
 
 9C: delivery_stall_main:129,154 and delivery_shop_main:341,362 import the common
 UwsgiHelper directly (tavern_consts.FOOD_STALL). On a cache hit both call
@@ -47,52 +36,30 @@ cloakroom_service.py:399. Recheck open/close, reward text, red dots, login and
 relogin on the isolated client. This is not a replacement for network isolation.
 """
 
+# Offline queries. The rank switches use the native RPC branch. Only registered
+# player lookups with the matching keyword signature can replace HTTP.
 _PROFILE_KEYS = {
     'query_player_info': ('pid', 'hostnum', 'callback_id'),
     'query_players_info': ('pids', 'hostnum', 'callback_id'),
     'query_players_fields_info': ('pids', 'hostnum', 'callback_id', 'fields'),
 }
 
-_PATCH = """\
-from config import client as _hjyy_cfg
-_hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
-_hjyy_cfg.ENABLE_RANK_UWSGI = False
-
-_hjyy_silent_reads = (
+_SILENT_READS = (
     ('/cloakroom/', 'cloakroom_get_tasks'),
     ('/cloakroom/', 'get_cloakroom'),
     ('/cloakroom/', 'get_unread_count'),
     ('/community/', 'get_red_point'),
     ('/tui_song/', 'get_tui_song_data_by_cs0hostnum'),
 )
-_hjyy_cached_reads = (('/food_stall/', 'get_stall_info'),)
+_EMPTY_CACHE_READS = (('/food_stall/', 'get_stall_info'),)
 
-def _hjyy_offline_reads(post, reads, add_cloth):
-    def local_post(self, path, data=None, callback=None, force=False, need_dump=True, gzip=False):
-        if (add_cloth and self.path == '/storage/' and path == 'update_one' and force
-                and isinstance(data, dict) and data.get('ns') == 'equip_view_plan'
-                and getattr(callback, '__name__', '') == '_on_init_save_player_data_back'):
-            return None
-        if not force and (self.path, path) in reads:
-            return None
-        return post(self, path, data, callback, force, need_dump, gzip)
-    return local_post
+_RANK_SWITCHES = """\
+from config import client as _hjyy_cfg
+_hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
+_hjyy_cfg.ENABLE_RANK_UWSGI = False
+"""
 
-try:
-    from hexm.client.util.uwsgi_http_helper import UwsgiHttpHelper as _hjyy_http
-except ImportError:
-    pass
-else:
-    _hjyy_add_reads = not getattr(_hjyy_http, '_hjyy_offline_v2', False)
-    _hjyy_add_cloth = not getattr(_hjyy_http, '_hjyy_cloth_v3', False)
-    if _hjyy_add_reads or _hjyy_add_cloth:
-        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_offline_reads(
-            _hjyy_http.post_to_uwsgi, _hjyy_silent_reads if _hjyy_add_reads else (), _hjyy_add_cloth))
-    if _hjyy_add_reads:
-        setattr(_hjyy_http, '_hjyy_offline_v2', True)
-    if _hjyy_add_cloth:
-        setattr(_hjyy_http, '_hjyy_cloth_v3', True)
-
+_CACHE_ADAPTER = """\
 def _hjyy_stall_reads(post, reads):
     def local_post(self, path, data, callback):
         if (self.path, path) in reads:
@@ -111,7 +78,9 @@ else:
         setattr(_hjyy_common, 'post_to_uwsgi', _hjyy_stall_reads(
             _hjyy_common.post_to_uwsgi, _hjyy_cached_reads))
         setattr(_hjyy_common, '_hjyy_stall_v3', True)
+"""
 
+_PROFILE_ADAPTER = """\
 def _hjyy_profiles(misc, routes):
     service = misc.MiscService
     if getattr(service, '_hjyy_profiles_v5', False):
@@ -208,7 +177,33 @@ except ImportError:
     pass
 else:
     _hjyy_profiles(_hjyy_misc, _hjyy_routes)
+"""
 
+
+def _offline_queries(routes):
+    return (
+        f'_hjyy_routes = {tuple(routes)!r}\n'
+        f'_hjyy_silent_reads = {_SILENT_READS!r}\n'
+        f'_hjyy_cached_reads = {_EMPTY_CACHE_READS!r}\n'
+        + _RANK_SWITCHES + _CACHE_ADAPTER + _PROFILE_ADAPTER
+    )
+
+
+# TW native UI compatibility. These guards never select a network route.
+# 9B: cloth_new/cloth_main.py:338,607 forces an equip_view_plan write at
+# initialization. uwsgi_http_helper.py:120,175 reports an offline error to
+# :615, which triggers a second lookup and error at :187,196. Skip only that
+# initial write without claiming a successful save.
+_WARDROBE_INIT = """\
+def _hjyy_initial_wardrobe_write(service, path, data, callback, force):
+    return (force and (service, path) == ('/storage/', 'update_one')
+            and isinstance(data, dict) and data.get('ns') == 'equip_view_plan'
+            and getattr(callback, '__name__', '') == '_on_init_save_player_data_back')
+"""
+
+# TeamService.on_server_event:58 dispatches action/errcode. float_menu.py:286,328
+# and team_main.py:1153 distinguish self kick/leave from teammate notices.
+_TEAM_MENU = """\
 def _hjyy_close_menu(original):
     def do_event(self, event, data):
         if isinstance(data, dict) and data.get('errcode') == 1 and data.get('action') in ('kick', 'leave'):
@@ -224,7 +219,12 @@ else:
     if not getattr(_hjyy_menu, '_hjyy_close_menu_v3', False):
         setattr(_hjyy_menu, 'do_event', _hjyy_close_menu(_hjyy_menu.do_event))
         setattr(_hjyy_menu, '_hjyy_close_menu_v3', True)
+"""
 
+# GuiderDialog:112,115,174 runs exec_func before registering the move listener.
+# PersonaPeizhi:661–678 can emit E_GUIDER_MOVE_NODE synchronously for an empty
+# list. Defer execution one timer turn while the same dialog step is live.
+_GUIDER_LISTENER = """\
 def _hjyy_after_listen(original):
     def run(self):
         conf = self._task_conf
@@ -252,9 +252,41 @@ else:
         setattr(_hjyy_dialog, '_hjyy_move_listener_v5', True)
 """
 
+_NATIVE_UI = (_WARDROBE_INIT, _TEAM_MENU, _GUIDER_LISTENER)
+
+# Both layers use UwsgiHttpHelper. Install one adapter, retaining independent
+# v2 read and v3 write markers when either half was already installed.
+_HTTP_INSTALL = """\
+def _hjyy_http_adapter(post, reads, guard):
+    def local_post(self, path, data=None, callback=None, force=False, need_dump=True, gzip=False):
+        if guard and guard(self.path, path, data, callback, force):
+            return None
+        if not force and (self.path, path) in reads:
+            return None
+        return post(self, path, data, callback, force, need_dump, gzip)
+    return local_post
+
+try:
+    from hexm.client.util.uwsgi_http_helper import UwsgiHttpHelper as _hjyy_http
+except ImportError:
+    pass
+else:
+    _hjyy_add_reads = not getattr(_hjyy_http, '_hjyy_offline_v2', False)
+    _hjyy_add_cloth = not getattr(_hjyy_http, '_hjyy_cloth_v3', False)
+    if _hjyy_add_reads or _hjyy_add_cloth:
+        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_http_adapter(
+            _hjyy_http.post_to_uwsgi, _hjyy_silent_reads if _hjyy_add_reads else (),
+            _hjyy_initial_wardrobe_write if _hjyy_add_cloth else None))
+    if _hjyy_add_reads:
+        setattr(_hjyy_http, '_hjyy_offline_v2', True)
+    if _hjyy_add_cloth:
+        setattr(_hjyy_http, '_hjyy_cloth_v3', True)
+"""
+
 
 def _item(routes):
-    return dict(version=5, content=f'_hjyy_routes = {tuple(routes)!r}\n' + _PATCH)
+    content = ''.join((_offline_queries(routes), *_NATIVE_UI, _HTTP_INSTALL))
+    return dict(version=5, content=content)
 
 
 RANK_HOTFIX = _item(_PROFILE_KEYS)

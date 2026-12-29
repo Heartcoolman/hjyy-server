@@ -81,9 +81,18 @@ class Social(Loopback):
                 self.assertGreater(self.base(right)['exp'], start)
             wire = a.raw.entity.id
             public = (await self.lookup(b, [wire]))[wire.decode()]
-            self.assertEqual(public['appearance'], {})
-            self.assertTrue({'attr', 'equip_views', 'hair_dyeing'}.isdisjoint(public))
-            self.assertTrue({'exp', 'face_info', 'face_info_version'}.isdisjoint(public['base']))
+            self.assertEqual(public['appearance'], {k: left.session.char.appearance[k]
+                                                    for k in ('hair', 'face', 'cloth')})
+            self.assertEqual(public['base']['face_info'], FACE)
+            self.assertEqual(public['base']['face_info_version'], 2)
+            self.assertEqual(public['base']['exp'], start + earned)
+            self.assertCountEqual(public['equip_views'], views)
+            owner = left.actor.properties.snapshot_root('attr', View.OWNER)
+            for key in ('HP', 'HP_MAX', 'XIUWEI'):
+                self.assertEqual(public['attr'][key], owner[key])
+                self.assertGreater(public['attr'][key], 0)
+            self.assertTrue({'team', 'position', 'has_views', 'makeup_plan'}.isdisjoint(public))
+            self.assertTrue({'silver', 'gold', 'diamond'}.isdisjoint(public['base']))
 
     async def test_jinling_ring_target_menu_accept_fight_and_restart(self):
         a, left = await self.new_peer(0, level=19)
@@ -124,7 +133,9 @@ class Social(Loopback):
             self.assertEqual(profile['base']['nickname'], b.props['base']['nickname'])
             self.assertEqual(profile['online'], 1)
             self.assertEqual(profile['space'], {'space_no': scene})
-            self.assertNotIn('attr', profile)
+            self.assertEqual(profile['attr']['XIUWEI'], b.props['attr']['XIUWEI'])
+            self.assertGreater(profile['attr']['HP'], 0)
+            self.assertNotIn('position', profile)
         await a.call('qiecuo_invite', profile['id'])
         invite, = await b.wait_rpc('arena_do_event', lambda d: d[0]['event'] == 27)
         self.assertEqual(invite['data'], dict(tid_type=b'person', nickname=a.props['base']['nickname']))

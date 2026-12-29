@@ -150,8 +150,14 @@ class Social(Loopback):
         await self.keyword_call(b, 'query_player_info', pid=a.raw.entity.id,
                                 hostnum=self.config.server_id, callback_id=3)
         panel = (await b.wait_rpc(reply))[1][a.raw.entity.id.decode()]
-        self.assertNotIn('attr', panel)
-        self.assertNotIn('equip_views', panel)
+        self.assertEqual(panel['appearance'], {k: a.props['appearance'][k]
+                                               for k in ('hair', 'face', 'cloth')})
+        for key in ('HP', 'HP_MAX', 'XIUWEI'):
+            self.assertEqual(panel['attr'][key], a.props['attr'][key])
+            self.assertGreater(panel['attr'][key], 0)
+        self.assertIsInstance(panel['equip_views'], list)
+        self.assertTrue({'team', 'position', 'has_views'}.isdisjoint(panel))
+        self.assertNotIn('face_info', panel['base'])  # Opaque legacy fixture.
         await self.restart()
         b, _ = await self.resume(1)
         self.assertFalse(b.props['team']['team_id'])
