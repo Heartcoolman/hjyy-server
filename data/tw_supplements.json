@@ -22984,6 +22984,44 @@
         "sha256": "4b547e24f38b0f6b171056c755b904e32b003f6fa8bfaa52434dacfd7d6d01bc",
         "file_sha256": "1f27446bf76082b60ab650a2f853147a0dcada76bdfb2909ffeecf89f57da06a"
       }
+    },
+    "tw-typed-ew4a-look-plan": {
+      "player_face_data": {
+        "source_ref": "HD/bin_table/index25#16",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 15,
+        "bytes": 184924,
+        "sha256": "4b6467855e7d3097d157353bab3ce831b2d4b7e004e6c1e21ce03b0761d122c0",
+        "file_sha256": "edb86a2bc80b4fc5f36ec3e9427002acce76b39815d30870257dd89178f026dd"
+      },
+      "player_hair_data": {
+        "source_ref": "HD/bin_table/index137#20",
+        "key_type": "int",
+        "row_count": 102,
+        "col_count": 8,
+        "bytes": 26366,
+        "sha256": "7caf31ca5b465bcd3570ee5992dc5f3f6b637becf288f439968b8c9a442ec95e",
+        "file_sha256": "29c301fae8e35edf26fe5d46c02958ee8e1462feaca965f8f54eb9e6872f914c"
+      },
+      "hair_color": {
+        "source_ref": "HD/bin_table/index49#18",
+        "key_type": "int",
+        "row_count": 111,
+        "col_count": 106,
+        "bytes": 442505,
+        "sha256": "e76da21389a3da9bdb305aef7a853ad74ee0a7e3814026afb3567079bece7951",
+        "file_sha256": "cf343999b8f460b7ccc0c8164d93a144e1045fc1bd1b4e75d8c23f074fa0dbb3"
+      },
+      "numerical_plan_switch": {
+        "source_ref": "HD/bin_table/index14#70",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 6,
+        "bytes": 523,
+        "sha256": "ae49f1d8ca233334829fda49af98d56d47afb1d7d0752c2714a348cbb679dfa4",
+        "file_sha256": "53156151c00220c3016b2ae7340ab42c5899268981b7df7319517441d4e16110"
+      }
     }
   }
 }

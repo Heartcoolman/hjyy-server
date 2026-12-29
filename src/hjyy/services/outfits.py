@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from hjyy.sync.schema import View
-from . import p9_equip_deep
+from . import asset_safety, p9_equip_deep
 from .tables import positive
 from .task_items import NORMAL_BAG, item_entries
 
@@ -20,37 +20,19 @@ _EFFECTS = {13: 11, 16: 16, **dict.fromkeys(_YOUYOU, 15)}
 _SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2, **dict.fromkeys(_ATTACHMENTS, 5), **_EFFECTS}
 ITEM_SUBTYPES = frozenset((*_SUBTYPES.values(), 21))
 
-# TW 63.1.1.79 only, server-only draft. client_in_audit rechecks these
-# *wearable* rows against resource.repository and ShaderCache/____.binx.
-# attach_info.accesscory_model_id -> model[30614,30839..30842] and
-# equip_views[10047].foot_duck_model{,_faster} -> model[7280..7285].
-_MISSING_MODELS = frozenset({4249, 4443, 4444, 4445, 4446, 10047})
-# A missing shader on even one body variant can affect another viewer.
-# PBR_Billboard and PBR_Crystal overlap. 1952 also references PBR_SilkEffect.
-_MISSING_BILLBOARD = frozenset({
-    1960, 1969, 1991, 1992, 2008, 2014, 2089, 2090, 2091, 2092, 2112, 4462, 4575,
-})
-_MISSING_CRYSTAL = frozenset({
-    1559, 1736, 1737, 1757, 1758, 1767, 1773, 1774, 1841, 1842, 1844, 1900, 1901,
-    1904, 1908, 1909, 1910, 1911, 1915, 1916, 1917, 1925, 1926, 1927, 1928, 1949,
-    1950, 1951, 1952, 1954, 1961, 1962, 1963, 1968, 1969, 1974, 1975, 1976, 1977,
-    1978, 1979, 1989, 2000, 2007, 2008, 2089, 2090, 2091, 2092, 4115, 4186, 4189,
-    4208, 4209, 4210, 4211, 4219, 4226, 4227, 4228, 4250, 4251, 4252, 4393, 4418,
-    4427, 4428, 4459, 4460, 4463, 4477, 4478, 4479, 4480, 4482, 4488, 4489, 4530,
-    4531, 4640, 4757, 4762, 4763,
-})
-# view_effect_handler:508 model_effect_id[_body] -> model_effect.
-# equip_function_handler:605 canying_graph_id (10004/7/8) is independent.
-_MISSING_MODEL_EFFECTS = frozenset({
-    1643, 1744, 10019, 10023, 10024, 10025, 10026, 10028, 10029, 10030,
-    10032, 10034, 10035, 10036, 10037, 10038, 10039, 10044, 10048,
-})
-# anim_cue_handler:836-856 effect_jy/yg (including collections) -> effects.
-_MISSING_FOOT_EFFECTS = frozenset({10027, 10031, 10033, 10040, 10043, 10046, 10049})
-# cloth_main_view:382-383,605-612 theme_iworld + .bin.
-_MISSING_THEMES = frozenset({1742, 1777, 1896, 1919, 1920, 1964, 2011, 2012})
-UNAVAILABLE_VIEWS = (_MISSING_MODELS | _MISSING_BILLBOARD | _MISSING_CRYSTAL
-                     | _MISSING_MODEL_EFFECTS | _MISSING_FOOT_EFFECTS | _MISSING_THEMES)
+# Only the source/body planner is used by the offline resource scan.
+# view_safe is a separate veto, including for already owned upgrades.
+UNAVAILABLE_VIEWS = asset_safety.ResourceSet('views')
+
+
+def __getattr__(name):
+    # Preserve the old diagnostic groups without a second source of decisions.
+    cause = {'_MISSING_MODELS': 'missing_model', '_MISSING_BILLBOARD': 'PBR_Billboard',
+             '_MISSING_CRYSTAL': 'PBR_Crystal', '_MISSING_MODEL_EFFECTS': 'missing_model_effect',
+             '_MISSING_FOOT_EFFECTS': 'missing_effects', '_MISSING_THEMES': 'missing_theme'}.get(name)
+    if cause is None:
+        raise AttributeError(name)
+    return asset_safety.load()['causes'][cause]
 
 
 def view_safe(tw, view_id):
@@ -276,8 +258,13 @@ class Outfits:
             minimum = item.get('level_require', 1)
             if style.view_type in _EFFECTS:
                 # The reverse index alone cannot grant a different variant.
+                # A direct wardrobe source has no separate primary function.
+                # Some permanent items have a button key with no config row.
+                button = item.get('click_button_config')
+                config = self.tw.rows['stuff_button_config'].get(button, {})
                 if (resolved != style.view_no or row.get('belong_viewtype', category) != category
-                        or item.get('click_button_config') not in (1, 1611)):
+                        or not positive(button) or config.get('button1_function')
+                        or not config and item.get('unlock_mode') != 2):
                     continue
             if (positive(item.get('type')) and item['type'] == 2
                     and positive(item.get('subtype'))

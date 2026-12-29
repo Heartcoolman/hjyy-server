@@ -62,19 +62,29 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=128, tables=2518, unique_tables=2613,
-                                      rows=725356, bytes=187492599, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=129, tables=2522, unique_tables=2617,
+                                      rows=725724, bytes=188146917, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 2518)
+        self.assertEqual(len(rows), 73 + 2522)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
                 self.assertEqual(len(rows[name]), info['row_count'])
 
+    def test_ew4a_look_plan_sources(self):
+        folder = tw_export.EW4A_LOOK_PLAN
+        rows = tw_export.ExportRows(extra=folder)
+        expected = {'player_face_data': 154, 'player_hair_data': 102,
+                    'hair_color': 111, 'numerical_plan_switch': 1}
+        self.assertEqual(self.lock[folder.name].keys(), expected.keys())
+        for name, count in expected.items():
+            entry = rows.entries[name]
+            self.assertEqual((entry.source, entry.key_type, len(rows[name])), ('bin_table', 'int', count))
+
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 2613)
+        self.assertEqual(len(rows), 2617)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')

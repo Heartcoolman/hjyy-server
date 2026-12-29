@@ -16,7 +16,7 @@ from hjyy.sync.live import FieldError, NPC
 from hjyy.sync.p10_scene import INTERACT_ENTITY
 from hjyy.sync.schema import View
 from . import item_routing, mounts, p10_scene as scene, p10_scene_actions, p10_scene_seats as seats
-from . import dungeon_interactions, p11_spar, qinggong, toy_collect, visits
+from . import asset_safety, dungeon_interactions, p11_spar, qinggong, toy_collect, visits
 from .movement import MoveError
 from .p10_scene import Refused, close_to, deliver, eid, root
 from .tables import TableError
@@ -818,11 +818,8 @@ def _object(world, player, wire):
 
 
 def _placement_row(tw, key):
-    # TW 63.1.1.79 components[21218_1,21516_1] -> model.take_graph.
-    # resources.list lacks Char/graph/toy_shoujuan_{f,m,g,b}.graph and
-    # Char/graph/interact/xiqiuxing.graph even though the base meshes exist.
     row = tw.rows['components'].get(key, {})
-    require(row.get('model') not in (121657, 121824), 'missing_toy_graph')
+    require(row.get('model') not in asset_safety.load()['toys'], 'missing_toy_graph')
     return row
 
 
@@ -1075,25 +1072,16 @@ async def _props(world, player, name, args):
 
 # NPC action service:38-55,176-202, attach_action_player:210.
 # HD/bin_table/index186#118 npc_action_infos: near_distance=3, duration_limit
-# and animation nodes below. imp_action_state:15 -> team_confirm:3355
+# and animation nodes. imp_action_state:15 -> team_confirm:3355
 # expects an action_infos key, errcode=0 and data.{id,nickname}. Its on_ok
 # and on_cancel call couple_action_service:331,344 with (id, action_id).
-# SERVER_DRAFT_POLICY: bridge the two namespaces only by matching archived
-# action_ui_icon/icon_name (4,5,6,8) or the unique drink start_node (7).
-# Never send npc_action_infos keys to the couple invitation UI.
-_INVITES = {4: 40, 5: 228, 6: 229, 7: 71, 8: 230}
-_NODES = {
-    4: (60, ('start_hold', 'hold_idle', 'hold_walk', 'hold_end')),
-    5: (60, ('start_hold_hand', 'hold_hand_idle', 'noop')),
-    6: (60, ('start_follow', 'follow_idle', 'follow_run', 'noop')),
-    7: (6, ('drink', 'noop')),
-    8: (60, ('start_hug', 'hug_idle', 'noop')),
-}
+# Join npc_action_infos to action_infos by icon or the unique action_name.
 _END_ACTION = dict(follower_id=b'', follower_body_type=0, action_id=0, node_name='')
 
 
 async def _action(world, player, name, args):
     action = root(player, 'attach_action')
+    actions = asset_safety.lookup('actions')
     local = _local(player)
     if name in ('rpc_attach_action_start', 'action_state_invite_player_to_action',
                 'action_state_reply_agree', 'action_state_reply_disagree'):
@@ -1104,9 +1092,9 @@ async def _action(world, player, name, args):
         if name == 'rpc_attach_action_start':
             number = requested
         else:
-            number = next((n for n, action_id in _INVITES.items() if action_id == requested), None)
-        require(number in _NODES and peer, 'unavailable_action_partner')
-        action_id = _INVITES[number]
+            number = next((n for n, entry in actions.items() if entry[0] == requested), None)
+        require(number in actions and peer, 'unavailable_action_partner')
+        action_id, duration, nodes, _ = actions[number]
         row = world.tw.get('action_infos', action_id)
         if replying:
             sender, values = scene.proposed(world, player, 'attach', wire)
@@ -1124,7 +1112,6 @@ async def _action(world, player, name, args):
                         and not root(p, 'interactcom').get('pick_up_id')
                         and not root(p, 'attach_action').get('action_id') for p in (player, peer)),
                 'unavailable_action_partner')
-        duration, nodes = _NODES[number]
         if not replying:
             previous, _ = scene.proposed(world, peer, 'attach')
             require(not previous, 'pending_invitation')
@@ -1144,8 +1131,10 @@ async def _action(world, player, name, args):
         return await scene.finish(world, receipts, player, peer)
     if name == 'attach_action_set_node':
         number, node = action.get('action_id'), _text(args[0])
-        require(number in _NODES and node in _NODES[number][1]
-                and scene.nearby(world, player, scene.by_id(world, action['follower_id']), 3),
+        require(number in actions, 'unknown_action_node')
+        _, _, nodes, distance = actions[number]
+        require(node in nodes
+                and scene.nearby(world, player, scene.by_id(world, action['follower_id']), distance),
                 'unknown_action_node')
         return await _patch(world, player, attach_action={'node_name': node})
     if name == 'action_state_end_action':

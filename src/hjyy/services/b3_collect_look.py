@@ -1,13 +1,14 @@
 """63.1.1.79 B3 collections, face and wardrobe. server-only draft.
 
 See M3_WAVE_B3_B4_SPEC.md for wire locations. The caller supplies a detached
-character transaction. A refusal always discards the entire draft. Auxiliary
-rules below are from the same read-only HD/bin_table archive, not new
-supplements. SERVER_DRAFT_POLICY: cap opaque inputs, isolate shares per server,
+character transaction. A refusal always discards the entire draft. Lookups use the
+locked player tables and the offline appearance projections.
+SERVER_DRAFT_POLICY: cap opaque inputs, isolate shares per server,
 require a server-confirmed item, location or entitlement before giving credit.
 """
 from dataclasses import replace
 from datetime import datetime
+from functools import cache
 import math
 import secrets
 import sqlite3
@@ -21,7 +22,7 @@ from hjyy.sync.schema import View
 from hjyy.protocol.prop_codec import decode, encode
 from hjyy.sync.b3_collect_look import LOCAL
 from hjyy.sync.live import FieldError
-from . import character, consumables, day_play, dyeing, item_routing, p9_zongpai, trade
+from . import asset_safety, character, consumables, day_play, dyeing, item_routing, p9_zongpai, trade, tw_export
 from .outfits import Outfits, view_safe
 from .tables import TableError, positive
 
@@ -35,70 +36,27 @@ MING = 'tianjige_ming_sheng_'
 ROLE = 'rpc_renwuzhi_'
 
 
-# player_face_data HD/bin_table/index25#16, all IDs by body_type.
-HEADS = (
-    (7, 8, 9, 25, 26, 27, 49, 50, 51, 89, 90, 91, 92, 101, 102, 103, 104, 121, 122, 123, 124, 137,
-    138, 139, 143, 144, 145, 146, 151, 152, 153, 154, 158, 159, 160, 163, 164, 165, 169, 170, 171,
-    172, 187, 188, 189, 190, 199, 200, 201),
-    (1, 2, 3, 13, 14, 15, 37, 38, 39, 55, 56, 57, 79, 80, 81, 85, 86, 87, 88, 93, 94, 95, 96, 109,
-    110, 111, 112, 117, 118, 119, 120, 129, 130, 131, 132, 147, 148, 149, 150, 155, 156, 157, 183,
-    184, 185, 186, 202, 203, 204),
-    (31, 32, 33, 61, 62, 63, 73, 74, 75, 105, 106, 107, 108, 125, 126, 127, 128, 133, 134, 135,
-    136, 191, 192, 193, 194, 205, 206, 207),
-    (19, 20, 21, 43, 44, 45, 97, 98, 99, 100, 113, 114, 115, 116, 173, 174, 175, 179, 180, 181,
-    182, 195, 196, 197, 198, 208, 209, 210),
-)
-# player_hair_data HD/bin_table/index137#20, all IDs by body_type.
-HAIR = (
-    (7, 8, 9, 10, 11, 25, 26, 27, 28, 29, 49, 50, 51, 52, 53, 85, 86, 87, 88, 89, 91, 92, 93, 94,
-    95, 103, 104, 105, 106, 107, 118, 119, 120, 121, 122),
-    (1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 37, 38, 39, 40, 41, 55, 56, 57, 58, 59, 79, 80, 81, 82, 83,
-    97, 98, 99, 100, 101, 113, 114, 115, 116, 117),
-    (31, 32, 33, 34, 61, 62, 63, 64, 73, 74, 75, 76, 123, 124, 125, 126),
-    (19, 20, 21, 22, 43, 44, 45, 46, 109, 110, 111, 112, 127, 128, 129, 130),
-)
-# hair_color HD/bin_table/index49#18, all 111 item_id_num_* price vectors.
-_DYES_7 = (877, 958, 971, 975, 984, 994, 1012, 1017, 1082, 1084, 1089, 1103, 1113, 1123, 1127, 1135, 1140,
-    1146, 1151, 1161, 1211, 1242, 1246, 1248, 1255, 1261, 1273, 1328, 1332, 1340, 1349, 1351, 1380,
-    1419, 1432, 1491, 1495, 1520, 1522, 1524, 1526, 1550, 1554, 1564, 1573, 1584, 1594, 1615)
-_DYES_10 = (710, 714, 837, 888, 935, 956, 1558, 1575, 1608, 1620, 1627, 1637, 1641, 1646, 1650, 1654, 1656,
-    1658, 1662, 1681, 1683, 1689, 1692, 1697, 1702, 1706, 1712, 1716, 1730, 1732, 1734, 1738, 1761,
-    1765, 1769, 1835, 1841, 1843, 1847, 1849, 1851, 1853, 1900, 1908, 1913, 1915, 1922, 1944, 1946,
-    1949, 1959, 1961, 1974, 1976, 1978, 1986, 1988, 1993, 1999, 2007, 2009, 2013, 2111)
-_DYE_COSTS = {
-    1: ((397818, 10),),
-    2: ((397819, 10),),
-    3: ((397816, 10),),
-    4: ((397817, 10),),
-    5: ((397815, 10),),
-    6: ((397827, 10),),
-    7: ((3169951, 10),),
-    8: ((397818, 5), (398024, 5)),
-    9: ((397819, 5), (398025, 5)),
-    10: ((3169951, 5), (398028, 5)),
-}
-# cloth_jxhf HD/bin_table/index140#62. cloth_handle:62-112.
-_WARDROBE = {
-    1: ((519, 520, 3064, 3103, 3159, 508), 38, None, 5, 51037),
-    2: ((489, 490, 3094, 3106, 3202, 502), 10, None, 12, 51037),
-    3: ((803, 804, 3087, 3139, 3190), 32, None, 4, 51037),
-    4: ((801, 802, 3212, 3198), 43, None, None, 51037),
-    5: ((714, 715, 3162, 3036, 522), 16, None, None, 51037),
-    6: ((612, 613, 3050, 3056), 34, None, 9, 51037),
-    7: ((625, 626, 3121, 3093, 3092), 3, 2, 6, 51037),
-    8: ((635, 636, 3105), 30, None, 11, 51037),
-    9: ((175, 176, 3136, 3068, 3203), 22, None, None, 51037),
-    10: ((795, 796, 3109, 3189, 3099, 521), 7, 7, None, 51037),
-}
-# collection_book_conf HD/bin_table/index66#38. collection_book_consts:20-41.
-_BOOKS = {
-    1: (583, ((6, 84761), (12, 84762), (18, 84763))),
-    2: (642, ((25, 112090),)),
-    3: (738, ()),
-    4: (795, ((9, 218242), (18, 218243))),
-    5: (917, ()),
-    6: (10004, ((9, 218242), (18, 218243))),
-}
+@cache
+def _look_rows():
+    # Account selection and face sharing also work before a live player exists.
+    return tw_export.ExportRows(extra=tw_export.EW4A_LOOK_PLAN)
+
+
+@cache
+def __getattr__(name):
+    """Read-only historical diagnostic groups. Live operations use their own table generation."""
+    if name in ('HEADS', 'HAIR'):
+        table = _look_rows()['player_face_data' if name == 'HEADS' else 'player_hair_data']
+        return tuple(tuple(sorted(n for n, r in table.items() if r['body_type'] == body))
+                     for body in range(4))
+    if name in ('_DYES_7', '_DYES_10'):
+        size = int(name.rsplit('_', 1)[1])
+        return tuple(sorted(n for n, r in _look_rows()['hair_color'].items()
+                            if sum(k.startswith('item_id_num_') for k in r) == size))
+    plans = {'FREE_PLANS': 'free_makeup', 'MAX_PLANS': 'makeup_limit', 'PLAN_COST': 'unlock_makeup_money'}
+    if name in plans:
+        return asset_safety.load()['lookups']['makeup'][plans[name]]
+    raise AttributeError(name)
 
 
 def require(ok, code=INVALID):
@@ -203,22 +161,21 @@ def face_parts(raw):
     return parts, set(entries.values())
 
 
-def face_preview(data, body):
+def face_preview(data, body, *, tw=None):
     require(type(data) is dict and type(data.get('face_info_version')) is int
             and data['face_info_version'] == 2, 136033)
     raw = data.get('face_info')
     parts, _ = face_parts(raw)
     head, hair = int(parts[2]), int(parts[3])
-    require(int(parts[4]) == body and head in HEADS[body] and hair in HAIR[body], 136032)
+    rows = tw.rows if tw is not None else _look_rows()
+    require(type(body) is int and int(parts[4]) == body
+            and rows['player_face_data'].get(head, {}).get('body_type') == body
+            and rows['player_hair_data'].get(hair, {}).get('body_type') == body, 136032)
     require(all(type(data.get(k, v)) is int and data.get(k, v) == v
                 for k, v in (('hair', hair), ('face', head))), 136032)
     preview = dict(face_info=raw, face_info_version=2, face=head, hair=hair)
     assignments({'appearance': preview})
     return preview
-
-
-# face_part:237-250. HD/bin_table/index150#72 hotface_coefficient[1].
-FREE_PLANS, MAX_PLANS, PLAN_COST = 2, 4, (0, 50)
 
 
 def _makeup_ids(tw, face):
@@ -229,18 +186,20 @@ def _makeup_ids(tw, face):
     by_no = {r[key]: i for i, r in tw.rows['makeup_unlock_data'].items() if key in r}
     # face_util.get_makeup_data2:25-32. Unpriced built-in defaults common to
     # the four *_makeup_data2 tables have no unlock_id.
-    nos -= {214, 1000, 1001, 1002} if face[1] == 2 else {214}
+    nos.difference_update(asset_safety.lookup('default_makeup')[face[1]])
     require(nos <= by_no.keys(), 136028)
     return {by_no[n] for n in nos}
 
 
 def makeup(state, tw, name, args):
     appearance = state.setdefault('appearance', {})
-    slots = FREE_PLANS + appearance.get('expand_plan', 0)
+    # face_part:237-250. HD/bin_table/index150#72 hotface_coefficient[1].
+    plans = asset_safety.load()['lookups']['makeup']
+    slots = plans['free_makeup'] + appearance.get('expand_plan', 0)
     if name == 'rpc_makeup_buy_plan':
-        require(type(args[0]) is int and args[0] == 1 and slots < MAX_PLANS)
-        trade.debit(state, *PLAN_COST)
-        appearance['expand_plan'] = slots + 1 - FREE_PLANS
+        require(type(args[0]) is int and args[0] == 1 and slots < plans['makeup_limit'])
+        trade.debit(state, *plans['unlock_makeup_money'])
+        appearance['expand_plan'] = slots + 1 - plans['free_makeup']
         return {'expand_plan': appearance['expand_plan']}
     base = state['base']
     prior = base.get('face_info')
@@ -253,7 +212,7 @@ def makeup(state, tw, name, args):
         return {'unlock_ids': sorted(owned)}
     data, slot = args
     require(type(slot) is int and 1 <= slot <= slots)
-    preview = face_preview(data, base['body_type'])
+    preview = face_preview(data, base['body_type'], tw=tw)
     if prior:
         old = face_parts(prior)[0]
         new = face_parts(preview['face_info'])[0]
@@ -357,10 +316,7 @@ def _upgrade(state, tw, source, target=None):
 
 def _suit_pattern(state, tw, target):
     # view_transition HD/bin_table/index58#44, both change_to tuples.
-    transition = {1443: ((1382, 1383), (3667, 3668), 85),
-                  1444: ((1382, 1383), (3667, 3668), 85),
-                  1633: ((1631, 1632), (3885,), 99),
-                  1634: ((1631, 1632), (3885,), 99)}
+    transition = asset_safety.lookup('transitions')
     require(target in transition)
     clothes, accessories, ride = transition[target]
     equip, rides = state['equip_views'], state.get('mounts_data', {})
@@ -379,8 +335,9 @@ def _suit_pattern(state, tw, target):
 
 
 def _collection(state, tw, number):
-    require(positive(number) and number in _WARDROBE)
-    views, mount, saddle, effect, reward = _WARDROBE[number]
+    wardrobe = asset_safety.lookup('wardrobe')
+    require(positive(number) and number in wardrobe)
+    views, mount, saddle, effect, reward = wardrobe[number]
     equip = state['equip_views']
     claims = equip.setdefault('collect_reward', {})
     rides = state.get('mounts_data', {})
@@ -431,14 +388,19 @@ def wardrobe(state, tw, name, args, now):
             # the original. Unlock requires an exact server-side price vector.
             require(view_safe(tw, no))
             scheme = args[1]
-            require(view['view_type'] in (1, 6) and (no in _DYES_7 or no in _DYES_10)
-                    and type(scheme) is int and 0 <= scheme <= (7 if no in _DYES_7 else 10))
+            palette = row(tw, 'hair_color', no)
+            require(view['view_type'] in (1, 6) and palette['id'] == no
+                    and type(scheme) is int and scheme >= 0)
+            costs = palette.get(f'item_id_num_{scheme}')
+            require(not scheme or costs)
             item = equip.setdefault('hair_dyeing', {}).setdefault(
                 no, dict(used_dyeing_plan=0, dyeing_plans=[]))
             plans = item['dyeing_plans']
             if name == 'rpc_hair_dyeing_unlock':
                 require(scheme > 0 and scheme not in plans and owned[no] == -1)
-                for number, count in _DYE_COSTS[scheme]:
+                # hair_color encodes a single price as (item, count) and
+                # composite prices as a tuple of those pairs.
+                for number, count in ((costs,) if positive(costs[0]) else costs):
                     consume(state, tw, number, count)
                 plans.append(scheme)
             require(not scheme or scheme in plans)
@@ -506,17 +468,14 @@ def progress(state, tw, number):
 
 def book(state, tw, name, args, now):
     number, idx = args
-    require(positive(number) and number in _BOOKS and type(idx) is int)
-    festival, rewards = _BOOKS[number]
+    books = asset_safety.lookup('books')
+    require(positive(number) and number in books and type(idx) is int)
+    festival, rewards, members = books[number]
     window = tw.get('festival_activity_table', festival)
     require(window.get('switch') and datetime(*window['start_time'], tzinfo=day_play.TZ).timestamp()
             <= now < datetime(*window['end_time'], tzinfo=day_play.TZ).timestamp())
     album = state.get('collection_book', {}).get(number)
     require(album and album.get('book_no') == number and not album.get('closed'))
-    # collection_item_conf HD/bin_table/index220#88. All 137 rows project
-    # to five contiguous groups. A stale row for another book cannot count.
-    members = {1: range(3127016, 3127034), 2: range(3169291, 3169327), 3: range(1, 55),
-               5: range(3169952, 3169963), 6: range(3127034, 3127052)}.get(number, ())
     if name == BOOK[0]:
         require(idx in members and album.get(idx, {}).get('collected'))
         album[idx]['viewed'] = 1

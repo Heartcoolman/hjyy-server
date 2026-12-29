@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from hjyy.sync.replace_effects import ROOT
 from hjyy.sync.schema import View
-from . import p8_achieve_book
+from . import asset_safety, p8_achieve_book
 from .movement import movement_delivery
 from .stacks import BAD_ITEM, USE
 from .tables import positive
@@ -23,23 +23,9 @@ from .task_items import NORMAL_BAG, item_entries
 NOT_UNLOCKED, PERMANENT, SCHOOL, LEVEL = 35001, 126015, 105079, 109053
 SLOTS = {3: 'equip_no', 12: 'fly_no', 11: 'effects'}
 
-# TW 63.1.1.79 only. client_in_audit joins replace_effects.name to
-# effects.effect_path and resource.repository (228 distinct absent paths).
-# This is a school × effect veto, not a ban on the underlying stuff_items.
-# In particular 10_1/4/7 lack GY/.../skill_d_02 for 1001013/1001014.
-MISSING_PATHS = {
-    1: {18, 20, 21, 23, 29},
-    2: {17, 18, 20, 21, 23, 29},
-    3: {16},
-    5: {17, 18, 20, 21, 23, 29},
-    6: {18, 20, 21, 23, 29},
-    7: {5, 6, 8, 9, 12, 15, 18, 20, 21, 23, 29},
-    8: {4, 9, 11, 12, 15, 16, 17, 23},
-    10: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20, 21, 23, 29},
-}
-# replace_model_effects[7152_*,7153_*].change_model_id=6185 exists only
-# in magic_model, not model. Keep this independent of the particle paths.
-MISSING_MODELS = {10: {2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 16, 17, 18, 21, 29}}
+# School × effect, independent of the source item and of magic_model.
+MISSING_PATHS = asset_safety.SchoolEffects('missing_paths')
+MISSING_MODELS = asset_safety.SchoolEffects('missing_models')
 
 
 def _slot(tw, school, no, bag=()):
