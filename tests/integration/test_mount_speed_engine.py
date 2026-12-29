@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from hjyy.entities import player_avatar
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import b3_scene_interact, battle_effects as buffs, combat, p10_scene
+from hjyy.services import b3_scene_interact, battle_effects as buffs, coach, combat, mounts, p10_scene
 from tests.integration import test_dungeon_coop as coop
 from tests.integration import test_engine_e2_combat as live, test_wave6a_mounts_safety as safety
 from tests.integration.lv129_support import Loopback
@@ -121,6 +121,69 @@ class SpeedWire(Loopback):
         await self.edit(player, lambda s: s['mounts_data']['has_mounts'].update({87: int(time.time())}))
         await self.speed(peer, 5., 'SPD_SLOW')
         self.assertFalse(peer.props['mount']['is_riding'])
+
+    async def test_local_coach_preserves_navigation_and_buff_at_wire_speed(self):
+        peer, player = await self.hero(87)
+        first, second = coach.coaches(self.tw, 5)[:2]
+        await self.arrive(peer, player, 5, coach.coach_stand_point(first)[0])
+        await self.ride(peer, 87)
+        await peer.call('rpc_check_change_move_speed', True)
+        row = self.tw.get('ride_data', 87)
+        base = self.tw.get('move_speed', 1)['riding_run'] * (1 + row['speedup'])
+        expected = base * row['navigate_speed_key']
+        for station, effect in ((second, None), (first, self.tw.get('buffs', '110014_1'))):
+            if effect:
+                async with player.lock:
+                    effects = player.combat.effects.copy()
+                    buffs.apply(effects, self.tw, effect['No'], time.time(), 5)
+                    await player.combat.commit(self.world, player, effects=effects, realtime=True)
+                    await combat.finish(self.world, player)
+                expected *= 1 + effect['SPD_RIDE_FAST_RATE']
+            await self.speed(peer, expected)
+            target, _ = coach.coach_stand_point(station)
+            await self.keyword_call(peer, 'start_local_move', space_id=peer.raw.space_id)
+            await self.keyword_call(peer, 'stop_local_move', pos=list(target), b=True)
+            await peer.wait_for(lambda: peer.transforms, desc='mounted coach arrival')
+            self.assertLess(math.dist(peer.transforms.pop()[0], target), .001)
+            async with player.lock:
+                self.assertLess(math.dist(player.actor.body.position, target), .001)
+                limit = mounts.motion_limit(player, time.monotonic(), target)
+                self.assertAlmostEqual(limit, expected)
+                self.assertAlmostEqual(peer.props['move_data']['speed'], limit, places=5)
+            self.assertTrue(peer.props['mount']['is_riding'])
+            await self.stride(peer, player)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+
+    async def test_coach_dismounts_at_foot_speed_before_arrival_without_ticks(self):
+        peer, player = await self.hero(87)
+        origin = coach.coach_stand_point(coach.coaches(self.tw, 5)[0])[0]
+        destinations = [n for n, row in self.tw.rows['scene_info'].items()
+                        if row.get('fb_riding') and coach.supported(self.tw, n)]
+        self.assertTrue(destinations)
+        await self.pause_ticks(player)
+        for scene in destinations:
+            with self.subTest(scene=scene):
+                await self.arrive(peer, player, 5, origin)
+                run = not self.tw.get('scene_info', scene).get('fb_run')
+                await peer.call('rpc_run_set_mode', int(run))
+                await self.ride(peer, 87)
+                await peer.call('rpc_check_change_move_speed', True)
+                await self.speed(peer, 10.8 * self.tw.get('ride_data', 87)['navigate_speed_key'])
+                target, _ = coach.coach_stand_point(coach.coaches(self.tw, scene)[0])
+                await peer.call('apply_enter_space', scene, b'', dict(position=list(target)))
+                await peer.wait_for(lambda: peer.raw.map_no == scene, desc=f'coach to {scene}')
+                self.assertLess(math.dist(peer.raw.xyz, target), .001)
+                self.assertFalse(peer.props['mount']['is_riding'])
+                expected = self.tw.get('move_speed', 1)['crash' if run else 'run']
+                self.assertEqual(peer.props['move_data']['speed'], expected)
+                async with player.lock:
+                    self.assertTrue(player.pending)
+                    self.assertEqual(mounts.motion_limit(player, time.monotonic(), target), expected)
+                await peer.confirm_arrival()
+                self.assertFalse(player.pending)
+                self.assertFalse(p10_scene.local(self.world, player).navigating)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_water_and_acceleration_window(self):
         peer, player = await self.hero(82, 16)
