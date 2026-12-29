@@ -328,7 +328,7 @@ def resolve_health(tw, hit, hp, maximum, effects, now, scene, *, shields=None,
         after = min(maximum, hp + amount)
     else:
         if shields is not None and amount:
-            buffs.init_shields(effects, {'HP_MAX': maximum}, shields, {})
+            buffs.init_shields(effects, {'HP': hp, 'HP_MAX': maximum}, shields, {})
             remaining, _ = buffs.absorb_damage(effects, shields, amount, tw, now, scene)
             amount = math.ceil(remaining)
         if amount and bonus:

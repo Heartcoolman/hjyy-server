@@ -142,18 +142,39 @@ def prune_shields(effects, shields, gp_shields):
             del pool[no]
 
 
+def _hp_shield_terms(row):
+    """TW buffs: only amount sources, never flags, cooldowns or break triggers."""
+    fixed = _number(row.get('hp_shield'))
+    maximum = _number(row.get('hp_per_shield')) + _number(row.get('self_hp_per_shield'))
+    # skill.des_show for 痴人说梦 specifies a fraction of missing HP at cast.
+    # No TW client/common reader defines the tuple's second value. Do not
+    # assume a floor, a cap or an additional flat shield (server-only draft).
+    pair = row.get('lost_hp_per_shield')
+    lost = _number(pair[0]) if type(pair) in (tuple, list) and len(pair) == 2 else 0
+    # 琉璃护盾: the named unmodified stat times the authored multiplier.
+    stat = row.get('atk_per_shield_name')
+    scale = _number(row.get('atk_per_shield')) if type(stat) is str and stat else 0
+    if fixed or maximum or lost or scale:
+        return fixed, maximum, lost, stat, scale
+
+
 def init_shields(effects, attrs, shields, gp_shields, spent_gp=()):
     """Create remaining shield pools for newly active buffs and prune stale ones."""
     prune_shields(effects, shields, gp_shields)
     hp_max = _number(attrs.get('HP_MAX'))
     for no, effect in effects.items():
         row = effect.row
-        if no not in shields:
-            total = (_number(row.get('hp_shield'))
-                     + (_number(row.get('hp_per_shield'))
-                        + _number(row.get('self_hp_per_shield'))) * hp_max)
-            if total > 0:
-                shields[no] = total
+        if no not in shields and (terms := _hp_shield_terms(row)):
+            fixed, maximum, lost, stat, scale = terms
+            total = fixed + maximum * hp_max
+            if scale:
+                total += scale * _number(attrs.get(stat))
+            hp = attrs.get('HP')
+            if lost and hp_max and type(hp) in (int, float) and 0 <= hp < hp_max:
+                total += lost * (hp_max - hp)
+            # Zero is a snapshot too. Taking a hit later must not turn a
+            # full-health cast into a new shield during the same buff.
+            shields[no] = total
         if no not in gp_shields and (no, effect.start) not in spent_gp:
             gp = _number(row.get('GP_shield'))
             if gp > 0:
@@ -168,9 +189,7 @@ def pending_shields(effects, shields, gp_shields, spent_gp=()):
         return True
     for no, effect in effects.items():
         row = effect.row
-        if no not in shields and (_number(row.get('hp_shield'))
-                                  or _number(row.get('hp_per_shield'))
-                                  or _number(row.get('self_hp_per_shield'))):
+        if no not in shields and _hp_shield_terms(row):
             return True
         if (no not in gp_shields and (no, effect.start) not in spent_gp
                 and _number(row.get('GP_shield'))):
@@ -192,7 +211,6 @@ def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True):
             continue
         value = shields.get(no, 0)
         if value <= 0:
-            del shields[no]
             continue
         if remaining < value:
             shields[no] = value - remaining
