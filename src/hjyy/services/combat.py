@@ -703,6 +703,18 @@ class Combat:
             return
 
         public_target = _public_target(player, target)
+        speed = None
+        if (death or effects != self.effects) and player.actor.properties.has_root('move_data'):
+            from . import mounts
+            rates = mounts.speed_rates(effects)
+            old_rates = mounts.speed_rates(self.effects)
+            if death or rates != old_rates:
+                # Fatal damage also dismounts the player inside edit() below.
+                speed = mounts.live_speed(world, player, rates=rates, mount={} if death else None)
+            if (rates or old_rates) and edit is None and not wear:
+                # Timer-only refreshes also belong to the live projection.
+                # Economic edits and checkpoint boundaries stay durable.
+                realtime = True
 
         def change(state):
             if wear:
@@ -718,6 +730,8 @@ class Combat:
                 state.setdefault('combat', {})['in_manual_battle'] = manual
             if edit:
                 edit(state)
+            if speed is not None:
+                mounts.apply_speed(state, speed)
             if encoded != self._projected_timers:
                 _put_timers(state['base'], encoded)
             return b'combat'
@@ -736,6 +750,8 @@ class Combat:
             live_roots.add('combat')
         if effects != self.effects:
             live_roots.add('buffs_data')
+        if speed is not None:
+            live_roots.update(speed)
         if encoded != self._projected_timers:
             live_roots.add('base')
 

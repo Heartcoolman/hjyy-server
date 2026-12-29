@@ -246,13 +246,11 @@ async def _mount(world, player, name, args):
         require(mount['is_riding'] and mounts._valid(data, current, now) and row.get('acc_cd')
                 and scene.mobile(player) and start >= local.get('next_accel', 0),
                 'acceleration_unavailable', 'rpc_mount_speed_up', mounts.ERR_STATE_FORBIDDEN, {})
-        navigating = scene.local(world, player).navigating == current
-        character = root(player, 'character')
-        speed, _ = mounts.riding_speed(tw, mount, data, navigating, boost=True, character=character)
-        await _patch(world, player, attr={'SPD_RIDE_FAST': speed})
+        await _patch(world, player, **mounts.live_speed(world, player, mount=mount, data=data,
+                                                       boost=True))
         local.update(next_accel=start + row['acc_cd'], boost_mount=current,
-                     speed_state=(current, True, character.get('talent')),
                      boost_until=start + row['max_acc_time'])
+        local.pop('speed_state', None)
         await deliver(player, 'rpc_mount_speed_up', 0, {})
     else:
         # ride_fly_service:27-100. No talent is inferred from if_up_flying.
@@ -602,7 +600,10 @@ async def _travel(world, player, name, args):
         return await deliver(player, 'rpc_helper_from_server', callback, result)
     if name == 'navigate_reset_pos_cd':
         # util:1951. Only forget a navigation target, never a relocation lockout.
-        scene.local(world, player).navigating = 0
+        nav = scene.local(world, player)
+        if nav.navigating and root(player, 'mount').get('is_riding'):
+            await p10_scene_actions._speed(world, player, nav, False)
+        nav.navigating = 0
         return
     if name.startswith('rpc_apply_enter_'):
         # imp_space:207-227. This local world has no alternate line. A private
@@ -1180,9 +1181,8 @@ async def _buff(world, player, args):
         require(scene.idle(player), 'invalid_buff_interaction')
     effects = dict(target.combat.effects)
     del effects[number]
-    receipt = await target.combat.commit(world, target, effects=effects)
-    if receipt:
-        await scene.finish(world, [receipt], target)
+    receipt = await target.combat.commit(world, target, effects=effects, realtime=True)
+    await scene.finish(world, [receipt] if receipt else [], target)
 
 
 _CLEAR_VEHICLE = dict(multi_mount_serial=0, multi_mount_id=b'', multi_mount_pos_idx=-1)
@@ -1325,20 +1325,21 @@ async def tick_locked(world, player, now):
             or local.get('flight_mount') != data['dress_mount']
             or world.tw.get('scene_info', player.actor.body.spaceno).get('fb_ride_flying')):
         changes.setdefault('mount', {})['is_flying'] = False
+    speed_state = None
+    flags = {}
     if mount['is_riding'] and mounts._valid(data, data['dress_mount'], time.time()):
         no = data['dress_mount']
-        if local.get('boost_mount') and (now >= local['boost_until'] or not scene.mobile(player)):
-            local.pop('boost_mount')
-        # Equipping or removing a talent while riding also changes the public speed.
-        boost = local.get('boost_mount') == no
-        character = root(player, 'character')
-        speed_state = no, boost, character.get('talent')
-        if local.get('speed_state') != speed_state:
-            navigating = scene.local(world, player).navigating == no
-            speed, _ = mounts.riding_speed(world.tw, mount, data, navigating, boost, character=character)
-            if root(player, 'attr').get('SPD_RIDE_FAST') != speed:
-                changes['attr'] = {'SPD_RIDE_FAST': speed}
-            local['speed_state'] = speed_state
+        flags = mounts.riding_flags(world, player, no, now)
+        if not flags['boost']:
+            local.pop('boost_mount', None)
+        speed_state = (no, mount['riding_mode'], flags, root(player, 'character').get('talent'),
+                       root(player, 'jump').get('InDeepWater'))
+    # Reconcile scoped navigation, entry effects, terrain and changed talents.
+    # The world tick flushes the owner. Never checkpoint a speed-only tick.
+    if 'speed_state' not in local or local['speed_state'] != speed_state:
+        patch = mounts.live_speed(world, player, mount=mount, data=data, **flags)
+        mounts.refresh_live(player, patch)
+        local['speed_state'] = speed_state
     if states := data.get('action_states'):
         follower = scene.by_id(world, local.get('follow'))
         if follower:

@@ -9,6 +9,8 @@ ROOTS = {
     # avatar/__init__.py:778 limits the MoveProp container to its owner.
     'move_data': Rule(dict, PRIVATE | KEEP | Flag.SOUL_NEED | Flag.HOMEWORLD_NEED, children={
         'run_mode': Rule(int, PUBLIC | KEEP | Flag.SOUL_NEED),
+        # other_avatar/move.py:16. The owner-only container still gates visibility.
+        'speed': Rule(float, PUBLIC),
     }),
     'jump': Rule(dict, PUBLIC | KEEP, children={
         **{name: Rule(float, PRIVATE | KEEP) for name in

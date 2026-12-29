@@ -1,7 +1,7 @@
 """TW MainPlayerService.set_run_mode and reset_run_mode (main_player.py:252–283)."""
 from uuid import uuid4
 
-from hjyy.services import item_settings
+from hjyy.services import item_settings, mounts
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.schema import View
 from .registry import Method
@@ -33,8 +33,11 @@ async def switch(session, name, args):
             if prefs.get('saved_run_mode', 0) == mode:
                 return
 
+        patch = mounts.live_speed(world, player, run_mode=mode)
+
         def change(state):
             state.setdefault('move_data', {})['run_mode'] = mode
+            mounts.apply_speed(state, patch)
             if manual:
                 state.setdefault(item_settings.DATA, {})['saved_run_mode'] = mode
             return name.encode('ascii')
