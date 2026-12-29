@@ -621,7 +621,18 @@ class Airborne:
             # A late airborne packet cannot gain any height in that interval.
             step = (self._confirmed and (self.on_land or xyz[1] < old[1])
                     and slope_step(old, xyz, xianyu_roof.START_NAV_DIST))
-            if not step and not _same_floor(old, xyz):
+            # P20691–20711: a confirmed landing followed by loss of contact
+            # and an accelerating descent. Gravity bounds the next drop.
+            # Travel still charges its full 3-D distance; no rollback credit.
+            falling = False
+            if self._confirmed and not self.on_land and xyz[1] < old[1]:
+                prior = player.travel.previous_ground
+                age = now - (self._guard_until - RECOVERY_GRACE)
+                dt = now - player.travel.updated
+                falling = (prior and prior[0][1] > old[1] + STABLE_HEIGHT
+                           and 0 < dt <= age
+                           and old[1]-xyz[1] <= xianyu_roof.GRAVITY * dt * (age - dt/2))
+            if not step and not falling and not _same_floor(old, xyz):
                 raise MoveError('stale_airborne_position')
         if (self._drop_return and self.on_land and not player.pending and now < self.deadline
                 and player.actor.body is self._flight and xyz[::2] == self._flight.position[::2]

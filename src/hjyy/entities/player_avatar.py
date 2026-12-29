@@ -123,6 +123,11 @@ async def move(session, msg):
                 return
             if player and player.travel:
                 travel = player.travel
+                if travel.air_skill and info.HasField('pos') and info.pos.HasField('y'):
+                    travel.limits.destination(xyz, yaw)
+                    if not info.speed and travel.discard_air_skill_tail(player, xyz, now):
+                        session.log('protocol', event='air_skill_tail_discarded', scene=char.spaceno)
+                        return
                 if travel.movie_tail:
                     travel.limits.destination(xyz, yaw)
                     if travel.discard_movie_tail(player, info, now, known_only=True):
