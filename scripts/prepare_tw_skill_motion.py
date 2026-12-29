@@ -26,6 +26,7 @@ from scripts.prepare_tw_jump_motion import PREFIX as CHAR, _read, _scale, _u32
 from hjyy.services.tables import BUILD
 
 OUTPUT = ROOT / 'data/tw_skill_motion.json'
+SEGMENTS = ROOT / 'data/tw_ground_motion_skill.json'
 
 
 def _events(block):
@@ -133,7 +134,45 @@ def _matches(model, clips, stream, index):
     return matches
 
 
-def project(source, stream, index):
+def _segments(points, duration):
+    """Local XYZ at every possible key cut. Keep smaller feints and pauses.
+
+    Segment indices are inclusive, so a reversal shares its endpoint with
+    the preceding stroke. HD translations are sparse samples, not a curve.
+    """
+    spans = []
+    for i, (a, b) in enumerate(pairwise(points)):
+        if b[0] < a[0]:
+            raise ValueError('unordered translation')
+        if math.dist(a[1::2], b[1::2]) < .001:
+            kind = 'hold'
+        elif math.hypot(*b[1::2]) < math.hypot(*a[1::2]):
+            kind = 'return'
+        else:
+            kind = 'outbound'
+        if not spans or kind != spans[-1]['phase']:
+            spans.append(dict(phase=kind, first=i, start=a[0]))
+        spans[-1].update(last=i+1, end=b[0])
+    for span in spans:
+        sample = points[span['first']:span['last']+1]
+        span['bounds'] = [(min(axis), max(axis)) for axis in list(zip(*sample))[1:]]
+    return dict(duration=duration, keys=points, segments=spans)
+
+
+def _track(row, stream, index):
+    raw = _read(stream, index, row['anim'])
+    keys = _keys(raw)
+    speed = _u32(raw, 20) / 1000 / row['duration']
+    points = [(key[0] / 1000 / speed,
+               *((v-origin)*scale for v, origin, scale in
+                 zip(key[1:], keys[0][1:], row['scale'], strict=True))) for key in keys]
+    if points[-1][0] < row['duration']:
+        points.append((row['duration'], *points[-1][1:]))
+    return dict(anim=row['anim'], sha256=row['sha256'], speed=speed,
+                **_segments(points, row['duration']))
+
+
+def project(source, stream, index, *, tracks=None):
     tables = BinTableReader(source)
     schools = dict(tables.read_table('school_show')['rows'])
     models = dict(tables.read_table('model')['rows'])
@@ -148,8 +187,13 @@ def project(source, stream, index):
             seen.add(key)
             no, model = cue['sid'][:2]
             row = skills.get((owners.get(model), no))
-            if row and not any('trans' in c for c in cue['cues']):
+            if not row:
+                continue
+            samples = [(c['ts'], *c['trans']) for c in cue['cues'] if 'trans' in c]
+            if not samples:
                 clips[model][key] = row, cue
+            elif tracks is not None:
+                tracks['hd'][key] = _segments(sorted(samples, key=lambda p: p[0]), cue['duration'])
     if (len(schools), len(owners), len(seen)) != (10, 22, ROWS):
         raise ValueError('incomplete TW school timelines')
     rows, counts = {}, Counter()
@@ -160,6 +204,8 @@ def project(source, stream, index):
             options = [r for r in options if r['cue_match']] or options
             if len(options) == 1:
                 rows[key] = options[0]
+                if tracks is not None:
+                    tracks['rows'][key] = _track(options[0], stream, index)
                 counts['bound'] += 1
             else:
                 counts['ambiguous' if options else 'unbound'] += 1
@@ -167,24 +213,31 @@ def project(source, stream, index):
                 empty_trans=sum(counts.values()), counts=counts, rows=rows)
 
 
-def generate():
+def _projections():
+    tracks = dict(build=BUILD, rows={}, hd={})
     with reader() as source, source.tar_path.open('rb') as stream:
         with tarfile.open(fileobj=stream, mode='r:', stream=True) as tar:
             index = {m.name.removeprefix('LocalData/Patch/'): (m.offset_data, m.size)
                      for m in tar if m.isfile() and m.name.startswith(CHAR)
                      and m.name.endswith(('.skeleton', '.anim', '.graph'))}
-        doc = project(source, stream, index)
-    return json.dumps(doc, sort_keys=True, allow_nan=False, separators=(',', ':')).encode() + b'\n'
+        doc = project(source, stream, index, tracks=tracks)
+    return tuple(json.dumps(d, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()
+                 + b'\n' for d in (doc, tracks))
+
+
+def generate():
+    # movement.MOTION_DIGEST pins the original projection byte for byte.
+    return _projections()[0]
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    data = generate()
-    if args.check:
-        if OUTPUT.read_bytes() != data:
-            raise SystemExit('TW skill motion projection differs')
-    else:
-        OUTPUT.write_bytes(data)
-    print(sha256(data).hexdigest(), OUTPUT.name)
+    for path, data in zip((OUTPUT, SEGMENTS), _projections(), strict=True):
+        if args.check:
+            if path.read_bytes() != data:
+                raise SystemExit(f'{path.name} mismatch')
+        else:
+            path.write_bytes(data)
+        print(sha256(data).hexdigest(), path.name)
