@@ -6,7 +6,7 @@ from uuid import uuid4
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from . import actions, combat, mounts
-from .airborne import FLIGHT_TIMEOUT
+from .airborne import FLIGHT_TIMEOUT, fast_track
 from .movement import Motion
 from .tw_contracts import sync_event
 
@@ -272,6 +272,8 @@ async def _change(world, player, code, *, force_fall=False, realtime=False):
     action = 'JumpEnd' if end else 'JumpContinue' if old else 'Jump'
     speed_limit = None if end else _flight_limit(tw, attrs, code)
 
+    track = fast_track(tw, player.actor.body, code & STAGE) if code & FAST and code & START else None
+
     def advance():
         # The lock spans validation, the SQLite commit and this transition.
         # Never expose a new airborne body before its charge has committed.
@@ -284,14 +286,12 @@ async def _change(world, player, code, *, force_fall=False, realtime=False):
             air.paid_stage(player.travel, tick, speed_limit or attrs['FLY_SPD'])
         elif code & FALL:
             air.falling(player.travel)
-        # A 0 directly after 403 may precede the drop skill. Any other
-        # transition disarms that motion, including stage 4 and gliding.
+        # JumpEnd can precede the first drop cast. Freeze the paid arc
+        # across that boundary. FALL, LAND and glide disarm it immediately.
         if code:
-            wudang = school == 4 and player.actor.body.body_type == 1
-            air.set_fast_jump(tick, second=wudang and code == (FAST | JUMP | START | 2),
-                              active=wudang and code == (FAST | JUMP | START | 3))
-        # StateJump._change_state:170–175 plays fly_move/stand_1003. Its descent
-        # can precede both FALL and LAND cues (:504,520). Arm only after payment.
+            air.set_fast_jump(tick, code & STAGE, track)
+        # StateJump._change_state:170–175. Standing and moving descents
+        # can precede both FALL and LAND cues (:504,520).
         if code & START and code & (STAND | SLOW) and code & STAGE == 3:
             air.start_standing_return(tick)
         air.jump_state = 0 if end else code

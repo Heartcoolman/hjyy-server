@@ -42,6 +42,13 @@ def local_host(app, host):
     return type(host) is int and host in (0, app.config.server_id)
 
 
+def inspection_viewer(world, viewer, pid):
+    """The profile and the separate worn-item callback share the same privacy gate."""
+    source = world.teams.active(viewer)
+    if source and not world.teams.blocked(viewer, pid):
+        return source
+
+
 def _offline_panel(db, tw, viewer, pid, summary):
     """Read only. A cold server need not have loaded the target's blacklist."""
     if friends._blockers(db, viewer, pid):
@@ -122,16 +129,17 @@ def _public_panel(tw, record, base, preview, attr, worn):
 
 async def _peer_panel(session, target, record):
     world, viewer, pid = session.app.world, session.entity.wire_id, record['id']
-    source, player = world.teams.active(viewer), world.teams.active(pid)
+    player = world.teams.active(pid)
     # CommonPopPlayerInfo:1249–1265,1532–1542 still needs identity for
     # unblock. Keep only the directory summary for either direction of a block.
-    if not source or world.teams.blocked(viewer, pid):
+    source = inspection_viewer(world, viewer, pid)
+    if not source:
         return
     if not player:
         if record['online']:
             return  # Transitioning players are not offline snapshots.
         saved = await session.app.db.chat(_offline_panel, world.tw, session.char.id, target, record['base'])
-        if not saved or world.teams.blocked(viewer, pid):
+        if not saved or not inspection_viewer(world, viewer, pid):
             return
         _public_panel(world.tw, record, *saved)
         return
