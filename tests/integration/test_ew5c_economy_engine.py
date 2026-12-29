@@ -6,7 +6,7 @@ from unittest.mock import patch
 from hjyy.entities.avatar_members import imp_p10_fuben_shop
 from hjyy.services import (chamber, economy_core as economy, equipment, equip_upgrade,
                            mall, money_exchange, new_identity, p8_achieve_book as book,
-                           p10_fuben_shop as fuben, shop)
+                           p10_fuben_shop as fuben, shop, trade)
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync import mall as mall_sync
 from tests.integration.lv129_support import Loopback
@@ -97,6 +97,44 @@ class Economy(Loopback):
         base = self.base(player)
         self.assertEqual((base['gold'], base['diamond'], base['fuben_low'], base['festival_coins'][2000]),
                          (0, 0, 0, 0))
+
+    async def test_npc_exchange_keeps_weekly_quota_across_rollback_and_restart(self):
+        peer, player = await self.new_peer(0, level=120, school=1)
+        row = self.tw.get('npcshop_items', 2158)
+        key, price = row['goods_no'], row['price']
+        self.assertEqual(row['limit_time'], 7)
+        # Use a future Monday so login's real clock cannot expire the test week.
+        edge = economy.next_reset(self.tw, trade.clock(), economy.WEEK) + 7 * 86400
+        first = edge - 1
+        await self.edit(player, lambda state: state['base'].update(weapon_coins=4 * price))
+
+        async def exchange(stamp, count=1, expected=shop.OK):
+            # npcs[21026].button_2 opens the iron token shop.
+            with patch.object(trade, 'clock', return_value=stamp):
+                result = await self.rpc(peer, 'npcshop_exchange', 21026, row['prop_equip_no'],
+                                        count, row['currency_type'], count * price, back='rpc_npcshop')
+            self.assertEqual(result, [b'exchange', expected, {}])
+
+        def check(total, stamp, spent):
+            state = self.snapshot(player)
+            self.assertEqual(state[shop.SHOP][key], dict(ID=key, count=total, ts_refresh=stamp))
+            self.assertEqual(state['base']['weapon_coins'], (4 - spent) * price)
+
+        await exchange(first)
+        await exchange(first - 7 * 86400)
+        check(2, first, 2)
+        await self.restart()
+        peer, player = await self.resume(0)
+        check(2, first, 2)
+        await exchange(first, row['limit_max'] - 1, shop.LIMIT)
+        check(2, first, 2)
+        await exchange(first)
+        check(3, first, 3)
+        await exchange(edge)
+        check(1, edge, 4)
+        await self.restart()
+        peer, player = await self.resume(0)
+        check(1, edge, 4)
 
     async def test_failed_currency_and_multistack_orders_leave_inventory_intact(self):
         peer, player = await self.new_peer(0, level=39, school=1)

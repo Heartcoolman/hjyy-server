@@ -461,7 +461,7 @@ def npc_exchange(state, tw, args, now, bound):
         _grant_notes(state, tw, row, count, real, bind)
     else:
         trade.grant_items(state, tw, {target: count}, bound)
-    state[shop.SHOP][key] = dict(ID=key, count=bought + count, ts_refresh=now)
+    shop.record_purchase(state, key, bought + count, now)
     return {}
 
 
