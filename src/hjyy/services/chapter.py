@@ -765,7 +765,8 @@ async def _resume_generic_locked(world, player, school, done, level, cap, *, str
     saved = props.snapshot_root(TASKS, View.STORE)
     cands = late.main_frontier(tw, done, school, min(level, cap or level), saved.get(late.CHOICES))
     if cands is None:
-        cands = story_engine.next_candidates(tw, school, done, level=level, level_cap=cap)
+        cands = story_engine.next_candidates(tw, school, done, level=level, level_cap=cap,
+                                             choices=saved.get(late.CHOICES))
     active = [(tid, i) for tid, i in instances(tasks)
               if i['No'] not in _independent_numbers(tw) and story_engine.is_generic_main(tw, i['No'])]
     pick_tid = None
@@ -859,6 +860,15 @@ async def recover_locked(world, player):
     if props.has_root('adventure'):
         from . import p9_jianghu_adventure
         await p9_jianghu_adventure.resume_selection(player, world.tw)
+    # A guest map is not persisted. After the public handoff a return to
+    # the original school instance can strand an active adventure there:
+    # scene_info.space_type=10 does not permit public coach travel.
+    if (world.app.config.auto_chapter and player.actor.body.spaceno == rules.SHIP
+            and player.travel and not player.combat.dead and not player.story_movie
+            and props.snapshot_root('attr', View.OWNER)['HP'] > 0):
+        hub = story_engine.completed_school_hub(world.tw, props.snapshot_root(FINISHED, View.OWNER))
+        if hub and await _teleport_locked(world, player, *hub, reason='chapter_resume'):
+            return
     await world.visits.leave_ship(player)
 
 
@@ -1722,6 +1732,13 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             ok, chosen = story_engine.debate_choice(
                 tw, row.get('ques_argue_no'), list(task_nos),
                 list(after_nos) if isinstance(after_nos, (list, tuple)) else [])
+            # TaskService.finish_task_debate:1568 sends both the branch
+            # and DebatePanel's original slot map. Keep branch-only saves
+            # compatible, but never score a contradictory or partial trail.
+            scored = late.scored_question(tw, row)
+            if scored and (len(extra) != 2 or type(extra[0]) is not dict or after_nos != []
+                           or extra[0] and late._outcome(tw, number, extra[0]) != tuple(chosen)):
+                ok = False
             if not ok or managed and (len(extra) != 2 or not late.valid_debate(
                     tw, number, task_nos, extra[0], after_nos)):
                 await _failure(session, name, tid, number, rules.REQUIRED[rules.DEBATE])
@@ -1732,7 +1749,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                 return await _failure(session, name, tid, number, rules.REQUIRED[rules.DEBATE])
 
             def mark_debate(state):
-                if managed:
+                if managed or scored and extra[0]:
                     late.record_debate(state, tw, number, extra[0])
                 entry = state[TASKS][tid]
                 entry[rules.DEBATE] = True
@@ -1874,19 +1891,13 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
         elif world.app.config.auto_chapter:
             cap = level_cap.realm_cap(world.tw, world.app.config)
             done_now = _main_done(tw, state[FINISHED])
-            cands = []
-            if after_tasks:
-                cands = story_engine.next_candidates(
-                    tw, state['base']['school'], done_now, chosen_next=after_tasks,
-                    level=state['base']['level'], level_cap=cap)
-            if not cands:
-                cands = story_engine.next_candidates(
-                    tw, state['base']['school'], done_now, current_row=row,
-                    level=state['base']['level'], level_cap=cap)
-            if not cands:
+            cands = story_engine.next_candidates(
+                tw, state['base']['school'], done_now, current_row=row, chosen_next=after_tasks,
+                level=state['base']['level'], level_cap=cap, choices=tasks.get(late.CHOICES))
+            if not cands and not after_tasks:
                 cands = story_engine.next_candidates(
                     tw, state['base']['school'], done_now,
-                    level=state['base']['level'], level_cap=cap)
+                    level=state['base']['level'], level_cap=cap, choices=tasks.get(late.CHOICES))
             if cands:
                 _start(tasks, cands[0])
             elif CURRENT not in tasks:

@@ -262,10 +262,44 @@ def active_extra(tw, props, row, tid):
             and not state['base'].get('rebirth_level') and not request_error(state, tw, row['no']))
 
 
+def _scored_chapters(tw):
+    """Generic chapters with an authored ending meter and its debate source."""
+    def build():
+        meters = defaultdict(set)
+        questions = {}
+        for n, row in tw.rows['tasks'].items():
+            chapter = row.get('chapter_no')
+            if not chapter or chapter in MAIN or not story_engine.is_generic_main(tw, n):
+                continue
+            if row.get('ending_value'):
+                for group in row['ending_value']:
+                    meters[chapter].update(int(key) for key, _, _ in group)
+            if row.get('ques_argue_no'):
+                questions[row['ques_argue_no']] = chapter
+        result = set()
+        for line in tw.rows['debate'].values():
+            chapter = questions.get(line.get('ques_argue_no'))
+            if chapter not in meters:
+                continue
+            for slot in range(1, 5):
+                for reward in line.get(f'award_{slot}', ()):
+                    changes = tw.rows['rewards'].get(reward, {}).get('ending_value', ())
+                    if any(key in meters[chapter] for key, _ in changes):
+                        result.add(chapter)
+        return frozenset(result)
+    return story_engine._cached(tw, 'story.scored_chapters', True, build)
+
+
+def scored_question(tw, row):
+    return (row.get('task_type') == 1 and row.get('ques_argue_no')
+            and row.get('chapter_no') in _scored_chapters(tw))
+
+
 def _question_ids(tw):
     """debate_idx keys point to the debate.id used by the client's _click_data."""
     def build():
-        questions = {}
+        questions = {row['ques_argue_no']: n for n, row in tw.rows['tasks'].items()
+                     if scored_question(tw, row)}
         for n in index(tw)[0] | yiwen.chapters(tw).keys():
             question = tw.get('tasks', n).get('ques_argue_no')
             if question:
@@ -359,6 +393,17 @@ def _ending(tw, row, choices):
                 if meter == int(key):
                     score += change
     return (low == 'M' or score >= int(low)) and (high == 'M' or score <= int(high))
+
+
+def available_ending(tw, row, done, choices):
+    """Do not issue another ending after a legacy save has already taken one."""
+    if row.get('chapter_no') not in _scored_chapters(tw):
+        return True
+    for parent in row.get('pre_task', ()):
+        for sibling in tw.get('tasks', parent).get('post_task', ()):
+            if sibling in done and tw.get('tasks', sibling).get('ending_value'):
+                return False
+    return _ending(tw, row, choices)
 
 
 def _chapter_level(tw, row):
@@ -853,6 +898,18 @@ def award(state, world, row):
     if state['base'].get(PAID_TASKS, {}).get(row['no']):
         return
     rules.award(state, world, reward_row(world.tw, row))
+    # Settle the clicked option only on retirement, so cancelling the
+    # question before hand-in cannot pay twice. Ending meters are derived
+    # from the hidden trail. Only personality awards go through RewardPack.
+    if scored_question(world.tw, row):
+        ids = _question_ids(world.tw)
+        for idx, slot in state[TASKS].get(CHOICES, {}).items():
+            if ids.get(idx) != row['no']:
+                continue
+            line = world.tw.get('debate', idx)
+            for key in line.get(f'award_{slot}', ()):
+                if world.tw.get('rewards', key).get('zhijie_zengjia_guding_xingge'):
+                    rules.award(state, world, dict(task_type=row['task_type'], reward_table_no=key))
 
 
 def request_error(state, tw, number, *, finish=False):
@@ -963,7 +1020,13 @@ def _validate_choices(tw, bag, history, active):
             if not positive(idx) or idx not in ids:
                 raise FieldError((TASKS,), 'debate_branch')
             trails[ids[idx]][idx] = slot
+    # The same hidden map stores verified early chapter answers. Legacy
+    # branch-only instances have no click trail and remain readable.
     occupied = history | active.keys()
+    if trails:
+        current = {item['No']: item for tid, item in bag.items() if tid not in METADATA}
+        occupied.update(current)
+        active = {**active, **{n: item for n, item in current.items() if n in trails}}
     chosen = {}
     for n, trail in trails.items():
         target = _outcome(tw, n, trail)
