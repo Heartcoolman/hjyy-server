@@ -550,34 +550,56 @@ def _prune_limited(state, tw, now):
                 or (not limited[key].get('count') and not _off_cooldown(state, row, now))
                 or any(limited[key].get(k) != v for k, v in quote.items())):
             del limited[key]
-    limited['item_sort_list'] = [k for k in limited['item_sort_list'] if k in limited]
+    limited['item_sort_list'] = list(dict.fromkeys(
+        k for k in limited['item_sort_list'] if k.isdecimal() and k in limited))
 
 
-def open_shop(state, tw, raw, now):
-    """time_limit_shop_service:21,55,144–168; timelimit_shop.ShopItem:27.
-
-    SERVER_DRAFT_POLICY: absent a server-curated campaign, offer the first
-    recommend_sum eligible positive-weight rows by ID per local window.
-    An impression for a retired offer can request a refresh, never a discount.
+def _refresh_limited(state, tw, now):
+    """activity_time_limit_shop_handler:44 only shows a live window.
+    TimeLimitShopService:21 reports an impression *after* the offers exist.
+    SERVER_DRAFT_POLICY: no campaign selection algorithm is archived. Keep
+    deterministic positive-weight recommendations and the original deadline.
     """
     cfg = tw.get('tlshop_settings', 1)
-    require(state['base']['level'] >= cfg['unlock_level'], shop.LEVEL)
-    _offer(tw, raw)
     limited = state[fields.LIMITED]
-    if limited['ts_end'] > now:
+    if now < limited['ts_start']:
+        return
+    if now < limited['ts_end']:
         _prune_limited(state, tw, now)
-        return {}
-    offers = {}
+        if len(limited['item_sort_list']) >= cfg['recommend_sum']:
+            return
+    if state['base']['level'] < cfg['unlock_level']:
+        return
+    book = state[LOCAL]
+    if now >= limited['ts_end']:
+        # No client campaign sampler is shipped. Back off failed selection
+        # attempts using tlshop_settings.recommend_frequency.
+        if 'last_recommend' in book and now - book['last_recommend'] < cfg['recommend_frequency']:
+            return
+        book['last_recommend'] = now
+        limited = dict(ts_start=now, ts_end=now + cfg['last_time'],
+                       item_sort_list=[], reward_stages=limited['reward_stages'])
     for sid, row in sorted(tw.rows['tlshop_items'].items()):
-        if not _off_cooldown(state, row, now):
+        # A removed offer may already have sold in this window even when
+        # its row has no purchase_cd. Never create another copy at count 0.
+        if (str(sid) in limited or book.get('shop_last', {}).get(sid, -1) >= limited['ts_start']
+                or not _off_cooldown(state, row, now)):
             continue
         quote = _limited_offer(state, tw, cfg, sid, row, 1, now)
         if quote:
-            offers[str(sid)] = dict(quote, count=0)
-            if len(offers) == cfg['recommend_sum']:
+            limited[str(sid)] = dict(quote, count=0)
+            limited['item_sort_list'].append(str(sid))
+            if len(limited['item_sort_list']) == cfg['recommend_sum']:
                 break
-    state[fields.LIMITED] = dict(offers, ts_start=now, ts_end=now + cfg['last_time'],
-                                 item_sort_list=list(offers), reward_stages=limited['reward_stages'])
+    if not limited['item_sort_list']:
+        limited.update(ts_start=-1, ts_end=-1)
+    state[fields.LIMITED] = limited
+
+
+def open_shop(state, tw, raw, now):
+    require(state['base']['level'] >= tw.get('tlshop_settings', 1)['unlock_level'], shop.LEVEL)
+    _offer(tw, raw)
+    _refresh_limited(state, tw, now)
     return {}
 
 
@@ -711,11 +733,11 @@ def refresh(data, tw, now, *, login=False):
         _issue_questions(tw, book, ren, 'ren_answers', cfg['first_question_bank'],
                          cfg['first_question_number'])
     limited = data[fields.LIMITED]
-    if limited['ts_end'] > 0 and limited['ts_end'] <= now:
+    if login:
+        _refresh_limited(data, tw, now)
+    elif limited['ts_end'] > 0 and limited['ts_end'] <= now:
         data[fields.LIMITED] = dict(ts_start=-1, ts_end=-1,
                                     reward_stages=limited['reward_stages'], item_sort_list=[])
-    elif login and limited['ts_end'] > now:
-        _prune_limited(data, tw, now)
     if not login or day <= book.get('last_login', 0):
         return
     end = data.get(ONLINE, {}).get('ts_last_cal', 0)

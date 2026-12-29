@@ -15,7 +15,8 @@ async def dispose(session, name, args):
     if not player or player.session is not session:
         return
     async with player.lock:
-        if (world.players.get(guid) is not player or session.state != 'IN_GAME'
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME'
                 or player.pending):
             return
         props = player.actor.properties

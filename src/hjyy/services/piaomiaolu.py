@@ -201,8 +201,22 @@ def stale_clears(root, now):
 
 
 def prune(root, now):
-    for key in stale_clears(root, now):
+    stale = stale_clears(root, now)
+    if stale:
+        # SERVER_DRAFT_POLICY: retain the observed week after deleting
+        # its predecessor's clears. A wall-clock rollback must not reopen it.
+        root['get_ins_time'] = max(root['get_ins_time'], weekly_reset_ts(now))
+    for key in stale:
         del root['ins_finish_today'][key]
+
+
+def _available(rules, root, now, idx=None):
+    """Normal runs and sweeps share the same weekly ledger (refresh_right_info:353)."""
+    latest = max(root['get_ins_time'], *root['ins_finish_today'].values(), 0)
+    if latest > now and weekly_reset_ts(latest) > now:
+        return False
+    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
+    return idx not in done and len(done) < rules.runs_per_week
 
 
 def accept_error(rules, root, level, idx, now):
@@ -221,8 +235,7 @@ def accept_error(rules, root, level, idx, now):
         return ERR_INS_UNABLE
     if level > rules.max_level and idx in root['ins_finish_before']:
         return ERR_LEVEL_LIMIT
-    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
-    if idx in done or len(done) >= rules.runs_per_week:
+    if not _available(rules, root, now, idx):
         return ERR_NUM_LIMIT
     return ERR_OK
 
@@ -260,8 +273,7 @@ def sweep_error(rules, root, level, now):
         return ERR_NOT_FINISH_ALL
     if root['task_ins'] or root['task_boss_id']:
         return ERR_INS_IS_DURING
-    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
-    if len(done) >= rules.runs_per_week:
+    if not _available(rules, root, now):
         return ERR_SHAO_DANG_TIMES
     return ERR_OK
 
@@ -313,12 +325,12 @@ def owed(rules, state, number, idx, now):
     if number in rules.routes.bosses:
         return rules.chapters[rules.routes.bosses[number]].boss_reward, 0
     root, stage = state[ROOT], idx % 100
+    if rules.routes.stages.get(idx) != number or not _available(rules, root, now, idx):
+        return None, 0
     chapter = rules.chapters[idx // 100]
     if idx not in root['ins_finish_before']:
         return chapter.first_rewards[stage], chapter.fragments[stage]
-    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
-    if (state['base']['level'] <= rules.max_level and idx not in done
-            and len(done) < rules.runs_per_week):
+    if state['base']['level'] <= rules.max_level:
         return chapter.repeat_rewards[stage], 0
     return None, 0
 
@@ -359,6 +371,11 @@ def settle(world, state, number, tid, idx, reward, fragments, now):
     """Apply one finished run. A full bag raises before anything changes."""
     rules = load_rules(world.tw)
     routes = rules.routes
+    if not is_live(state, number, tid, idx, routes):
+        raise FieldError((ROOT,), 'stale_run')
+    row, expected = owed(rules, state, number, idx, now)
+    if row is None or fragments != expected:
+        raise FieldError((ROOT,), 'stale_reward')
     if reward:
         mail.apply_reward(world, state, reward)
         if number not in routes.bosses and idx in state[ROOT]['ins_finish_before']:

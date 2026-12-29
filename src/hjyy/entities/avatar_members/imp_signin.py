@@ -49,7 +49,7 @@ async def retroactive(session, name, args):
 
 async def week_reward(session, name, args):
     await _call(session, name, signin.E_WEEK_REWARD,
-                lambda data, tw, now, bound: signin.week_reward(data, tw, bound=bound))
+                lambda data, tw, now, bound: signin.week_reward(data, tw, bound=bound, now=now))
 
 
 async def login_reward(session, name, args):

@@ -456,12 +456,18 @@ class Instances:
         if not rules_of.is_live(state, run.number, run.tid, run.idx, self.routes):
             run.settled = True
             return
+        rules = rules_of.load_rules(world.tw)
+        row, fragments = rules_of.owed(rules, state, run.number, run.idx, run.finished_at)
+        if row is None:
+            # A retry after a full bag must still own the weekly claim.
+            # Retire an ineligible run without a payout or a success event.
+            await self._fail(run, player)
+            await self._leave(run, player, 'piaomiaolu_exit')
+            return
         try:
             if run.reward is None:
-                rules = rules_of.load_rules(world.tw)
-                row, fragments = rules_of.owed(rules, state, run.number, run.idx, run.finished_at)
                 level = state['base']['level']
-                run.reward = (rules_of.roll(world.tw, row, level) if row else None), fragments
+                run.reward = rules_of.roll(world.tw, row, level), fragments
             payload, fragments = run.reward
             if payload:
                 mail.apply_reward(world, state, payload)   # preview on the copy

@@ -11,7 +11,8 @@ from hjyy.sync.live import FieldError
 from . import day_play, economy_core as economy, level_cap, mall
 from .chapter import DOING, instance_key
 from .tables import positive, TableError
-from .task_items import NORMAL_BAG
+from .task_items import BAG, NORMAL_BAG
+from .tw_data import generation_index
 
 # common/consts/money_consts: TYPE_SILVER, TYPE_GOLD. No token substitution.
 CURRENCIES = {2: 'silver', 3: 'gold'}
@@ -65,31 +66,42 @@ def refresh_shop(state, tw, now):
             del entries[no]
 
 
-def _school_goods(state, tw, row, body, now):
-    """TW npcs.button_*_function 13 → npcshop_sub_types.npcshop_type → goods."""
-    from . import cycled_tasks, story_engine
+def shop_parents(npc):
+    # npc_func.start_to_transacting:642–657. Function 13 opens a shop parent.
+    for key, function in npc.items():
+        if function == 13 and key.startswith('button_') and key.endswith('_function'):
+            params = npc.get(key.removesuffix('function') + 'params', ())
+            if len(params) == 1:
+                yield params[0]
 
-    if body is None:
+
+def _at_task_vendor(tw, row, body):
+    """NpcshopService.buy:254 sends goods_no, count without a task identifier.
+
+    task_stuffs selects the bag. Prove the sale through the current scene's
+    NPC button and both shop indices, independent of any active procurement.
+    """
+    from . import story_engine
+
+    vendor = row['npcshop_np']
+    parent = tw.rows['npcshop_sub_types'].get(vendor, {}).get('npcshop_type')
+    goods = row['goods_no']
+    if (body is None or not positive(parent)
+            or goods not in tw.rows['npcshop_type_items'].get(vendor, {}).get('items_no', ())
+            or goods not in tw.rows['npcshop_stuffs'].get(row['prop_equip_no'], {}).get('items_no', ())):
         return False
-    tid = str(cycled_tasks.SCHOOL_LOOPS.get(body.school))
-    item = state.get('tasks_data', {}).get(tid)
-    if not item or item.get('state') != DOING or item.get('ID') != tid:
-        return False
-    cycle = cycled_tasks._valid_entry(state, tw, tid, now)
-    if (not cycle or cycle['ring_task_no'] != item['No']
-            or item.get('cycle_number') != cycle['total_cnt'] + 1):
-        return False
-    task = tw.get('tasks', item['No'])
-    if (task.get('task_type') != 3 or body.school not in task.get('school_no', ())
-            or body.school not in row.get('school_limit', (body.school,))
-            or row['prop_equip_no'] not in task.get('seller_stuff_no', ())
-            or not story_engine.near_npc(tw, body, task['seller_space_id'], task['seller_id'])):
-        return False
-    npc = tw.get('npcs', task['seller_id'])
-    parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
-    return any(value == 13 and key.startswith('button_') and key.endswith('_function')
-               and npc.get(key.removesuffix('function') + 'params') == (parent,)
-               for key, value in npc.items())
+    scene = body.spaceno
+
+    def vendors():
+        groups = {}
+        for point in tw.rows.get(f'spaces.s{scene}.npc', {}).values():
+            npc_no = point.get('npc_no')
+            for group in shop_parents(tw.rows['npcs'].get(npc_no, {})):
+                groups.setdefault(group, set()).add(npc_no)
+        return groups
+
+    shops = generation_index(tw, 'shop.vendors', scene, vendors)
+    return any(story_engine.near_npc(tw, body, scene, npc) for npc in shops.get(parent, ()))
 
 
 def _buy_guide_face(state, bag, row, count, body, now):
@@ -242,10 +254,14 @@ def buy(state, bag, no, count, now, *, body=None):
             return CLOSED
         return FORBIDDEN
     template = row['prop_equip_no']
-    if task_good and not _school_goods(state, tw, row, body, now):
+    if task_good and not _at_task_vendor(tw, row, body):
         return FORBIDDEN
+    if task_good and 'school_limit' in row and body.school not in row['school_limit']:
+        return SCHOOL
     item = tw.rows['task_stuffs' if task_good else 'stuff_items'].get(template)
-    if not item or not positive(item.get('wraplimit')) or 'cycle_max_num' in item:
+    # common/container/item.py:47 defaults a missing wraplimit to one.
+    # TaskItems requires an explicit limit. Keep its validation in sync.
+    if not item or not positive(item.get('wraplimit', None if task_good else 1)) or 'cycle_max_num' in item:
         return FORBIDDEN
     base = state['base']
     if base['level'] < row.get('level_limit', 0):
@@ -268,6 +284,8 @@ def buy(state, bag, no, count, now, *, body=None):
         if exc.reason in ('bag_full', 'over_limit'):
             return FULL
         raise
+    except TableError:
+        return FORBIDDEN
     base[currency] -= cost
     record_purchase(state, no, bought + count, now)
     return OK
@@ -278,7 +296,7 @@ def sell(state, bag, raw_id, count):
     # multiplies sell_price by count. text_msg[121062] explicitly names copper.
     key = instance_key(raw_id)
     stack = state[NORMAL_BAG].get(key)
-    if not stack:
+    if not stack or key in state.get(BAG, {}):
         return BAD_ID
     if not positive(count) or count > stack['wrap_count']:
         return BAD_COUNT

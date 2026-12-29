@@ -49,11 +49,20 @@ WEEK_ALL_FINISH, WEEK_DAY_LIMIT = 132004, 132005
 SIGNED, RETRO = 1, 2
 
 
+def _stale(data, tw, today):
+    # signin_tag is keyed only by day-of-month. A previous month's day
+    # must never be looked up or inserted in the current month's map.
+    state = data[SIGNIN]
+    latest = max(state['refresh_time'], state['week_refresh_time'],
+                 data.get('day_play', {}).get('refresh_time', 0))
+    return latest and game_day(tw, latest) > today
+
+
 def refresh(data, tw, now):
     """Clear the month and week marks once their period has passed."""
     state, today = data[SIGNIN], game_day(tw, now)
     seen = game_day(tw, state['refresh_time']) if state['refresh_time'] else None
-    if seen is not None and seen >= today:
+    if seen == today or _stale(data, tw, today):
         return False
     if seen is not None and (seen.year, seen.month) != (today.year, today.month):
         state['signin_tag'] = {}
@@ -100,7 +109,7 @@ def _rewards(data, tw, reward_ids, bound):
 def signin(data, tw, now, *, bound):
     state, today = data[SIGNIN], game_day(tw, now)
     key = str(today.day)
-    if state['signin_tag'].get(key):
+    if _stale(data, tw, today) or state['signin_tag'].get(key):
         return HAS_SIGNIN
     try:
         _day_reward(data, tw, today, bound)
@@ -116,7 +125,7 @@ def retroactive(data, tw, now, *, bound):
     state, today = data[SIGNIN], game_day(tw, now)
     config = tw.get('signin', 1)
     last = state['last_retroactive_time']
-    if last and game_day(tw, last) >= today:
+    if _stale(data, tw, today) or last and game_day(tw, last) >= today:
         return ERTROACTIVE_LIMIT
     if state['retroactive_count'] >= config['retroactive_num']:
         return MORE_THAN_ERTROACTIVE
@@ -146,9 +155,11 @@ def retroactive(data, tw, now, *, bound):
     return OK
 
 
-def week_reward(data, tw, *, bound):
+def week_reward(data, tw, *, bound, now=None):
     """The next unclaimed signin_week tier."""
     state = data[SIGNIN]
+    if now is not None and _stale(data, tw, game_day(tw, now)):
+        return WEEK_DAY_LIMIT
     tier = state['week_has_reward'] + 1
     row = tw.rows['signin_week'].get(tier)
     if row is None:

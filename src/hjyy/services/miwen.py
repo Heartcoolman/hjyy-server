@@ -37,12 +37,15 @@ def unlock_item(state, tw, key, now):
     base = tw.rows.get('tianjimilu_miwen_base', {}).get(secret_id)
     category = base.get('type_1') if base else None
     if (not base or base.get('id') != secret_id or type(category) is not int
+            or base.get('secret_item_id', item_no) != item_no
             or category not in (2, 3)):
         return BAD_ITEM, item_no, secret_id
     root = state.get(ROOT, {})
     unlocked = root.get(UNLOCKED, {}) if type(root) is dict else None
     unlocked_map = unlocked.get(category, {}) if type(unlocked) is dict else None
-    if type(unlocked_map) is dict and secret_id in unlocked_map:
+    if type(unlocked_map) is not dict:
+        return BAD_ITEM, item_no, secret_id
+    if secret_id in unlocked_map:
         # TianjimiluService:397 checks membership; an unlocked secret never
         # consumes a second copy of its item.
         return FORBIDDEN, item_no, secret_id
