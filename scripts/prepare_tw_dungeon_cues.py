@@ -1,4 +1,4 @@
-"""Reproduce the combat-only projection of all TW 63.1.1.79 MHexData skill_cues shards."""
+"""Reproduce TW combat timelines and all seven shards' animation translations."""
 import argparse
 from hashlib import sha256
 import json
@@ -22,6 +22,7 @@ OUTPUT = ROOT / 'data/tw_dungeon_skill_cues.json'
 PREFIX = 'LocalData/Patch/HD/QZDLDSDODOI3DZQIDIQZI3Z'
 SUFFIXES = '@_`ZXID'
 ROWS = 62344
+TRANSLATIONS = 89382
 _U16, _I32, _U32, _F32 = map(Struct, ('<H', '<i', '<I', '<f'))
 _COLUMNS = ('duration', 'wait_client', 'sid', 'cues', 'min_duration')
 
@@ -151,7 +152,8 @@ def _pairs(tw):
 
 def generate():
     pairs = _pairs(TwData.load())
-    result, shards, seen = {}, [], set()
+    result, motion, shards, seen = {}, {}, [], set()
+    translated = 0
     with reader() as source:
         split = _declaration(source, 'py2cpp_split', 'split')
         if (_declaration(source, 'py2cpp', 'targets') != (6, 'str')
@@ -167,11 +169,22 @@ def generate():
                     raise ValueError(f'duplicate skill cue {key}')
                 seen.add(key)
                 keys.append(key)
+                # Cumulative model-local XYZ at the cue, including markers
+                # without data (type 0). Never sum the samples or sort ties.
+                trans = [(c['ts'], c['type'], c['trans']) for c in row['cues'] if 'trans' in c]
+                if any(len(xyz) != 3 or any(type(v) not in (int, float) for v in xyz)
+                       for _, _, xyz in trans):
+                    raise ValueError(f'invalid translation {key}')
+                translated += len(trans)
                 if row['sid'][:2] not in pairs:
+                    # Do not turn an unreviewed animation into a combat timeline.
+                    if trans:
+                        motion[key] = [row['duration'], trans]
                     continue
                 # cue_consts.py:18/39/43. Keep source order and repeated hits.
                 record = {k: row[k] for k in ('duration', 'wait_client', 'min_duration') if k in row}
                 record['source'] = [index, offset]
+                record['trans'] = trans
                 record['events'] = [(c['ts'], c['type'], c['data']) for c in row['cues']
                                     if c['type'] in (5, 104)]
                 ends = [c['ts'] for c in row['cues'] if c['type'] == 105]
@@ -184,9 +197,10 @@ def generate():
                     or (index < len(split['indexes']) and max(keys) != split['indexes'][index])):
                 raise ValueError('skill_cues split boundary mismatch')
             shards.append(dict(name=name, sha256=sha256(raw).hexdigest(), count=len(keys)))
-    if len(seen) != ROWS:
+    if len(seen) != ROWS or translated != TRANSLATIONS:
         raise ValueError('incomplete skill_cues')
-    doc = dict(build=BUILD, table='skill_cues', count=len(seen), shards=shards, rows=result)
+    doc = dict(build=BUILD, table='skill_cues', count=len(seen), shards=shards, rows=result,
+               motion=motion, translations=translated)
     return json.dumps(doc, sort_keys=True, separators=(',', ':'), allow_nan=False).encode() + b'\n'
 
 

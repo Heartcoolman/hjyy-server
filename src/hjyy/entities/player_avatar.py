@@ -123,6 +123,10 @@ async def move(session, msg):
                     return
                 if player.travel.deck_end and info.pos.HasField('y'):
                     xyz = story_navigation.deck_height(player, xyz, now)
+                if (info.HasField('pos') and player.travel.relocation
+                        and player.travel.stale_relocation(player, xyz, now)):
+                    await player.travel.remind_relocation(player, now)
+                    return
                 vertical_return = player.air.check(player, xyz, now)
                 if (player.roof and info.pos.HasField('y')
                         and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, now)):
@@ -132,26 +136,35 @@ async def move(session, msg):
                 xyz = player.travel.check(char.position, xyz, yaw, info.speed, now,
                                           arrival_yaw=char.yaw if player.pending else None,
                                           speed_limit=player.air.speed_limit,
-                                          vertical_return=vertical_return, player=player)
+                                          vertical_return=vertical_return, player=player,
+                                          has_position=info.HasField('pos'))
         except MoveError as exc:
             if (str(exc) == 'distance_limit' and player and player.travel
                     and player.travel.discard_movie_tail(player, info, now)):
                 return
+            detail = {}
+            if str(exc) == 'distance_limit' and player and player.travel:
+                travel = player.travel
+                mode = player.air.mode(player, now).name.lower()
+                if travel.relocation:
+                    mode = 'relocation'
+                elif travel.roll or travel.skill:
+                    mode = 'roll' if travel.roll else 'skill'
+                elif exc.detail.get('riding'):
+                    mode = 'riding'
+                detail = dict(mode=mode, jump_state=player.air.jump_state,
+                              horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
+                              vertical=round(xyz[1] - char.position[1], 4),
+                              elapsed_ms=round((now - travel.updated) * 1000),
+                              remaining=round(travel.remaining, 4), **exc.detail)
+                if player.air.active:
+                    detail['height'] = round(xyz[1], 4)
+                if session.app.config.auto_chapter and now >= travel.correct_after:
+                    detail.update(chapter.transit_diagnostic(player, xyz, now))
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None
                 player.air.scripted = None
             session.app.counters['rejected_moves'] += 1
-            detail = {}
-            if (str(exc) == 'distance_limit' and session.app.config.catalog_items
-                    and player.air.active and now >= player.travel.correct_after):
-                detail = dict(jump_state=player.air.jump_state, height=round(xyz[1], 4),
-                              horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
-                              elapsed_ms=round((now - player.travel.updated) * 1000),
-                              remaining=round(player.travel.remaining, 4),
-                              vertical_return=round(vertical_return, 4))
-            elif (str(exc) == 'distance_limit' and session.app.config.auto_chapter
-                  and now >= player.travel.correct_after):
-                detail = chapter.transit_diagnostic(player, xyz, now)
             session.log('protocol', event='rejected_move', reason=str(exc), **detail,
                         entity_match=msg.entityid == session.entity.wire_id,
                         has_guid=info.HasField('guid'), guid_match=info.guid == session.entity.guid,

@@ -1,5 +1,6 @@
 """TW jump_consts, JumpAttr and SyncJump. See docs/tw_mobility.md."""
 import time
+from time import perf_counter
 from uuid import uuid4
 
 from hjyy.sync.live import FieldError
@@ -124,11 +125,11 @@ def _reject(player, name, reason):
 async def tutorial_drop(session, name, args):
     """XinshouManager:36–52,63–69 -> StateXinshouDropDie:133–144.
 
-    The local area check starts an animation. Its completion is a notice
-    without a callback, position or damage. The server's last checked pose
-    can still be inside the polygon (pure P1317–1323). Never infer a death.
+    The polygon exit is local. P1431 still places the server inside tag.
+    s74.rebirth_table and save_point are empty. Reuse checked ground only.
+    StateXinshouDropDie:16–18 -> SyncRevive:12 -> StateRevive:40–45,67.
     """
-    from .chapter import FINISHED
+    from . import chapter, chapter_rules, p11_spar
 
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
@@ -139,14 +140,53 @@ async def tutorial_drop(session, name, args):
             return
         body = player.actor.body
         entry = world.tw.rows['xinshou_info'].get(body.school)
-        if (entry and body.spaceno in entry['space_no'] and entry.get('drop_cutscene')
-                and not player.actor.properties.snapshot_root(FINISHED, View.OWNER).get(entry['abandon_task'])):
-            session.log('protocol', event='action_notice', rpc_name=name,
-                        scene=body.spaceno, epoch=player.view.epoch)
+        props, travel, air = player.actor.properties, player.travel, player.air
+        if (args or not entry or body.spaceno not in entry['space_no'] or not entry.get('drop_cutscene')
+                or not travel or player.space_id or mounts.blocked(player) or player.combat.in_battle
+                or player.combat.cast or props.snapshot_root('mount', View.OWNER)['is_riding']):
+            return
+        done = props.snapshot_root(chapter.FINISHED, View.OWNER)
+        if done.get(entry['abandon_task']):
+            return
+        session.log('protocol', event='action_notice', rpc_name=name,
+                    scene=body.spaceno, epoch=player.view.epoch)
+        tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
+        task = tasks.get(tasks.get(chapter.CURRENT), {})
+        chain = chapter_rules.route(world.tw, body.school)
+        number = task.get('No')
+        now = time.monotonic()
+        ground = air.ground_pose(player)
+        if (task.get('state') != chapter.DOING or number not in chain[:chain.index(entry['abandon_task'])]
+                or done.get(number) or air.mode(player, now) is Motion.CUTSCENE or not ground
+                or travel.tutorial_recovery or travel.relocation):
+            return
+        if not all(done.get(n) for n in world.tw.get('tasks', number).get('pre_task', ())):
+            return
+        pos, yaw = ground.position, ground.yaw
+        if not p11_spar._inside(pos, entry['tag']):
+            # If the boundary-crossing pose did reach the server, roll back
+            # only that checked ground step. Never follow a supplied position.
+            if air.active or not travel.previous_ground:
+                return
+            pos, yaw = travel.previous_ground
+            if not p11_spar._inside(pos, entry['tag']):
+                return
+        travel.limits.destination(pos, yaw)
+        source = body.position
+        await cancel_flight_locked(world, player, realtime=True)
+        air.on_land = True
+        ground.position, ground.yaw = pos, yaw
+        player.actor.activity.finish(cancelled=True)
+        player.actor.stop_run(now, landing=True)
+        travel.relocate(now, source=source, anchor=pos)
+        travel.tutorial_recovery = player.view.epoch, ground.position
+        player.actor.sync(sync_event('Revive'), dict(pos=list(ground.position), yaw=float(ground.yaw),
+                                                      no_harm_text=True), observers=False)
+        await combat.finish(world, player)
 
 
 async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
-                   after_commit=None, dismount=False, combat_rate=False):
+                   after_commit=None, dismount=False, realtime=False):
     replies = []
 
     def save(state):
@@ -156,7 +196,7 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
         return b'jump'
 
     receipt = None
-    if not (combat_rate and combat.live_edit(world, player, ('jump',), save)):
+    if not (realtime and combat.live_edit(world, player, ('jump',), save)):
         with combat.measure_phase('commit_ms'):
             receipt = await world.change_locked(player, uuid4().hex, save)
     if dismount:
@@ -195,7 +235,7 @@ def _flight_limit(tw, attrs, code):
     return attrs['FLY_SPD'] + max(row[key] for row in tw.rows['jump_operation'].values())
 
 
-async def _change(world, player, code, *, force_fall=False):
+async def _change(world, player, code, *, force_fall=False, realtime=False):
     air, tw = player.air, world.tw
     old = air.jump_state
     if code == old:
@@ -235,10 +275,14 @@ async def _change(world, player, code, *, force_fall=False):
         # The lock spans validation, the SQLite commit and this transition.
         # Never expose a new airborne body before its charge has committed.
         if not old and not downhill:
-            player.travel.roll = None
+            player.travel.roll = player.travel.skill = player.travel.banquet_dash = None
             air.begin(player, tick, relaunch=relaunch)
         if code & RUN and not end:
             air.run_phase(tick, falling=bool(code & FALL))
+        elif code & START:
+            air.paid_stage(player.travel, tick, speed_limit or attrs['FLY_SPD'])
+        elif code & FALL:
+            air.falling(player.travel)
         # A 0 directly after 403 may precede the drop skill. Any other
         # transition disarms that motion, including stage 4 and gliding.
         if code:
@@ -262,7 +306,7 @@ async def _change(world, player, code, *, force_fall=False):
             air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
 
     await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
-                   after_commit=advance, dismount=dismount)
+                   after_commit=advance, dismount=dismount, realtime=realtime and not dismount)
 
 
 def _movement_rate(tw, player, school, attrs, battle, jump, *, reset_water=False):
@@ -331,10 +375,11 @@ async def handle_locked(world, player, name, args):
             if roll and player.combat.cast is roll.cast:
                 roll.paid = True
 
-        await _publish(world, player, jump, after_commit=confirm_roll)
+        with combat.observe(player.session, name, perf_counter()):
+            await _publish(world, player, jump, after_commit=confirm_roll, realtime=True)
 
 
-async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False):
+async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False, realtime=False):
     """Apply changes of rate and the two endpoints, not one write per tick."""
     air = player.air
     if air.active and not interrupted and mounts.blocked(player):
@@ -342,7 +387,7 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
     interrupted = interrupted or not air.active
     school, attrs, jump, battle = _context(player)
     if air.glide_until and tick >= air.glide_until and not interrupted:
-        await _change(world, player, LAST_FALL, force_fall=True)
+        await _change(world, player, LAST_FALL, force_fall=True, realtime=realtime)
         return
     event = None
     if interrupted and air.jump_state:
@@ -362,17 +407,17 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
         if wet:
             jump.update(InWater=0, InDeepWater=0)
         jump.update(JP=jp, JP_resume_ts=now, JP_resume_accelerated_speed=0., JP_resume_speed=speed)
-        await _publish(world, player, jump, event=event, combat_rate=combat_rate)
+        await _publish(world, player, jump, event=event, realtime=realtime or combat_rate)
 
 
-async def cancel_flight_locked(world, player):
+async def cancel_flight_locked(world, player, *, realtime=False):
     """End a flight before death or another server-side interruption."""
     tick = time.monotonic()
     interrupted = player.air.cancel(player, tick)
     if not interrupted and not player.air.jump_state:
         return False
     if player.actor.properties.has_root('mount'):
-        await tick_locked(world, player, tick, interrupted=True)
+        await tick_locked(world, player, tick, interrupted=True, realtime=realtime)
     return True
 
 

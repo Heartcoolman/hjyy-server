@@ -14,12 +14,12 @@ from hjyy.config import ROOT
 from .tables import BUILD, TableError, _freeze, unique
 
 FILE = ROOT / 'data/tw_dungeon_skill_cues.json'
-DIGEST = 'f8fa0ee6f851d8282604d8a89d96002ee347da24a4ee536698908e033c7479bf'
+DIGEST = '272ed77b2af814bd97ecf5269298e4207f2168194e5a1f326c887abd0507522a'
 HIT, MAGIC = 104, 5  # common/consts/cue_consts.py:39,18
 
 
 @cache
-def records():
+def _load():
     if FILE.resolve() != FILE:
         raise TableError('skill_cues', reason='redirected_source')
     data = FILE.read_bytes()
@@ -27,17 +27,27 @@ def records():
         raise TableError('skill_cues', reason='file_checksum')
     doc = json.loads(data, object_pairs_hook=unique)
     if (doc['build'] != BUILD or doc['table'] != 'skill_cues' or doc['count'] != 62344
-            or len(doc['shards']) != 7 or sum(src['count'] for src in doc['shards']) != doc['count']):
+            or len(doc['shards']) != 7 or sum(src['count'] for src in doc['shards']) != doc['count']
+            or doc['translations'] != 89382):
         raise TableError('skill_cues', reason='invalid_projection')
-    return _freeze(doc['rows'])
+    # Keep the unprojected animations out of hit/field lookup. Freeze their
+    # vectors only when a server-approved player skill actually needs them.
+    return _freeze(doc['rows']), doc['motion']
 
 
-def timeline(skill_id, model_id, variant=0):
+def records():
+    return _load()[0]
+
+
+def timeline(skill_id, model_id, variant=0, *, motion=False):
     key = f'{skill_id}_{model_id}'
-    rows = records()
-    if variant >= 0 and (clip := rows.get(f'{key}_{variant}')):
-        return clip
-    return rows.get(key)
+    rows, extras = _load()
+    for candidate in ((f'{key}_{variant}', key) if variant >= 0 else (key,)):
+        if clip := rows.get(candidate):
+            return clip
+        if motion and candidate in extras:
+            duration, trans = extras[candidate]
+            return _freeze(dict(duration=duration, trans=trans))
 
 
 def monster_clip(tw, template, skill_id, *, stage=1, variant=0):
