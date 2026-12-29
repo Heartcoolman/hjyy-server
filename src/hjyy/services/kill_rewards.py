@@ -32,6 +32,7 @@ import asyncio
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import json
+import sqlite3
 import time
 
 from hjyy.sync import daily
@@ -388,8 +389,85 @@ async def recover_locked(world, player, *, login_revision=None):
             world.app.gaps.error(exc, player.session)
 
 
-async def _share(world, player):
+@dataclass(slots=True)
+class Checkpoint:
+    """One frozen kill, ordered after this character's previous kill."""
+    owner: object
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+    pushed: bool = False
+    task: asyncio.Task | None = None
+
+
+def enqueue(world, player, operation, change, extra_commit):
+    """Called under the actor lock. Only the independent snapshot goes to SQLite."""
+    props = player.actor.properties
+    entity = props.entity_id
+    previous = world.kill_writes.get(entity)
+    if previous:
+        if previous.task.done():
+            previous.task.result()  # A failed write must not be bypassed.
+        # A prior tick could have been interrupted before its flush.
+        previous.ready.set()
+    draft, result = props.stage_checkpoint(change)
+    ticket = Checkpoint(player)
+
+    async def write():
+        if previous:
+            await previous.task
+        await ticket.ready.wait()
+        started = time.perf_counter()
+        # Retry the frozen document and its prepared attachments, never the
+        # reward roll, task increment or live edit. The operation is unique.
+        for attempt in range(3):
+            try:
+                receipt = await world.app.db.commit_properties(
+                    draft, operation, lambda _: result, extra_commit=extra_commit)
+                break
+            except (OSError, sqlite3.OperationalError):
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(.05 * (attempt + 1))
+        props.confirm_checkpoint(draft)
+        if ticket.pushed:
+            await world.app.db.delivered(receipt)
+        player.session.log('protocol', event='kill_checkpoint', revision=receipt.revision,
+                           persist_ms=round((time.perf_counter() - started) * 1000, 3))
+        if world.kill_writes.get(entity) is ticket:
+            del world.kill_writes[entity]
+
+    def completed(task):
+        if not task.cancelled() and (error := task.exception()) is not None:
+            # Fail closed. Leave the failed barrier in place so neither a
+            # later transaction nor logout can overwrite an unconfirmed kill.
+            world.app.gaps.error(error, player.session)
+            player.session.conn.abort()
+
+    ticket.task = asyncio.create_task(write(), name=f'kill-checkpoint-{player.actor.guid}')
+    ticket.task.add_done_callback(completed)
+    world.kill_writes[entity] = ticket
+    return ticket
+
+
+async def flush_checkpoints(world, player=None, *, peers=False):
+    """Wait only at a durable boundary. Joint writes can include locked peers."""
+    if player is None:
+        writes = tuple(world.kill_writes.values())
+    else:
+        own = world.kill_writes.get(player.actor.properties.entity_id)
+        writes = (own,) if own else ()
+        if peers:
+            writes += tuple(t for t in world.kill_writes.values() if t is not own
+                            and t.owner.lock.locked() and t.owner.actor.properties.pending_mirror)
+    for ticket in writes:
+        # Also covers disconnect before finish() and nested durable edits.
+        ticket.ready.set()
+        await asyncio.shield(ticket.task)
+
+
+async def _share(world, player, checkpoint=None):
     try:
+        if checkpoint is not None:
+            await asyncio.shield(checkpoint.task)
         async with player.lock:
             await recover_locked(world, player)
     except Exception as exc:
@@ -397,14 +475,15 @@ async def _share(world, player):
 
 
 async def deliver(world, player, plan):
-    """After the killer's commit: tell the killer and pay the other fighters."""
+    """Notify the killer now. The other fighters claim only committed shares."""
     if plan is None:
         return
     _log(player, plan)
+    checkpoint = world.kill_writes.get(player.session.char.id) if plan.others else None
     for other in world.players.values() if plan.others else ():
         if other.session.char.id not in plan.others:
             continue
-        task = asyncio.create_task(_share(world, other), name=f'kill-share-{other.actor.guid}')
+        task = asyncio.create_task(_share(world, other, checkpoint), name=f'kill-share-{other.actor.guid}')
         world.reward_tasks.add(task)
         task.add_done_callback(world.reward_tasks.discard)
     await _announce(player, plan)
@@ -412,5 +491,6 @@ async def deliver(world, player, plan):
 
 async def drain(world):
     """Wait for pending participant rewards (shutdown and tests)."""
+    await flush_checkpoints(world)
     while world.reward_tasks:
         await asyncio.gather(*list(world.reward_tasks), return_exceptions=True)

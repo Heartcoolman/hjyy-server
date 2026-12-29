@@ -152,7 +152,11 @@ class Lessons(Loopback):
         self.changes.clear()
         await self.finish(peer, tid)
         expected = [(chapter.DELETE, old, old, 4)]
-        for no in self.tw.get('tasks', old).get('post_task', ()):
+        if tid in peer.props[chapter.TASKS]:
+            no = peer.props[chapter.TASKS][tid]['No']
+            follow = self.tw.get('tasks', old).get('post_task', ())
+            if follow:
+                self.assertEqual(follow, (no,))
             expected.append((chapter.INSERT, no, no, chapter.DOING))
             self.assertEqual(peer.props[chapter.TASKS][chapter.CURRENT][1], self.tracked)
         self.assertEqual(self.changes, expected)
@@ -192,13 +196,14 @@ class Lessons(Loopback):
         await self.move_to(role, point)
         await self.objective(peer, tid, 'finish_npc_dialog', rules.DIALOG)
         await self.advance(peer, tid)
-        self.assertNotIn(tid, peer.props[chapter.TASKS])
         self.assertEqual(peer.props[cycles.CYCLED][tid]['total_cnt'], 1)
-        self.changes.clear()
-        self.assertEqual(await self.rpc(peer, 'fetch_task', tid, back='fetch_task_back'), [True, 0])
         second = peer.props[chapter.TASKS][tid]
         self.assertEqual(second['cycle_number'], 2)
-        self.assertEqual(self.changes, [(chapter.INSERT, second['No'], second['No'], chapter.DOING)])
+        self.assertEqual(self.changes[-1], (chapter.INSERT, second['No'], second['No'], chapter.DOING))
+        self.changes.clear()
+        self.assertEqual(await self.rpc(peer, 'fetch_task', tid, back='fetch_task_back'), [True, 0])
+        self.assertEqual(peer.props[chapter.TASKS][tid], second)
+        self.assertFalse(self.changes)
         self.changes.clear()
         self.assertEqual((await self.rpc(peer, 'abandon_task', tid, back='abandon_task_back'))[:2], [True, 0])
         self.assertEqual(self.changes, [(chapter.DELETE, second['No'], second['No'], 8)])

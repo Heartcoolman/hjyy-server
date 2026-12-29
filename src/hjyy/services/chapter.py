@@ -442,6 +442,12 @@ def _inside(tw, row, xyz):
     return abs(xyz[1] - y) <= height and math.hypot(xyz[0] - x, xyz[2] - z) <= radius
 
 
+def _same_step(previous, current):
+    # A weighted draw may repeat the very same template in the next ring.
+    return (previous.get('No') == current.get('No')
+            and previous.get('cycle_number') == current.get('cycle_number'))
+
+
 def material_updates(props, delivery):
     """Owner callbacks after task and inventory writes. master_task:159–161
     only closes the picker. imp_tasks:73–105,378–391 needs INSERT to index
@@ -452,7 +458,7 @@ def material_updates(props, delivery):
         return
     before = props.previous_root(delivery, TASKS) or {}
     for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
-        if (before.get(tid, {}).get('No') != item['No']
+        if (not _same_step(before.get(tid, {}), item)
                 and cycled_tasks.school_instance(tid, item)):
             yield tid, {'task_no': item['No']}, INSERT, []
             continue
@@ -498,7 +504,7 @@ def completed_updates(props, delivery, remaining):
     before = props.previous_root(delivery, TASKS) or {}
     after = props.snapshot_root(TASKS, View.OWNER)
     for tid, item in instances(before):
-        if after.get(tid, {}).get('No') == item['No']:
+        if _same_step(after.get(tid, {}), item):
             continue
         terminal = 4  # avatar/tasks.STATE_DONE
         message = pb.AoiProp(guid=props.guid)
@@ -1308,6 +1314,20 @@ def valid_answer_percent(percent):
     return type(percent) in (int, float) and 0 <= percent <= 1
 
 
+def _school_destination(tw, tid, row):
+    # state_navigate:1434–1457 reads target_space and target_position
+    # independently. Infer a missing map only for a local continuation when
+    # the predecessor, loop NPC and authored scene name all agree.
+    if row.get('target_position') and not row.get('target_space') and not row.get('parallel_universes'):
+        scene = tw.get('loop_task', int(tid)).get('npc_space')
+        previous = row.get('pre_task', ())
+        if (scene and previous and row.get('scene_name')
+                and tw.get('scene_info', scene).get('name') == row['scene_name']
+                and all(tw.get('tasks', n).get('task_npc_world') == scene for n in previous)):
+            return dict(row, target_space=scene)
+    return row
+
+
 async def _school_objective(world, player, name, tid, item, row, stuffs, extra):
     """TaskService uses the same objective RPCs with a short loop ID."""
     body, tw = player.actor.body, world.tw
@@ -1333,6 +1353,8 @@ async def _school_objective(world, player, name, tid, item, row, stuffs, extra):
         return 'task_conditions'
     if key == rules.CUTSCENE and len(pending) != 1:
         return 'premature_animation'
+    if key == rules.DESTINATION:
+        row = _school_destination(tw, tid, row)
     if (key == rules.EVENT and row.get('need_event_no') != row.get('event_npc_no')
             or not rules.in_range(tw, row, key, body.spaceno, body.position)):
         return await _failure(player.session, name, tid, row['no'], rules.REQUIRED[key])
@@ -1392,8 +1414,14 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None, *extra):
             return 'stale_cycle'
         if name in rules.REQUESTS or name in guild_tasks.OBJECTIVES:
             return await _school_objective(world, player, name, tid, item, row, stuffs, extra)
+        if name == 'fetch_task':
+            # An already published ring may race a manual fetch. No reroll.
+            await session.reply('fetch_task_back', True, OK)
+            return
     if item and name == 'try_transfer_to_task_inst':
         row = tw.get('tasks', number)
+        if tid in cycled_tasks.school_ids(tw):
+            row = _school_destination(tw, tid, row)
         dest = (row.get('find_space_no') if not item.get(guild_tasks.TALKED) else None)
         dest = (dest or row.get('seller_space_id') or row.get('task_npc_world')
                 or row.get('event_npc_world') or row.get('target_space'))
@@ -1473,6 +1501,15 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None, *extra):
                 raise cycled_tasks.Unsupported('stale_cycle')
             if guild_ring:
                 entry['chain_task'] = 0
+            elif not closed:
+                # Like a post_task, replace in place so tracking survives. The
+                # old DELETE and fresh INSERT bracket the owner replacement.
+                successor = cycled_tasks.fetch_task(state, tw, tid, now)
+                if successor is None:
+                    raise cycled_tasks.Unsupported('stale_cycle')
+                del state[TASKS][tid]
+                start_cycle(state, tid, successor)
+                return b'cycle_next'
             _remove_cycle(state, tid)
             return b'cycle_round' if closed else b'cycle_finish'
     else:
@@ -1488,6 +1525,9 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None, *extra):
             raise
         await _failure(session, name, tid, number, 119)
         return 'reward_capacity'
+    if tid in cycled_tasks.school_ids(tw):
+        from . import story_monsters
+        story_monsters.reconcile(world, player, replaced=tid)
     async with movement_delivery(session):
         await world.flush_owner(player)
         if name == 'abandon_task':
