@@ -143,6 +143,7 @@ class Member:
     suit_party: tuple = ()
     suit_cooldowns: dict = field(default_factory=dict)
     suit_shields: dict = field(default_factory=dict)
+    recorded_life: dict = field(default_factory=dict)
 
     @property
     def maximum(self):
@@ -1278,15 +1279,10 @@ class CastContext:
             return False
         if attrs != self.member.attrs or additions != self.member.effects:
             self.member.attrs = attrs
-            self.member.effects = additions.copy()
+            _set_effects(self.member, additions.copy())
             self.member.hp = min(self.member.maximum, self.member.hp)
             self.room.touch()
         if suit and self.member.suit_skills:
-            # buffs 520131/520132 are the two condition 78 HP shields.
-            for no in (520131, 520132):
-                if no in self.member.effects and self.effects.get(no) != self.member.effects[no]:
-                    self.member.suit_shields[no] = (
-                        self.member.maximum * self.member.effects[no].row['hp_per_shield'])
             _publish_suits(self.world, self.room, self.member, suit, now)
         return True
 
@@ -1362,6 +1358,47 @@ def _attributes(world, room, member, now):
     return result
 
 
+def _set_effects(member, effects):
+    """A recast starts a fresh pool. Ordinary hits keep its remainder."""
+    from . import battle_hits
+    for no in tuple(member.suit_shields):
+        if no not in effects or effects[no] is not member.effects.get(no):
+            del member.suit_shields[no]
+    battle_hits.record_life(member.recorded_life, member.effects, effects, member.hp)
+    member.effects = effects
+    battle_effects.init_shields(effects, {'HP_MAX': member.maximum}, member.suit_shields, {})
+
+
+def _restore_member(world, room, member, now):
+    from . import battle_hits
+    if member.recorded_life and member.hp:
+        result = battle_hits.life_due(world.tw, member.recorded_life, member.effects, now, room.scene)
+        if result:
+            effects, saved, ready = result
+            _set_effects(member, effects)
+            for no in ready:
+                member.recorded_life.pop(no, None)
+            member.hp = min(member.maximum, max(member.hp, saved))
+            room.touch()
+
+
+def _member_impact(world, room, member, hit, now, source=None):
+    from . import battle_hits
+    _restore_member(world, room, member, now)
+    effects = battle_effects.active(member.effects, now, room.scene, battle=True)
+    bonus = None
+    if source is not None and room.key in fair.MODES:
+        def bonus(hit):
+            return fair.strike_bonus(source, member, hit)
+    impact = battle_hits.resolve_health(
+        world.tw, hit, member.hp, member.maximum, effects, now, room.scene,
+        shields=member.suit_shields, records=member.recorded_life, bonus=bonus)
+    if effects != member.effects:
+        _set_effects(member, effects)
+    member.hp = impact.hp
+    return impact
+
+
 def _dead(world, room, target, now, attacker=None):
     target.died = now
     target.death_hit = None
@@ -1370,6 +1407,7 @@ def _dead(world, room, target, now, attacker=None):
     target.channel = None
     target.effects.clear()
     target.suit_shields.clear()
+    target.recorded_life.clear()
     if attacker:
         attacker.kills += 1
     if room.key in FIELDS:
@@ -1511,7 +1549,7 @@ def resolve_field(world, player, field, now):
             effects = member.effects.copy()
             fields._apply_one_buff(world.tw, effects, buff, index, now, room.scene, True)
             if effects != member.effects:
-                member.effects = effects
+                _set_effects(member, effects)
                 member.hp = min(member.hp, member.maximum)
                 room.touch()
     return True
@@ -1536,9 +1574,28 @@ def resolve_hit(world, player, targets, cast, point, now):
         growth = cast.growth  # a field with its own level-one power row
     else:
         growth = fair.normalized_skill(world.tw, cast) if normalized else cast.growth
-    if not point.get('damage_pct') or growth is None:
-        return 'p11_unsupported_cue'
     source = room.members[player.session.char.id]
+    if not point.get('damage_pct'):
+        # TW hit_points[804_1_80401] is a friendly record_hp application
+        # without a damage component. Keep every effect inside the room.
+        if not point.get('buffs') or any(a.entity.kind != 'Avatar' or not valid_party(player, a, cast.row)
+                                        for a in targets):
+            return 'p11_unsupported_cue'
+        staged = {source: battle_effects.active(source.effects, wall, room.scene, battle=True)}
+        battle_hits._apply(world.tw, staged[source], point, 1, 0, wall, room.scene, True)
+        for index, actor in enumerate(targets):
+            member = room.members[world.players[actor.guid].session.char.id]
+            if member not in staged:
+                staged[member] = battle_effects.active(member.effects, wall, room.scene, battle=True)
+            battle_hits._apply(world.tw, staged[member], point, 2, index, wall, room.scene, True,
+                               source_guid=player.actor.guid)
+        for member, effects in staged.items():
+            if effects != member.effects:
+                _set_effects(member, effects)
+                room.touch()
+        return
+    if growth is None:
+        return 'p11_unsupported_cue'
     hits = []
     for actor in targets:
         if not valid_party(player, actor, cast.row):
@@ -1558,10 +1615,6 @@ def resolve_hit(world, player, targets, cast, point, now):
         hit = battle_math.calculate(world.tw, 'player', attacker, victim,
                                     cast.row, growth, point, pvp=not monster, boss=boss, scene=room.scene,
                                     config=battle_math.battle_config(world))
-        if dest is not None and (
-                hit.heal and (6 in dest.effects or battle_effects.has(dest.effects, 'fb_skill_heal'))
-                or not hit.heal and battle_hits._invincible(dest.effects)):
-            hit = battle_math.Hit(0, False, False, hit.heal)
         hits.append((actor, dest, hit))
     if _hidden(source):
         source.effects = battle_effects.active(source.effects, wall, room.scene, battle=True, casting=True)
@@ -1571,23 +1624,20 @@ def resolve_hit(world, player, targets, cast, point, now):
     landed = []
     for actor, dest, hit in hits:
         amount = max(0, hit.amount)
-        if dest and not hit.heal and dest.suit_shields:
-            dest.effects = battle_effects.active(dest.effects, wall, room.scene, battle=True)
-            remaining, _ = battle_effects.absorb_damage(
-                dest.effects, dest.suit_shields, amount, world.tw, wall, room.scene)
-            amount = math.ceil(remaining)
-            hit = replace(hit, amount=amount)
-        if amount and room.key in fair.MODES and dest is not None and not hit.heal:
-            amount = fair.strike_bonus(source, dest, hit)
-            hit = battle_math.Hit(amount, hit.critical, hit.blocked, hit.heal)
+        if dest is not None:
+            impact = _member_impact(world, room, dest, hit, wall, source)
+            hit, amount = impact.hit, impact.hit.amount
         if dest is None:
             if actor.guid not in room.bosses:
                 continue
+            effects = battle_effects.active(actor.body.effects, wall, room.scene, battle=True)
+            impact = battle_hits.monster_impact(world.tw, actor.body, hit, effects, wall)
+            actor.body.effects = effects
+            hit, amount = impact.hit, impact.changed
             _boss_damage(world, room, source, actor, amount, wall)
         elif hit.heal:
-            restored = min(dest.maximum - dest.hp, amount)
+            restored = impact.changed
             source.healed += restored
-            dest.hp = min(dest.maximum, dest.hp + amount)
             if restored and dest.suit_skills:
                 change = battle_hits.suit_event(world.tw, dest.suit_skills, dest.effects,
                                                 dest.suit_cooldowns, wall, room.scene, healed=True)
@@ -1595,11 +1645,10 @@ def resolve_hit(world, player, targets, cast, point, now):
         elif amount:
             room.activity = True
             dest.hits[source.raw] = wall
-            dealt = min(amount, dest.hp)
+            dealt = impact.changed
             source.damage += dealt
             dest.taken += dealt
             dest.channel = None
-            dest.hp = max(0, dest.hp - amount)
             if not dest.hp:
                 _dead(world, room, dest, wall, source)
             elif dest.suit_skills:
@@ -1609,8 +1658,8 @@ def resolve_hit(world, player, targets, cast, point, now):
                     blocked=hit.blocked)
                 _publish_suits(world, room, dest, change, wall)
                 if change.rebound and source.hp:
-                    reflected = min(source.hp, int(dealt * change.rebound))
-                    source.hp -= reflected
+                    rebound = battle_math.Hit(int(dealt * change.rebound), False, False, False)
+                    reflected = _member_impact(world, room, source, rebound, wall).changed
                     source.taken += reflected
                     dest.damage += reflected
                     if not source.hp:
@@ -2043,6 +2092,7 @@ def _advance(world, room, now):
                     _finish_collect(world, room, member, now)
                 except Reject:
                     member.channel = None
+        _restore_member(world, room, member, now)
         if member.effects:
             active = battle_effects.active(member.effects, now, room.scene, battle=True)
             if len(active) != len(member.effects):
@@ -2052,7 +2102,7 @@ def _advance(world, room, now):
                         change = battle_hits.suit_event(world.tw, member.suit_skills, active,
                                                         member.suit_cooldowns, now, room.scene, revealed=True)
                         _publish_suits(world, room, member, change, now)
-                member.effects = active
+                _set_effects(member, active)
                 member.hp = min(member.maximum, member.hp)
                 room.touch()
     gaps.advance_room(world, room, now)

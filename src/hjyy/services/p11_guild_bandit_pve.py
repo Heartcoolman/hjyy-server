@@ -497,7 +497,7 @@ def _jinling_rows(tw, suffix):
 
 
 @dataclass
-class Jinling:
+class Jinling(dungeon_flow.EventEngine):
     """A scene-specific adapter. Event numbers here are serials, not event types.
 
     TW spaces.s11000.event: 1 -> 2 -> (7, 8) -> 6 -> 3 -> 100 -> 101.
@@ -506,15 +506,11 @@ class Jinling:
     201/1001/1002 have no connected trigger in the locked rows.
     """
     task_id: str = field(default_factory=lambda: new_id().hex())
-    fired: list = field(default_factory=list)
     alive: dict = field(default_factory=dict)
-    killed: set = field(default_factory=set)
-    events_due: dict = field(default_factory=dict)
     first: dict = field(default_factory=dict)
     eligible: set = field(default_factory=set)
     caches: list = field(default_factory=list)
     quest: int = 0
-    wait: int = 0
     ready: bool = False
     dirty: bool = False
     hp_checkpoint: float | None = None
@@ -537,16 +533,41 @@ class Jinling:
         self.alive[serial] = actor.body.attrs['HP']
         run.add(actor)
 
+    def _bind(self, tw):
+        """The boss kill leads to OVER. Its HP edge releases a random
+        subset whose kill gate leads back to the same boss objective.
+        Bind placement and event serials from the same graph on restart.
+        """
+        events, monsters = _jinling_rows(tw, 'event'), _jinling_rows(tw, 'monster')
+        super().__init__(JINLING_SCENE, events, monsters)
+        chains = []
+        for gate, wait in events.items():
+            if wait['No'] != dungeon_flow.WAIT_KILL or len(wait['monsters_id_detected']) != 1:
+                continue
+            serial, = wait['monsters_id_detected']
+            for end in wait.get('next_event', ()):
+                if events.get(end, {}).get('No') != dungeon_flow.OVER:
+                    continue
+                for release in monsters[serial].get('events_triggered_by_hp', ()):
+                    hidden = events[release]
+                    for nxt in hidden.get('next_event', ()):
+                        check = events[nxt]
+                        if (hidden['No'] == dungeon_flow.RELEASE and check['No'] == dungeon_flow.WAIT_KILL
+                                and gate in check.get('next_event', ())
+                                and check['monsters_id_detected'] == hidden['monster_id_released']
+                                and check['number_killed'] == hidden.get('monster_random_release_count')):
+                            chains.append((serial, release, nxt, gate, end))
+        if len(chains) != 1:
+            raise TableError('spaces.s11000.event', reason='invalid_pingdao_chain')
+        self.boss, self.hide, self.reveal, self.defeat, self.finish = chains[0]
+        return monsters[self.boss]['monster_no']
+
     def build(self, manager, run, members):
         tw = manager.world.tw
         average = sum(dmj.owner(p, 'base')['level'] for p in members) / len(members)
         run.level = dungeon.clamp_monster_level(average, run.row['monster_level_min_max'])
-        monsters, events = _jinling_rows(tw, 'monster'), _jinling_rows(tw, 'event')
-        run.bosses = (monsters[999]['monster_no'],)
-        if (events[100]['monsters_id_detected'] != (999,) or monsters[999]['events_triggered_by_hp'] != (4,)
-                or events[5]['number_killed'] != events[4]['monster_random_release_count']):
-            raise TableError('spaces.s11000.event', 100, reason='invalid_pingdao_chain')
-        for serial, row in monsters.items():
+        run.bosses = (self._bind(tw),)
+        for serial, row in self.monsters.items():
             if row.get('is_loaded') == 1:
                 self._release(manager.world, run, serial)
         today = day_play.game_day(tw, run.started)
@@ -554,82 +575,79 @@ class Jinling:
         h, m, s = tw.get('refresh_config', 1)['default_refresh_time']
         reset = int(midnight.replace(hour=h, minute=m, second=s).timestamp())
         run.deadline = min(run.deadline, reset)
-        self.fire(manager, run, 1, run.started)
+        self.schedule_start(manager, run.started)
+        self.run_due(manager, run, run.started)
 
-    def fire(self, manager, run, number, now):
-        world, tw = manager.world, manager.world.tw
-        if number in self.fired:
-            return
-        event = _jinling_rows(tw, 'event')[number]
-        kind = event['No']
-        if kind == dungeon_flow.WAIT_KILL:
-            counted = self.killed.intersection(event['monsters_id_detected'])
-            if len(counted) < event['number_killed']:
-                self.wait = number
-                return
-            self.wait = 0
-        self.fired.append(number)
+    @property
+    def wait(self):
+        # The HP-triggered hiding phase temporarily supersedes the boss
+        # objective on the panel. Both gates remain armed in the engine.
+        return next(reversed(self.armed), 0)
+
+    @property
+    def events_due(self):
+        return {serial: due for due, _, serial in self.scheduled}
+
+    def _validate(self, manager, number, row, kind):
+        return kind == 17 or super()._validate(manager, number, row, kind)  # prologue
+
+    def _station(self, manager, run, serial):
+        self._release(manager.world, run, serial)
+
+    def _release_points(self, manager, row):
+        points = super()._release_points(manager, row)
+        if 'monster_random_release_count' in row:
+            self.caches = manager.rng.sample(list(points), row['monster_random_release_count'])
+            return self.caches
+        return points
+
+    def _after_event(self, manager, run, number, row, now):
         self.dirty = True
-        if 'is_quest_updated' in event:
-            self.quest = _jinling_rows(tw, 'quest')[event['is_quest_updated']]['serial_id']
-        if kind == dungeon_flow.RELEASE:
-            points = event['monster_id_released']
-            if 'monster_random_release_count' in event:
-                self.caches = manager.rng.sample(list(points), event['monster_random_release_count'])
-                points = self.caches
-            for serial in points:
-                self._release(world, run, serial)
-        elif kind == dungeon_flow.OVER:
-            if 100 not in self.fired or 5 not in self.fired or 999 not in self.killed:
+        if 'is_quest_updated' in row:
+            self.quest = _jinling_rows(manager.world.tw, 'quest')[row['is_quest_updated']]['serial_id']
+        if row['No'] == dungeon_flow.OVER:
+            if (self.armed or self.blocked or self.defeat not in self.fired
+                    or self.reveal not in self.fired or self.boss not in self.killed):
                 raise ValueError('unearned Jinling completion')
             run.phase, run.cleared_at = dmj.PASS, int(now)
             run.duration = max(1, run.cleared_at - run.started)
             self.eligible.difference_update(run.settled, run.departed)
-        if number == 100:
-            # Persist attendance before the dialogue delay. No sessions may exist
-            # when a server restarts between this kill and event 101.
+        if number == self.defeat:
+            # Persist attendance before the dialogue delay, even across restart.
             self.eligible = {pid for pid in run.homes if pid not in run.settled
                              and (p := manager._player(pid)) and not p.pending
                              and manager.instance_for_player(p) is run}
-        delays = event.get('next_event_delay', ())
-        for index, serial in enumerate(event.get('next_event', ())):
-            delay = delays[index] if index < len(delays) else 0
-            if delay:
-                self.events_due[serial] = now + delay
-            else:
-                self.fire(manager, run, serial, now)
 
     def hidden(self, actor):
-        return actor.placement == 999 and 4 in self.fired and 5 not in self.fired
+        return (actor.placement == self.boss and self.hide in self.fired
+                and (self.reveal not in self.fired or self.reveal in self.armed))
 
     def targetable(self, actor):
         return bool(self.ready and actor.placement in self.alive and not self.hidden(actor)
                     and actor.body.died is None and not actor.body.retired)
 
     def trigger_hp(self, tw, actor):
-        percent, = _jinling_rows(tw, 'monster')[actor.placement]['trigger_hp_percent']
-        return math.floor(actor.body.attrs['HP_MAX'] * percent / 100)
+        row = _jinling_rows(tw, 'monster')[actor.placement]
+        (limit, _), = self.health_edges(row, actor.body.attrs['HP_MAX'])
+        return limit
 
     def death(self, manager, run, actor):
         serial = actor.placement
         if (serial not in self.alive or self.hidden(actor) or run.monsters.get(actor.guid) is not actor
                 or actor.body.died is None or actor.body.attrs['HP'] != 0 or not self.ready
-                or serial == 999 and 5 not in self.fired):
+                or serial == self.boss and self.reveal not in self.fired):
             return
         self.alive.pop(serial)
         self.killed.add(serial)
         self.dirty = True
         if self.wait:
-            self.fire(manager, run, self.wait, manager.clock())
+            self.run_due(manager, run, manager.clock(), deadline=run.deadline, replay=True)
 
     def advance(self, manager, run, now):
         if not self.ready:
             run.phase, self.dirty = dmj.FAIL, True
             return
-        for serial, when in sorted(list(self.events_due.items()), key=lambda item: item[1]):
-            if when <= now and when < run.deadline:
-                del self.events_due[serial]
-                self.fire(manager, run, serial, when)
+        self.run_due(manager, run, now, deadline=run.deadline, replay=True)
         if run.phase == dmj.START and now >= run.deadline:
             run.phase, self.dirty = dmj.FAIL, True
 
@@ -638,7 +656,7 @@ class Jinling:
         if not self.wait:
             return progress
         row = _jinling_rows(tw, 'event')[self.wait]
-        points = self.caches if self.wait == 5 else row['monsters_id_detected']
+        points = self.caches if self.wait == self.reveal else row['monsters_id_detected']
         for serial in points:
             mob = _jinling_rows(tw, 'monster')[serial]['monster_no']
             current = progress.setdefault(mob, [0, 0])
@@ -682,7 +700,7 @@ class Jinling:
         else:
             ops = [('space', 'quest_no', self.quest),
                    ('space', 'monster_target', self.targets(manager.world.tw))]
-        for serial in self.fired[mask:]:
+        for serial in self.fired_order[mask:]:
             if events[serial]['No'] in (dungeon_flow.DIALOG, dungeon_flow.OVER, 17):
                 ops.append(('space', f'space_events_{serial}', serial))
         async with player.lock:
@@ -701,7 +719,9 @@ class Jinling:
             started=run.started, deadline=run.deadline, phase=run.phase, cleared_at=run.cleared_at,
             departed=encode(run.departed), settled=encode(run.settled), eligible=encode(self.eligible),
             task_id=self.task_id, ready=self.ready, alive=self.alive, killed=sorted(self.killed),
-            wait=self.wait, quest=self.quest, fired=self.fired, due=self.events_due, first=self.first,
+            wait=self.wait, quest=self.quest, fired=[n for n in self.fired_order if n not in self.armed],
+            armed=list(self.armed),
+            due=self.events_due, first=self.first,
             caches=self.caches), separators=(',', ':'))
 
     @classmethod
@@ -709,15 +729,25 @@ class Jinling:
         data = json.loads(payload)
         if data['scene'] != JINLING_SCENE:
             raise ValueError('invalid Jinling scene')
-        state = cls(task_id=data['task_id'], ready=data['ready'], fired=data['fired'],
-                    wait=data['wait'], quest=data['quest'], caches=data['caches'],
-                    killed=set(data['killed']), eligible=set(map(bytes.fromhex, data['eligible'])),
-                    events_due={int(k): v for k, v in data['due'].items()},
+        state = cls(task_id=data['task_id'], ready=data['ready'], quest=data['quest'],
+                    caches=data['caches'], eligible=set(map(bytes.fromhex, data['eligible'])),
                     first={int(k): v for k, v in data['first'].items()})
+        boss_no = state._bind(world.tw)
+        state.killed.update(data['killed'])
+        state.fired_order.extend(data['fired'])
+        state.fired.update(data['fired'])
+        # Earlier checkpoints stored only the current panel gate. Its
+        # successor re-arms the boss wait when the hiding phase finishes.
+        for serial in data.get('armed', [data['wait']] if data['wait'] else []):
+            state.armed[serial] = state.events[serial]
+            if serial not in state.fired:
+                state.fired.add(serial)
+                state.fired_order.append(serial)
+        for key, due in data['due'].items():
+            state._schedule(int(key), due)
         homes = {bytes.fromhex(k): (scene, tuple(pos), yaw)
                  for k, (scene, pos, yaw) in data['homes'].items()}
         rule = world.tw.get('scene_info', JINLING_SCENE)
-        boss_no = _jinling_rows(world.tw, 'monster')[999]['monster_no']
         run = dmj.Run(dmj.JINLING, data['level'], 0, JINLING_SCENE, bytes.fromhex(data['sid']),
                       bytes.fromhex(data['team']), bytes.fromhex(data['leader']), homes,
                       data['started'], data['deadline'], (boss_no,), rule, phase=data['phase'],
@@ -802,9 +832,12 @@ async def reconcile_jinling(manager, player):
 
 def limit_health(world, player, actor, health):
     """battle_hits._strike before the award transaction. Never skip the HP trigger on a lethal hit."""
+    if actor.body.point.scene != JINLING_SCENE:
+        return health
     manager = getattr(world, 'p11_pve', None)
-    run = manager.instance_for_player(player) if manager and getattr(actor, 'placement', None) == 999 else None
-    if (run and run.jinling and run.monsters.get(actor.guid) is actor and 4 not in run.jinling.fired
+    run = manager.instance_for_player(player) if manager else None
+    if (run and run.jinling and actor.placement == run.jinling.boss
+            and run.monsters.get(actor.guid) is actor and run.jinling.hide not in run.jinling.fired
             and run.phase == dmj.START):
         return max(health, run.jinling.trigger_hp(world.tw, actor))
     return health
@@ -844,7 +877,9 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
     if hp > 0:
         state.alive[serial] = hp
         if phase_change:
-            state.fire(manager, run, threshold[0], manager.clock())
+            now = manager.clock()
+            state.trigger_health(state.monsters[serial], hp, actor.body.attrs['HP_MAX'], now)
+            state.run_due(manager, run, now, deadline=run.deadline, replay=True)
             actor.body.target = b''
             actor.body.hate.clear()
             actor.body.publish(actor)
@@ -899,7 +934,7 @@ async def settle_jinling(world, run, player):
     task = world.tw.get('tasks', JINLING_TASK)
     tid = state.task_id
     period = 'jlpd:' + run.space_id.hex()
-    success = (run.phase == dmj.PASS and pid in state.eligible and 101 in state.fired
+    success = (run.phase == dmj.PASS and pid in state.eligible and state.finish in state.fired
                and task['is_instance_over_as_complete'] and task['reward_players_inside_the_instance'])
     expected = dict(ID=tid, No=JINLING_TASK, state=chapter.DOING)
     if dmj.owner(player, chapter.TASKS).get(tid) != expected:

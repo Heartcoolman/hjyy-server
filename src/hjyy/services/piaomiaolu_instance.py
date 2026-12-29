@@ -38,13 +38,13 @@ from hjyy.sync.schema import View
 from . import mail, piaomiaolu as rules_of
 from .dungeon import (ERR_ENTER_SPACE_OF_INVALID_SPACENO, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT,
                       ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, dungeon_point)
+from .dungeon_flow import CUTSCENE, DIALOG, OVER, RELEASE, START, WAIT_KILL, EventEngine
 from .movement import MoveError, movement_delivery
 from .tables import TableError
 from .visibility import Actor, Stationary
 
 LOOP_INTERVAL = 0.2
 RETRY_DELAY = 5.0
-START, OVER, CUTSCENE, DIALOG, WAIT_KILL, RELEASE = 1, 2, 9, 10, 23, 24
 _NETWORK = (ConnectionError, OSError, TimeoutError, MoveError)
 ENTRANCE_SCENE = 5
 
@@ -88,9 +88,7 @@ class Run:
     epoch: int | None = None
     started: bool = False
     resend: bool = False
-    fired: set = field(default_factory=set)
-    armed: dict = field(default_factory=dict)       # event serial -> kill event row
-    scheduled: list = field(default_factory=list)   # (due, event serial)
+    script: 'SoloEvents' = field(init=False)
     monsters: dict = field(default_factory=dict)    # actor guid -> Actor
     killed: set = field(default_factory=set)        # monster serials
     reported: int = 0                               # kills already sent
@@ -101,6 +99,10 @@ class Run:
     blocked: bool = False                           # settlement refusal already logged
     settled: bool = False
     boss_in_combat: bool = False                    # revive.py reads this on instances
+
+    def __post_init__(self):
+        self.script = SoloEvents(self.scene, self.events, self.points)
+        self.script.killed = self.killed
 
     @property
     def finished(self):
@@ -137,6 +139,49 @@ def _script(tw, scene):
     return events, rows
 
 
+class SoloEvents(EventEngine):
+    """Stage owner-only operations in order. Send after advancing the graph."""
+
+    def __init__(self, scene, events, points):
+        super().__init__(scene, events, points)
+        self.outbox = []
+        self.released = set()
+
+    def _gap(self, world, subject, reason):
+        if (subject, reason) not in self.gaps:
+            self.gaps.append((subject, reason))
+            world.app.gaps.record('piaomiaolu', subject, reason)
+
+    def _station(self, world, run, serial):
+        if serial not in self.released:
+            actor = run.points[serial].create(world.app)
+            run.monsters[actor.guid] = actor
+            self.released.add(serial)
+
+    def _on_wait(self, world, run):
+        progress = {}
+        for row in self.armed.values():
+            for serial in row['monsters_id_detected']:
+                entry = progress.setdefault(run.points[serial].number, [0, 0])
+                entry[0] += serial in self.killed
+                entry[1] += 1
+        if progress:
+            self.outbox.append(('monster_target', progress))
+        run.reported = len(self.killed)
+
+    def _after_event(self, world, run, number, row, now):
+        kind = row['No']
+        if kind == CUTSCENE:
+            self.outbox.append((f'space_events_{number}', {'No': row['anim_id'], 'id': number}))
+        elif kind in (DIALOG, OVER):
+            self.outbox.append((f'space_events_{number}', number))
+            if kind == OVER:
+                run.finished_at = self.ended_at
+        if row.get('is_quest_updated'):
+            run.quest = row['is_quest_updated']
+            self.outbox.append(('quest_no', run.quest))
+
+
 class Instances:
     """world.piaomiaolu. Runs are keyed by (character, task)."""
 
@@ -150,8 +195,12 @@ class Instances:
         self._closed = False
 
     # ------------------------------------------------------------ combat/AOI hooks
+    @property
+    def routes(self):
+        return rules_of.load_rules(self.world.tw).routes if self.world else rules_of._defaults()
+
     def supported(self, spaceno):
-        return spaceno in rules_of.SCENE_TASKS
+        return spaceno in self.routes.scenes
 
     def task_entrance(self, player, scene):
         # TW task_manager.py:653 resolves the instance through task_entrance_npc_no.
@@ -161,7 +210,7 @@ class Instances:
         if player.actor.body.spaceno != scene or not props.has_root(ROOT):
             return None
         root = props.snapshot_root(ROOT, View.OWNER)
-        number = rules_of.active_task(root)
+        number = rules_of.active_task(root, self.routes)
         if number is None:
             return None
         tw = self.world.tw
@@ -186,7 +235,7 @@ class Instances:
         return self._guides[number]
 
     def instance_for_player(self, player):
-        number = rules_of.SCENE_TASKS.get(player.actor.body.spaceno)
+        number = self.routes.scenes.get(player.actor.body.spaceno)
         if number is None:
             return None
         run = self.runs.get((player.session.char.id, number))
@@ -234,7 +283,7 @@ class Instances:
         if not props.has_root(ROOT):
             return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
         root = props.snapshot_root(ROOT, View.OWNER)
-        if rules_of.active_task(root) != number:
+        if rules_of.active_task(root, self.routes) != number:
             return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
         tid, idx = root['task_boss_id'] or root['task_ins_id'], root['task_ins']
         entry = props.snapshot_root('tasks_data', View.OWNER).get(tid) if tid else None
@@ -278,7 +327,7 @@ class Instances:
         if (player is None or player.session is not session or session.state != 'IN_GAME'
                 or type(spaceno) is not int or not self.supported(spaceno)):
             return
-        number = rules_of.SCENE_TASKS[spaceno]
+        number = self.routes.scenes[spaceno]
         async with player.lock:
             if (world.players.get(session.entity.guid) is not player or player.session is not session
                     or player.pending or session.state != 'IN_GAME'):
@@ -358,14 +407,14 @@ class Instances:
     async def _fail(self, run, player):
         """Caller holds player.lock. The accepted task fails; chips and clears stay."""
         state = player.actor.properties.snapshot(View.STORE)
-        live = rules_of.is_live(state, run.number, run.tid, run.idx)
+        live = rules_of.is_live(state, run.number, run.tid, run.idx, self.routes)
         if live:
             def mutate(state):
-                rules_of.fail_task(state, run.number, run.tid)
+                rules_of.fail_task(state, run.number, run.tid, self.routes)
                 return b'fail'
             await rules_of.commit(self.world, player, f'piaomiaolu:fail:{run.tid}', mutate)
         self.runs.pop((run.char_id, run.number), None)
-        if live and run.number in rules_of.BOSS_TASKS:
+        if live and run.number in self.routes.bosses:
             # chip is still 6, which the client reports as a loss.
             await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
 
@@ -376,83 +425,27 @@ class Instances:
             await session.conn.send(GATE_CLIENT['set_space_data'], message.SerializeToString())
         session.log('protocol', event='send', rpc_name='set_space_data', key=key)
 
-    async def _targets(self, run, session):
-        progress = {}
-        for row in run.armed.values():
-            for serial in row['monsters_id_detected']:
-                entry = progress.setdefault(run.points[serial].number, [0, 0])
-                entry[0] += serial in run.killed
-                entry[1] += 1
-        if progress:
-            await self._space_data(session, 'monster_target', progress)
-
-    async def _advance_script(self, run, session, row, now):
-        """Quest stage and successors of an event that just completed."""
-        if row.get('is_quest_updated'):
-            run.quest = row['is_quest_updated']
-            await self._space_data(session, 'quest_no', run.quest)
-        delays = row.get('next_event_delay') or ()
-        for i, successor in enumerate(row.get('next_event') or ()):
-            run.scheduled.append((now + (delays[i] if i < len(delays) else 0), successor))
-
-    async def _fire(self, run, player, number, now):
-        session, row = player.session, run.events.get(number)
-        if number in run.fired:
-            return
-        if row is None:
-            session.app.gaps.record('piaomiaolu', f'spaces.s{run.scene}.event.{number}',
-                                    'missing_event', session=session)
-            return
-        run.fired.add(number)
-        kind = row['No']
-        if kind == WAIT_KILL:
-            run.armed[number] = row
-            await self._targets(run, session)
-            return
-        if kind == RELEASE:
-            for serial in row['monster_id_released']:
-                actor = run.points[serial].create(self.world.app)
-                run.monsters[actor.guid] = actor
-        elif kind == CUTSCENE:
-            await self._space_data(session, f'space_events_{number}',
-                                   {'No': row['anim_id'], 'id': number})
-        elif kind in (DIALOG, OVER):
-            await self._space_data(session, f'space_events_{number}', number)
-            if kind == OVER:
-                run.finished_at = now
-        await self._advance_script(run, session, row, now)
-
     async def _play(self, run, player, now):
+        script = run.script
         if not run.started:
             run.started = True
-            start = next(n for n, row in run.events.items() if row['No'] == START)
-            await self._fire(run, player, start, now)
+            script.schedule_start(self.world, now)
         elif run.resend:
             run.resend = False
             if run.quest:
-                await self._space_data(player.session, 'quest_no', run.quest)
-            await self._targets(run, player.session)
-        for number, row in list(run.armed.items()):
-            if len(run.killed.intersection(row['monsters_id_detected'])) >= row['number_killed']:
-                await self._targets(run, player.session)   # final count, still armed
-                run.reported = len(run.killed)
-                del run.armed[number]
-                await self._advance_script(run, player.session, row, now)
+                script.outbox.append(('quest_no', run.quest))
+            script._on_wait(self.world, run)
+        script.run_due(self.world, run, now)
         if len(run.killed) != run.reported:
-            run.reported = len(run.killed)
-            await self._targets(run, player.session)
-        while True:
-            due = [item for item in run.scheduled if item[0] <= now]
-            if not due:
-                break
-            for item in due:
-                run.scheduled.remove(item)
-                await self._fire(run, player, item[1], now)
+            script._on_wait(self.world, run)
+        while script.outbox:
+            await self._space_data(player.session, *script.outbox[0])
+            script.outbox.pop(0)
 
     async def _settle(self, run, player, now):
         world = self.world
         state = player.actor.properties.snapshot(View.STORE)
-        if not rules_of.is_live(state, run.number, run.tid, run.idx):
+        if not rules_of.is_live(state, run.number, run.tid, run.idx, self.routes):
             run.settled = True
             return
         try:
@@ -481,7 +474,7 @@ class Instances:
         if fragments:
             await rules_of.send_event(player.session, rules_of.E_REWARD,
                                       data={'num': fragments, 'task_ins': run.idx})
-        if run.number in rules_of.BOSS_TASKS:
+        if run.number in self.routes.bosses:
             await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
         else:
             await rules_of.send_event(player.session, rules_of.E_INS_RESULT,

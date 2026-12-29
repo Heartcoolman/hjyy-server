@@ -288,7 +288,8 @@ def concede(world, player):
     return True
 
 
-def apply_damage(world, attacker, target, amount):
+def apply_damage(world, attacker, target, amount, *, critical=False, blocked=False, now=None,
+                 effects=None, pools=None, skill_id=0):
     """Server-computed damage from the shared combat entry. Never a client total.
 
     Returns None when refused, else dict(hp, hp_max, dead). The first death
@@ -298,7 +299,10 @@ def apply_damage(world, attacker, target, amount):
         return None
     battle = battle_for(world, attacker)
     side = battle.sides[target.actor.guid]
-    side.hp = max(0, side.hp - amount)
+    from .battle_hits import Hit, duel_impact
+    impact = duel_impact(world, battle, target, Hit(amount, critical, blocked, False),
+                         now=now, effects=effects, pools=pools)
+    side.hp = impact.hp
     dead = side.hp == 0
     if dead:
         terminal_hit((attacker, target), target)
@@ -306,7 +310,7 @@ def apply_damage(world, attacker, target, amount):
         battle.winner = attacker.actor.guid
         battle.reason = 'death'
         state(world).ensure_loop()
-    return dict(hp=side.hp, hp_max=side.hp_max, dead=dead)
+    return dict(hp=side.hp, hp_max=side.hp_max, dead=dead, hit=impact.hit)
 
 
 def on_player_offline(world, player):

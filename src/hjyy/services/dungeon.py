@@ -134,68 +134,14 @@ def is_child_scene(tw, number):
             and number in scenes.get(parent, {}).get('child_ins_no', ()))
 
 
-# instance_guide.all_boss_id -> fuben_rewards.boss_no -> monsters.prototype_id
-# -> proto_monsters.posi_skill. Names/P1..P3 and transitions are from skill;
-# boss_stage_change_tips_info[56001] explicitly adds 探梅踏雪 at P2.
-# SERVER_DRAFT_POLICY: the server FSM scripts are absent. Use the existing
-# boss_ai two/three-stage HP bands and cooldowns, and only reviewed attacks.
-# Skip missing rows (e.g. 103613), scripted failures, negative-damage heals
-# and variants named 绝境 in the 侠士-only 2126 roster.
-_REUSED_BOSSES = {
-    18500: 18017, 18501: 22007,                         # 2042
-    18300: 18027, 18301: 18016, 18302: 18028,          # 2060
-    18600: 18027, 18601: 18016, 18602: 18028,          # 2070
-}
+def boss_plan(boss_no, tw=None):
+    return boss_ai._plan(boss_no, tw)
 
 
-def _rotation(basic, *stages, transitions=()):
-    return dict(basic=basic, thresholds=(0.5,) if len(stages) == 2 else (0.70, 0.35),
-                unlock=stages, transition=dict(transitions))
-
-
-_BOSS_ROTATIONS = {
-    # 雪岭疑踪 2081/2082/2084
-    28014: _rotation((300201,), (300202,), (300301, 300305, 300306, 300308), (300203, 300204),
-                     transitions=((2, 300307), (3, 300203))),
-    28015: _rotation((300101,), (300102, 300103), (300104, 300105, 300106, 300107)),
-    28016: _rotation((300501,), (300502, 300503), (300505, 300506), (300508, 300509)),
-    # 明月山庄 2085
-    28035: _rotation((103601, 103602), (103603, 103604, 103605), (103606, 103611, 103612, 103615),
-                     transitions=((2, 103610),)),
-    56001: _rotation((5600101, 5600102), (5600103, 5600104, 5600105), (5600106, 5600108),
-                     transitions=((2, 5600106),)),
-    28036: _rotation((103701, 103702), (103704, 103705), (103706, 103708), (103710, 103712)),
-    # 无人谷 2090/2091/2092
-    19334: _rotation((307501,), (307502, 307503), (307504, 307505), (307506, 307507)),
-    19337: _rotation((307301,), (307302, 307303), (307304, 307305)),
-    19336: _rotation((302501, 302502, 302503), (302504, 302505), (302506, 302507), (302508,)),
-    # 风雷岛 2126
-    22121: _rotation((190001,), (190003, 190004, 190005), (190006, 190008, 190009)),
-    22123: _rotation((190201,), (190202, 190203), (190204, 190210), (190208, 190209)),
-    22124: _rotation((190301,), (190302, 190303), (190307, 190308)),
-    22125: _rotation((190401,), (190402, 190403), (190406, 190407, 190408)),
-    22126: _rotation((190501,), (190503, 190504), (190505, 190507), (190506, 190508, 190509, 190510)),
-    # 绝情探谷 2127
-    28057: _rotation((104101, 104102, 104103), (104104, 104105, 104106), (104107, 104108, 104109)),
-    28060: _rotation((104801, 104802), (104803, 104804), (104805, 104807, 104808)),
-    28061: _rotation((104901, 104902), (104903,), (104906,)),  # 2127 paired encounter
-    28062: _rotation((105001, 105002), (105003, 105004, 105005), (105006, 105007, 105013)),
-    28071: _rotation((104701, 104702), (104703, 104704), (104705, 104708), (104709, 104712),
-                     transitions=((2, 104710), (3, 104711))),
-    28073: _rotation((105101, 105102, 105103), (105105, 105106), (105107, 105108), (105111,)),
-}
-
-
-def boss_plan(boss_no):
-    """Fallback for boss_ai._plan. Never alter the original seven schedules."""
-    if boss_no in _REUSED_BOSSES:
-        return boss_ai.SERVER_DRAFT_FSM_SCHEDULE['bosses'][_REUSED_BOSSES[boss_no]]
-    return _BOSS_ROTATIONS.get(boss_no)
-
-
-_BOSS_SKILLS = frozenset(skill for plan in _BOSS_ROTATIONS.values()
-                         for group in (plan['basic'], plan['transition'].values(), *plan['unlock'])
-                         for skill in group)
+def boss_fields(skill_id, tw=None):
+    """Damage rows only. A creator in a clip can own several equal children."""
+    tw = tw or boss_ai._default_tables()
+    return boss_ai.boss_catalog(tw).damage_fields.get(skill_id, ())
 
 
 def verified_boss_hit(tw, skill, point):
@@ -211,15 +157,16 @@ def verified_boss_hit(tw, skill, point):
         # MFHitInfo:402–409 returns the table ratio without a 1.0 cap.
         # formula_monster:458,459,902 multiplies that by IS_MFSKILL.
         # Authenticate both immutable rows before accepting a heavy pulse.
-        return (type(no) is int and (no in _BOSS_SKILLS or no in boss_ai.SKILL_MAGIC_FIELDS)
+        return (type(no) is int and no in boss_ai.boss_catalog(tw).skills
                 and isinstance(field, Mapping) and type(field.get('id')) is str
                 and tw.rows['skill'].get(f'{no}_1') is skill
                 and tw.rows['magic_fields'].get(field.get('id')) is field
                 and field.get('use_skill_num') == no == point.get('skill_id')
+                and field.get('no') in boss_fields(no, tw)
                 and field.get('id') == point.get('sid')
                 and not field.get('use_skill_num_per_grow')
                 and field.get('use_skill_num_per') == point.get('damage_pct', 0) > 1)
-    if type(no) is not int or no not in _BOSS_SKILLS or type(hit) is not int:
+    if type(no) is not int or no not in boss_ai.boss_catalog(tw).skills or type(hit) is not int:
         return False
     sid = f'{no}_1_{hit}'
     return (tw.rows['skill'].get(f'{no}_1') is skill
@@ -228,23 +175,6 @@ def verified_boss_hit(tw, skill, point):
             and skill.get('atk_type') == skill.get('SKILL_TYPE') == 1
             and skill.get('type') in (1, 2, 3, 4)
             and point.get('damage_pct', 0) > 1)
-
-
-# Reviewed magic_fields.use_skill_num with an area and pulse schedule. Some
-# other rows reuse a basic attack for unrelated damage (e.g. bone piles
-# referencing 103701); those must never run on every basic attack.
-_BOSS_FIELDS = {
-    300305: (10071,), 300308: (10064,),
-    5600103: (10132, 10142), 5600106: (10141,),
-    307302: (10473,), 307303: (10474,), 302504: (10096,), 302506: (10080,),
-    190004: (10172,), 190202: (10181,), 190204: (10185,), 190303: (10152,),
-    190402: (10210, 10163), 190407: (10165,), 190503: (10191,), 190504: (10192,),
-    190506: (10197,), 190508: (10196,),
-}
-
-
-def boss_fields(skill_id):
-    return _BOSS_FIELDS.get(skill_id, ())
 
 
 def clamp_monster_level(avg_level, bounds):

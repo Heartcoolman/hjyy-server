@@ -408,6 +408,7 @@ class RecordedLife:
     hp: int
     due: float
     triggered: bool = False
+    owner: object = None  # exact duel overlay, never a persistent identity
 
 
 @dataclass
@@ -759,83 +760,50 @@ class Combat:
 
     def _record_life(self, player, effects):
         """Publish the snapshot/transition only after the owner's edit succeeded."""
-        for no, record in tuple(self.recorded_life.items()):
-            if effects.get(no) is record.effect:
-                continue
-            del self.recorded_life[no]
-            row = record.effect.row
-            child = row.get('dead_buff')
-            follow = effects.get(child)
-            if (not record.triggered and follow and follow is not self.effects.get(child)
-                    and follow.start < record.due and _amount(row.get('revive_delay'))):
-                self.recorded_life[child] = RecordedLife(
-                    follow, record.hp, follow.start + row['revive_delay'], True)
-        for no, fx in effects.items():
-            if fx.row.get('record_hp') and fx.duration and self.effects.get(no) is not fx:
-                hp = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
-                self.recorded_life[no] = RecordedLife(fx, hp, fx.start + fx.duration)
+        if not self.recorded_life and not any(f.row.get('record_hp') for f in effects.values()):
+            return
+        from .battle_hits import record_life
+        from .lunjian_battle import duel_for
+        world = getattr(getattr(player.session, 'app', None), 'world', None)
+        duel = duel_for(world, player) if world else None
+        hp = (duel.vitals(player)[0] if duel else
+              player.actor.properties.snapshot_root('attr', View.OWNER)['HP'])
+        record_life(self.recorded_life, self.effects, effects, hp, duel)
 
     def protect_lethal(self, tw, effects, now, scene):
-        """skill[804_1].des_show, hit_points[804_1_80401], buffs.record_hp.
-
-        SERVER_DRAFT_POLICY: use one live HP and the ordinary revival shield
-        while waiting, so death rewards and the manual revive UI cannot fire.
-        """
-        for no, record in self.recorded_life.items():
-            fx = record.effect
-            if (record.triggered or effects.get(no) is not fx or fx.scene != scene
-                    or not fx.start <= now < record.due):
-                continue
-            delay, child = fx.row.get('revive_delay'), fx.row.get('dead_buff')
-            if not (_amount(delay) and math.isfinite(delay) and positive(child)):
-                continue
-            proposed = effects.copy()
-            del proposed[no]
-            buffs.apply(proposed, tw, child, now, scene, battle=True)
-            if proposed.get(child) is effects.get(child):
-                continue
-            buffs.apply(proposed, tw, 11, now, scene, duration=delay, battle=True)
-            effects.clear()
-            effects.update(proposed)
-            return 1
-        return 0
+        from .battle_hits import protect_lethal
+        return protect_lethal(tw, self.recorded_life, effects, now, scene)
 
     async def restore_life(self, world, player, now):
-        """Ordinary expiry only tops up. A lethal trigger uses its own clock."""
+        """Never restore an expired match snapshot to the character or next duel."""
         if not self.recorded_life or self.dead:
             return
+        from .battle_hits import life_due
+        from .lunjian_battle import duel_for
+        duel = duel_for(world, player)
         scene = player.actor.body.spaceno
-        ready = [r for no, r in self.recorded_life.items()
-                 if now >= r.due and r.effect.scene == scene and self.effects.get(no) is r.effect]
-        if not ready:
+        restored = life_due(world.tw, self.recorded_life, self.effects, now, scene, duel,
+                            battle=self.in_battle)
+        if not restored:
             return
-        effects = buffs.active(self.effects, now, scene, battle=self.in_battle)
-        for record in ready:
-            if not record.triggered:
-                continue
-            # buffs.dead_buff -> add_new_buff parallel arrays, timed from
-            # the lethal hit. A late tick must not extend the protection.
-            row = record.effect.row
-            for child, offset, duration in zip(row.get('add_new_buff', ()),
-                                               row.get('add_new_buff_start_time', ()),
-                                               row.get('add_new_buff_time', ())):
-                start = record.effect.start + offset
-                if start <= now < start + duration:
-                    buffs.apply(effects, world.tw, child, start, scene,
-                                duration=duration, battle=self.in_battle)
-        before = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
-        saved = max(r.hp for r in ready)
+        effects, saved, ready = restored
+        before = (duel.vitals(player)[0] if duel else
+                  player.actor.properties.snapshot_root('attr', View.OWNER)['HP'])
 
         def heal(data):
             attr = data['attr']
             attr['HP'] = min(attr['HP_MAX'], max(attr['HP'], saved))
 
-        receipt = await self.commit(world, player, effects=effects, edit=heal, now=now,
-                                    roots=('attr',), realtime=True)
-        for record in ready:
-            self.recorded_life.pop(record.effect.row['No'], None)
+        receipt = await self.commit(world, player, effects=effects, edit=None if duel else heal,
+                                    now=now, roots=() if duel else ('attr',), realtime=True)
+        for no in ready:
+            self.recorded_life.pop(no, None)
+        if duel:
+            duel.heal(world, player, saved - before)
+            after = duel.vitals(player)[0]
+        else:
+            after = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
         from .combat_effect import combat_effect
-        after = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
         combat_effect(player.actor, 'hp', after - before)
         await finish(world, player, receipt)
 
