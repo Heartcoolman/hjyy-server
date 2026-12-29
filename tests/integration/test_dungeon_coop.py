@@ -9,7 +9,7 @@ from unittest import mock
 from generated import common_pb2 as pb
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import dungeon as dmod, growth, mail, piaomiaolu
+from hjyy.services import dungeon as dmod, growth, mail, p11_fair_lunjian, piaomiaolu
 from hjyy.services.combat import Combat
 from hjyy.services.equipment import BAG as EQUIP_BAG
 from hjyy.storage import emails as email_store
@@ -214,6 +214,10 @@ class DungeonCoop(OfflineTest):
                     state['base']['school'] = school
                     state['base']['old_school'] = school
                     state['skills'] = Combat.skills(self.world.tw, state['base'])
+                # Like World.prepare, project the new character's solo roster
+                # in the same edit. A late login tick must not have to repair
+                # the old level or school during a read-only request.
+                p11_fair_lunjian.projection(self.world, state, player.session.char.id, None)
                 # Spawn in the same fully healed state as an ordinary fresh
                 # character. Keeping level-one HP makes the first guard lethal.
                 growth.recalculate(state, self.world.tw, initial=True)
@@ -222,6 +226,9 @@ class DungeonCoop(OfflineTest):
                 state['attr']['MP'] = state['attr']['MP_MAX']
                 return b'peer_setup'
             await self.world.change_locked(player, f'peer_setup_{index}', setup)
+            # Publish level, profile and reward notices together, before a
+            # delayed login watcher can overlap the test's first request.
+            await self.world.flush_owner(player)
         await peer.drain(0.15)
         peer.inbox.clear()
         peer.teleports.clear()
