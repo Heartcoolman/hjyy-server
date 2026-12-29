@@ -49,7 +49,7 @@ Repeat clears
 - piaomiaolu_main._init_ins_info reads stage_list and liaoliaojibi_list[idx]
   (lljb_num). Chapters 2..4 have six 1-fragment stages. The obsolete difficulty
   groups do not describe this order. The boss pays tasks[boss_instance_no].reward_table_no.
-- CHAPTERS below pins the task -> NPC -> scene joins for chapter.validate and
+- The route index derives the task -> NPC -> scene joins for chapter.validate and
   imp_tasks, which need to identify this feature's tasks without a table argument.
 
 Choices the archive does not settle (server-only draft):
@@ -63,6 +63,7 @@ Choices the archive does not settle (server-only draft):
   under a key below 100, which no stage uses. 209758/209759 have no known trigger.
 """
 from collections.abc import Mapping
+from functools import cache
 from dataclasses import dataclass
 import random
 
@@ -77,7 +78,7 @@ from .consumables import roll_reward
 from .dungeon import weekly_reset_ts
 from .movement import movement_delivery
 from .tables import TableError
-from .tw_data import generation_index
+from .tw_data import TwData, generation_index
 
 # hexm/common/consts/piaomiaolu_consts.py
 PLAY_INDEX = 15
@@ -89,22 +90,30 @@ ERR_INS_IS_DURING, ERR_HAS_CHALLENGE_BOSS, ERR_TASK_LEVEL_LIMIT = 11, 12, 14
 ERR_NOT_FINISH_ALL, ERR_SHAO_DANG_LEVEL, ERR_SHAO_DANG_TIMES = 209755, 209756, 209757
 ERR_ALL_FINISH, ERR_BEN_ZHOU_HAS_GET = 209758, 209759
 
-# Each chapter ends in its boss task. Verify every join at load, including the
-# level-150 exclusion. Never derive a scene number arithmetically from a task.
-CHAPTERS = {
-    1: ((9008, 7103), (9006, 7102), (9001, 7002), (9002, 7001)),
-    2: ((9011, 7112), (9013, 7113), (9016, 7116), (9029, 7129),
-        (9017, 7117), (9021, 7121), (9009, 7003)),
-    3: ((9023, 7123), (9024, 7124), (9025, 7125), (9018, 7118),
-        (9028, 7128), (9030, 7130), (9010, 7004)),
-    4: ((9015, 7115), (9022, 7122), (9027, 7127), (9026, 7126),
-        (9031, 7131), (9019, 7119), (9020, 7120)),
-}
-SCENE_TASKS = {scene: task for chain in CHAPTERS.values() for task, scene in chain}
-TASK_NUMBERS = frozenset(SCENE_TASKS.values())
-BOSS_TASKS = {chain[-1][0]: no for no, chain in CHAPTERS.items()}
-STAGES = {no * 100 + i: task for no, chain in CHAPTERS.items()
-          for i, (task, _) in enumerate(chain[:-1])}
+
+@dataclass(frozen=True, slots=True)
+class Routes:
+    chains: dict
+    scenes: dict
+    bosses: dict
+    stages: dict
+
+
+@cache
+def _defaults():
+    # chapter.validate and imp_tasks have no world argument. Load the same
+    # locked export lazily, never at module import or once per character.
+    return load_rules(TwData.load()).routes
+
+
+@cache
+def __getattr__(name):
+    if name in ('CHAPTERS', 'SCENE_TASKS', 'TASK_NUMBERS', 'BOSS_TASKS', 'STAGES'):
+        routes = _defaults()
+        return dict(CHAPTERS=routes.chains, SCENE_TASKS=routes.scenes,
+                    TASK_NUMBERS=frozenset(routes.scenes.values()),
+                    BOSS_TASKS=routes.bosses, STAGES=routes.stages)[name]
+    raise AttributeError(name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +134,7 @@ class Rules:
     runs_per_week: int
     chapters: dict
     sweep_reward: int
+    routes: Routes
 
 
 def load_rules(tw):
@@ -135,6 +145,8 @@ def _load_rules(tw):
     config = tw.get('piaomiaolu_config', PLAY_INDEX)
     play = tw.get('play_index', PLAY_INDEX)
     chapters, levels = {}, {}
+    chains, scenes, bosses, stages = {}, {}, {}, {}
+    seen = set()
     for no, boss in tw.rows['piaomiaolu_boss'].items():
         levels[no] = boss['boss_level']
         if levels[no] > level_cap.HARD_CAP:
@@ -143,10 +155,15 @@ def _load_rules(tw):
         for number in (*boss['stage_list'], boss['boss_instance_no']):
             npc = tw.get('tasks', number)['task_entrance_npc_no']
             scene = tw.get('npcs', npc)['instance_id']
-            tw.get('scene_info', scene)
+            if (tw.get('scene_info', scene).get('space_type') != 20
+                    or number in seen or scene in scenes):
+                raise TableError('piaomiaolu_boss', no, 'stage_list', reason='invalid_route')
+            seen.add(number)
+            scenes[scene] = number
             chain.append((number, scene))
-        if tuple(chain) != CHAPTERS.get(no):
-            raise TableError('piaomiaolu_boss', no, 'stage_list', reason='changed_chain')
+        chains[no] = tuple(chain)
+        bosses[chain[-1][0]] = no
+        stages.update((no * 100 + i, task) for i, (task, _) in enumerate(chain[:-1]))
         chapter = Chapter(tuple(boss['first_award']), tuple(boss['daily_award']),
                           tw.get('tasks', boss['boss_instance_no'])['reward_table_no'],
                           tuple(boss['liaoliaojibi_list']),
@@ -156,18 +173,20 @@ def _load_rules(tw):
                 or sum(chapter.fragments) != sum(chapter.chips)):
             raise TableError('piaomiaolu_boss', no, reason='stage_rewards')
         chapters[no] = chapter
-    if chapters.keys() != CHAPTERS.keys():
+    if not chapters or set(chapters) != set(range(1, len(chapters) + 1)):
         raise TableError('piaomiaolu_boss', reason='chapter_coverage')
     return Rules(levels, play['open_level'], play['max_in_level'], config['times_day'],
-                 config['times_week'], chapters, config['saodang_reward'])
+                 config['times_week'], chapters, config['saodang_reward'],
+                 Routes(chains, scenes, bosses, stages))
 
 
-def active_task(root):
+def active_task(root, routes=None):
+    routes = routes or _defaults()
     if root['task_boss_id']:
-        chain = CHAPTERS.get(root['boss_idx'])
+        chain = routes.chains.get(root['boss_idx'])
         return chain[-1][0] if chain else None
     if root['task_ins_id']:
-        return STAGES.get(root['task_ins'])
+        return routes.stages.get(root['task_ins'])
 
 
 def scene_ready(tw, scene):
@@ -194,7 +213,7 @@ def accept_error(rules, root, level, idx, now):
     boss = idx // 100
     if level < rules.boss_levels.get(boss, 0):
         return ERR_TASK_LEVEL_LIMIT
-    if idx not in STAGES:
+    if idx not in rules.routes.stages:
         return ERR_ERROR_IDX
     if root['task_ins'] or root['task_boss_id']:
         return ERR_INS_IS_DURING
@@ -263,35 +282,36 @@ def add_task(state, number):
     return tid
 
 
-def clear_pointer(root, number):
-    if number in BOSS_TASKS:
+def clear_pointer(root, number, routes=None):
+    if number in (routes or _defaults()).bosses:
         root['task_boss_id'] = ''
     else:
         root['task_ins'], root['task_ins_id'] = 0, ''
 
 
-def is_live(state, number, tid, idx):
+def is_live(state, number, tid, idx, routes=None):
     """The stored pointer and task entry still describe this very run."""
     root, entry = state[ROOT], state[TASKS].get(tid)
-    if active_task(root) != number or root['task_ins'] != idx:
+    routes = routes or _defaults()
+    if active_task(root, routes) != number or root['task_ins'] != idx:
         return False
-    pointer = root['task_boss_id' if number in BOSS_TASKS else 'task_ins_id']
+    pointer = root['task_boss_id' if number in routes.bosses else 'task_ins_id']
     return (pointer == tid and isinstance(entry, Mapping)
             and entry.get('No') == number and entry.get('state') == DOING)
 
 
-def fail_task(state, number, tid):
+def fail_task(state, number, tid, routes=None):
     tasks = state[TASKS]
     tasks[tid]['state'] = FAILED
     if tasks.get(CURRENT) == tid:
         del tasks[CURRENT]
-    clear_pointer(state[ROOT], number)
+    clear_pointer(state[ROOT], number, routes)
 
 
 def owed(rules, state, number, idx, now):
     """(reward row or None, fragments) for finishing this run at `now`."""
-    if number in BOSS_TASKS:
-        return rules.chapters[BOSS_TASKS[number]].boss_reward, 0
+    if number in rules.routes.bosses:
+        return rules.chapters[rules.routes.bosses[number]].boss_reward, 0
     root, stage = state[ROOT], idx % 100
     chapter = rules.chapters[idx // 100]
     if idx not in root['ins_finish_before']:
@@ -337,27 +357,28 @@ def _repeat_exp(world, state, rules, reward_no, now):
 
 def settle(world, state, number, tid, idx, reward, fragments, now):
     """Apply one finished run. A full bag raises before anything changes."""
+    rules = load_rules(world.tw)
+    routes = rules.routes
     if reward:
         mail.apply_reward(world, state, reward)
-        if number not in BOSS_TASKS and idx in state[ROOT]['ins_finish_before']:
-            rules = load_rules(world.tw)
+        if number not in routes.bosses and idx in state[ROOT]['ins_finish_before']:
             _repeat_exp(world, state, rules, rules.chapters[idx // 100].repeat_rewards[idx % 100], now)
     if 'day_play' in state:
         day_play.credit(state, world.tw, PLAY_INDEX, now)
     root = state[ROOT]
     prune(root, now)
-    if number in BOSS_TASKS:
-        following = BOSS_TASKS[number] + 1
-        root.update(boss_idx=following, chip=0, all_boss_finished=following > max(CHAPTERS))
-        if following in CHAPTERS:
+    if number in routes.bosses:
+        following = routes.bosses[number] + 1
+        root.update(boss_idx=following, chip=0, all_boss_finished=following > max(routes.chains))
+        if following in routes.chains:
             root['max_ins_avail'] = following * 100
     else:
         root['ins_finish_before'].setdefault(idx, now)
         root['ins_finish_today'][idx] = now
         root['fragment'] += fragments
-        if idx + 1 in STAGES:
+        if idx + 1 in routes.stages:
             root['max_ins_avail'] = max(root['max_ins_avail'], idx + 1)
-    clear_pointer(root, number)
+    clear_pointer(root, number, routes)
     drop_task(state, tid)
 
 
@@ -365,7 +386,7 @@ def story_view(data):
     """`data` as chapter.validate_offer should see it: without this feature's tasks,
     including a tracking pointer that names one of them."""
     tasks = data.get(TASKS, {})
-    own = {tid for tid, row in tasks.items() if tid != CURRENT and row.get('No') in TASK_NUMBERS}
+    own = {tid for tid, row in tasks.items() if tid != CURRENT and row.get('No') in _defaults().scenes.values()}
     if not own:
         return data
     kept = {key: row for key, row in tasks.items()
@@ -382,7 +403,7 @@ def validate(data):
     def refuse(reason):
         raise FieldError((ROOT,), reason)
 
-    if root['fragment'] < 0 or not 0 <= root['chip'] <= 6 or not 1 <= root['boss_idx'] <= max(CHAPTERS) + 1:
+    if root['fragment'] < 0 or not 0 <= root['chip'] <= 6 or not 1 <= root['boss_idx'] <= max(_defaults().chains) + 1:
         refuse('range')
     if bool(root['task_ins']) != bool(root['task_ins_id']):
         refuse('pointer')
@@ -399,7 +420,7 @@ def validate(data):
         if not isinstance(entry, Mapping) or entry.get('No') != number or entry.get('state') != DOING:
             refuse('pointer')
     for tid, entry in tasks.items():
-        if tid != CURRENT and entry.get('No') in TASK_NUMBERS and (
+        if tid != CURRENT and entry.get('No') in _defaults().scenes.values() and (
                 entry.get('ID') != tid or entry.get('state') != (DOING if tid in pointed else FAILED)):
             refuse('task')
 
@@ -439,7 +460,7 @@ async def _get_ins(world, player, rules, now):
 
 async def _add_ins(world, player, rules, now, idx):
     code = accept_error(rules, _owner(player, ROOT), _owner(player, 'base')['level'], idx, now)
-    if code == ERR_OK and not scene_ready(world.tw, CHAPTERS[idx // 100][idx % 100][1]):
+    if code == ERR_OK and not scene_ready(world.tw, rules.routes.chains[idx // 100][idx % 100][1]):
         code = ERR_INS_UNABLE
     if code != ERR_OK:
         await send_event(player.session, E_ADD_INS, code)
@@ -447,7 +468,7 @@ async def _add_ins(world, player, rules, now, idx):
 
     def mutate(state):
         prune(state[ROOT], now)
-        tid = add_task(state, STAGES[idx])
+        tid = add_task(state, rules.routes.stages[idx])
         state[ROOT].update(task_ins=idx, task_ins_id=tid, get_ins_time=now)
         return tid.encode()
 
@@ -471,7 +492,7 @@ async def _challenge_boss(world, player, rules, now):
     root = _owner(player, ROOT)
     code = challenge_error(rules, root, _owner(player, 'base')['level'])
     if code == ERR_OK:
-        number, scene = CHAPTERS[root['boss_idx']][-1]
+        number, scene = rules.routes.chains[root['boss_idx']][-1]
         if not scene_ready(world.tw, scene):
             code = ERR_INS_UNABLE
     if code == ERR_OK:

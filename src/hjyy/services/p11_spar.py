@@ -127,21 +127,25 @@ def can_damage(world, attacker, target):
                 and world.p11_team.spar.valid(battle))
 
 
-def apply_damage(world, attacker, target, amount, *, skill_id=0, critical=False, blocked=False):
+def apply_damage(world, attacker, target, amount, *, skill_id=0, critical=False, blocked=False,
+                 now=None, effects=None, pools=None):
     """Invoked after normal skill, cooldown, target and hit-point validation, without awaiting."""
     if type(amount) is not int or amount <= 0 or not can_damage(world, attacker, target):
         return None
     manager = world.p11_team
     battle, pid = battle_for(world, attacker), _pid(target)
-    actual = min(battle.hp[pid], amount)
-    battle.hp[pid] -= actual
-    manager.hit(attacker, target.actor, actual, skill_id, critical=critical, blocked=blocked)
-    manager.taken(target, attacker.actor, actual, skill_id)
+    from .battle_hits import Hit, duel_impact
+    impact = duel_impact(world, battle, target, Hit(amount, critical, blocked, False),
+                         now=now, effects=effects, pools=pools)
+    battle.hp[pid] = impact.hp
+    if impact.changed:
+        manager.hit(attacker, target.actor, impact.changed, skill_id, critical=critical, blocked=blocked)
+        manager.taken(target, attacker.actor, impact.changed, skill_id)
     if not battle.hp[pid]:
         from .lunjian_battle import terminal_hit
         terminal_hit((attacker, target), target)
         manager.spar.finish(battle, winner=_pid(attacker))
-    return dict(hp=battle.hp[pid], hp_max=battle.maximum[pid], dead=not battle.hp[pid])
+    return dict(hp=battle.hp[pid], hp_max=battle.maximum[pid], dead=not battle.hp[pid], hit=impact.hit)
 
 
 class Sparring:

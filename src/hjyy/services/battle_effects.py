@@ -5,16 +5,13 @@ from typing import NamedTuple
 from hjyy.sync.battle import PUBLIC_COUNTERS
 from hjyy.sync.growth import STATS
 from .formula import evaluate
-from .tables import TableError, positive
+from .tables import positive
 
 _LOG = logging.getLogger(__name__)
 _RATE_KEYS = ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'M_DMG_RATE_UP',
               'P_DMG_RATE_UP', 'BEHEAL_RATE_UP', 'boss_dmg_re_rate',
               'boss_dmg_increase_rate', 'rate_re_final_no_gp', 'REDUCE_GP_DAMAGE')
 _TS_BASE = 1561910400  # common/consts/buff_consts.TS_BASE
-# scene_info.entre_add_buff on the two reviewed maps. Both are hidden
-# (buff_service.is_show:200 compares show with buff_consts.BUFF_SHOW=1).
-_ENTRY = {31188, 30321}
 
 
 class Effect(NamedTuple):
@@ -25,13 +22,15 @@ class Effect(NamedTuple):
     stacks: int
     source_guid: int | None = None
     suit_until: float = 0  # stage alongside the effect, survive its removal in Combat
+    entry: bool = False
+    shield_remaining: float | None = None  # staged with transient monster effects
 
 
 def transferable(row):
     """server-only draft. Scene entry, form, off-battle and offline-only
     cleanup flags are authoritative. Only finite windows are checkpointed.
     """
-    return (row['No'] not in _ENTRY and not row.get('offline_delete')
+    return (not row.get('offline_delete')
             and not row.get('change_space_delete') and not row.get('change_battle_space_delete')
             and not row.get('TY_SCHOOL_SKILL_MAKEUP') and row.get('rm_cond') != 21)
 
@@ -41,7 +40,7 @@ def fields(effects, innate=()):
     result = {}
     for no, effect in effects.items():
         row, start, duration, stacks = effect.row, effect.start, effect.duration, effect.stacks
-        if no in _ENTRY:
+        if effect.entry:
             continue
         level = row.get('level')
         if type(level) is not int:
@@ -99,15 +98,20 @@ def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, 
 
 def enter_scene(effects, tw, scene, now, *, dead):
     """Build the hidden entry effects without projecting or persisting them."""
-    result = {no: fx for no, fx in effects.items() if no not in _ENTRY}
-    for no in tw.get('scene_info', scene).get('entre_add_buff', ()):
-        if no not in _ENTRY:
+    # buff_service.is_show:200 treats BUFF_SHOW=1 as visible. Only hidden,
+    # scene-bound rows have this lifetime. Other modes and missing levels
+    # (including a missing level-one row in this archive) stay unsupported.
+    result = {no: fx for no, fx in effects.items() if not fx.entry}
+    for no in tw.get('scene_info', scene).get('entre_add_buff') or ():
+        row = tw.rows['buffs'].get(f'{no}_1')
+        if (not row or row.get('No') != no or row.get('level') != 1
+                or row.get('show') != 2 or row.get('change_space_delete') != 1
+                or row.get('rm_cond') != 3 or dead and row.get('die_delete', 1)):
             continue
-        row = tw.get('buffs', f'{no}_1')
-        if row.get('show') != 2 or not row.get('change_space_delete') or row.get('rm_cond') != 3:
-            raise TableError('buffs', no, reason='invalid_scene_effect')
-        if not dead or not row.get('die_delete', 1):
-            apply(result, tw, no, now, scene)
+        previous = result.get(no)
+        apply(result, tw, no, now, scene)
+        if result.get(no) is not previous:
+            result[no] = result[no]._replace(entry=True)
     return result
 
 
@@ -124,7 +128,7 @@ def purge_control(effects):
     """Remove removable control effects when a decontrol skill is cast."""
     return {no: fx for no, fx in effects.items()
             if not ((fx.row.get('control') or fx.row.get('fb_skill') or fx.row.get('fb_move'))
-                    and fx.row.get('No') not in _ENTRY)}
+                    and not fx.entry)}
 
 
 def _number(value):

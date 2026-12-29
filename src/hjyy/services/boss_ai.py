@@ -7,7 +7,10 @@ fields come from the TW 63.1.1.79 tables. Animation offsets come from
 the matching skill_cues row. The archive ships no server FSM script, so
 rotation and target choice remain a server draft.
 """
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from functools import cache
+from types import SimpleNamespace
 import math
 
 from . import dungeon_cues
@@ -16,56 +19,359 @@ from .combat import finish
 from .movement import MoveError, movement_delivery
 from .tables import positive
 from .tw_contracts import sync_event
+from .tw_data import TwData, generation_index
 
 
-# Not client data and never written to the main tables.
-_JINDAOCHA = dict(
-    thresholds=(0.70, 0.35), basic=(300401,),
-    unlock=((300402, 300409), (300403, 300407, 300408), (300404,)))
-_NVZI = dict(
-    thresholds=(0.50,), basic=(300701,),
-    unlock=((300703, 300704), (300702, 300710, 300705, 300706)))
-SERVER_DRAFT_FSM_SCHEDULE = dict(
-    mechanic_cooldown=12.0,
-    cooldowns={300612: 30.0, 300614: 30.0, 300617: 30.0, 307110: 45.0, 307203: 30.0},
-    bosses={
-        18017: _JINDAOCHA, 18200: _JINDAOCHA,
-        22007: _NVZI, 18201: _NVZI,
-        18027: dict(thresholds=(0.50,), basic=(307101,),
-                    unlock=((307102, 307107), (307109, 307112, 307111, 307110))),
-        18016: dict(thresholds=(0.70, 0.35), basic=(300603, 300608),
-                    transition={2: 300601, 3: 300607},
-                    unlock=((300605, 300606, 300611, 300613),
-                            (300604, 300610, 300612, 300615),
-                            (300609, 300614, 300616, 300617))),
-        18028: dict(thresholds=(0.50,), basic=(307201, 307206),
-                    unlock=((307204, 307205, 307209), (307203, 307210))),
-    },
-)
+# SERVER_DRAFT_POLICY: the archive names the FSM but does not ship the
+# server's HP bands, rotation order, or repeat intervals. Keep timing here,
+# independent of membership and of the skill -> field graph.
+SERVER_DRAFT_POLICY = dict(bands={2: (.50,), 3: (.70, .35)}, mechanic_cooldown=12.,
+                           persistent_field=30., rescue=45.)
 
-# Every number below is a magic_fields row tied to the skill by use_skill_num
-# (creators through their cs_no children). Rows without an area, lifetime or
-# flight model stay unscheduled instead of receiving invented values.
-SKILL_MAGIC_FIELDS = {
-    300403: (10003, 10004, 10005, 10006),
-    300404: (10007,),
-    300407: (10083, 10084, 10085),
-    300408: (10088, 10089, 10090),
-    300604: (10014,),
-    300609: (10017,),
-    300610: (10052, 10055),
-    300612: (10098,),
-    300614: (10099,),
-    300616: (10121,),
-    300617: (10119,),
-    300703: (10019,),
-    300705: (10020, 10026),
-    307111: (10462,),
-    307203: (10465,),
-}
-# Draft: numbered segments (and DOT then burst) run one after another, each
-# starting when the previous row's table lifetime ends.
-_CHAINED = frozenset((300403, 300407, 300408, 300705))
+
+@dataclass(frozen=True, slots=True)
+class BossCatalog:
+    plans: dict
+    skills: frozenset
+    fields: dict
+    damage_fields: dict
+    cooldowns: dict
+    chained: frozenset
+
+
+@cache
+def _default_tables():
+    # Compatibility for offline diagnostics without a World. Gameplay
+    # always supplies its own table generation.
+    return TwData.load()
+
+
+def __getattr__(name):
+    if name in ('SERVER_DRAFT_FSM_SCHEDULE', 'SKILL_MAGIC_FIELDS'):
+        catalog = boss_catalog(_default_tables())
+        if name == 'SKILL_MAGIC_FIELDS':
+            return catalog.fields
+        # Historical diagnostics also enumerate the original save format.
+        # This view has no role in skill eligibility or rotation.
+        from .dungeon import _MONSTER_KEYED_SAVES
+        roster = {n for scene in _MONSTER_KEYED_SAVES
+                  for n in _default_tables().get('fuben_rewards', scene)['boss_no']}
+        return dict(SERVER_DRAFT_POLICY, bosses={n: catalog.plans[n] for n in roster})
+    raise AttributeError(name)
+
+
+def _field_links(tw, triggers, linked, *, unanimated):
+    """Prefer the explicit MAGIC, then a creator's typed children. Never
+    reverse-attach a field to an ordinary attack solely by use_skill_num.
+    """
+    rows = tw.rows['magic_fields']
+    candidates = {f['no']: f for f in linked}
+    direct = []
+    for trigger in triggers:
+        root = rows.get(f'{trigger}_1')
+        if not root:
+            continue
+        if trigger in candidates:
+            direct.append(trigger)
+        elif root.get('cs_no') and root.get('cs_num'):
+            children = [candidates.get(n) for n in root['cs_no']]
+            if all(child and _timers(child)[0] and child.get('movement') == 1 for child in children):
+                direct.append(trigger)
+    # Numbered segments are distinct damage rows of a visual-only parent.
+    # The second supported chain is an attached periodic field then burst.
+    segments = [f for f in linked if f.get('name', '').endswith('段')
+                and f['name'][-2:-1].isdecimal() and _timers(f)[0]]
+    if triggers and segments:
+        segments.sort(key=lambda f: int(f['name'][-2]))
+        return tuple(f['no'] for f in segments), True
+    if direct:
+        # Keep linked ground pulses and difficulty variants discoverable.
+        # _spawn_fields narrows a cast to the exact trigger in its clip.
+        if any(candidates.get(n, {}).get('monster_no_list') for n in direct):
+            direct.extend(f['no'] for f in linked if _timers(f)[0] and _area(f))
+        return tuple(dict.fromkeys(direct)), False
+    if not triggers and not unanimated:
+        return (), False
+    # A projectile may create another field on expiry. Its child is not
+    # independently cast at t=0. Likewise CF launchers are driven by the
+    # creator's target list, not replayed as extra ground pulses.
+    children = {n for f in linked for n in f.get('cs_no', ())}
+    timed = [f for f in linked if f['no'] not in children and _timers(f)[0]
+             and (_area(f) or f.get('movement') == 6)]
+    chained = (len(timed) > 1 and all(f.get('movement') == 2 and f.get('lifetime')
+                                      and f.get('js_type') == 1 for f in timed))
+    if not triggers and not chained and (len(timed) != 1 or not timed[0].get('delay_settlement')):
+        return (), False
+    # Only a creator's own children may replace it. Ignore unrelated
+    # fields sharing a skill number (e.g. later affixes and bone piles).
+    child_ids = {child for n in triggers for child in rows.get(f'{n}_1', {}).get('cs_no', ())}
+    attached = [f for f in timed if f['no'] in child_ids]
+    if attached:
+        timed = attached
+    ground = [f for f in timed if f.get('movement') != 6]
+    return tuple(f['no'] for f in ground or timed
+                 if f.get('movement') != 6 or f.get('buffs') or f.get('field_magic')), chained
+
+
+def _damage_fields(tw, action):
+    """Only fields reachable from an authored cue or supported fallback
+    may supply a high multiplier. Trace creators and launchers separately
+    from the actual cast list so their children cannot fire a second time.
+    """
+    pending = list(dict.fromkeys((*action['fields'], *action['triggers'])))
+    visited, linked = set(), []
+    while pending:
+        number = pending.pop(0)
+        if number in visited:
+            continue
+        visited.add(number)
+        row = tw.rows['magic_fields'].get(f'{number}_1')
+        if not row:
+            continue
+        if row.get('use_skill_num') == action['number']:
+            linked.append(number)
+        pending.extend(row.get('cs_no', ()))
+        if row.get('cf_create_type') == 1:
+            pending.extend(row.get('cf_create_no', ()))
+        if row.get('field_magic'):
+            pending.append(row['field_magic'])
+        for buff in row.get('buffs', ()):
+            entry = tw.rows['buffs'].get(f"{buff.get('no')}_{buff.get('level', 1)}", {})
+            pending.extend(n for n, _ in entry.get('add_magic_ids', ()))
+    return tuple(linked)
+
+
+def _action(tw, boss, row, models, linked, points, buff_hits):
+    """Resolve all normal-attack variants on the actual stage models.
+    A hit cue is evidence only when its key belongs to this level-one skill.
+    """
+    number = row['id']
+    variants = range(row.get('normal_attack_flag') or 1)
+    clips = {stage: tuple(c for variant in variants
+                          if (c := dungeon_cues.timeline(number, model, variant)))
+             for stage, model in enumerate(models) if model}
+    available = [stage for stage, actions in clips.items() if actions]
+    events = [e for actions in clips.values() for clip in actions for e in clip['events']]
+    triggers = tuple(dict.fromkeys(int(data) for _, kind, data in events
+                                   if kind == dungeon_cues.MAGIC and data.isdecimal()))
+    if not triggers and row.get('magic_start_times'):
+        triggers = row.get('magic_ids', ())
+    hits = {data.partition(':')[0] for _, kind, data in events if kind == dungeon_cues.HIT}
+    bound = [p for p in points if str(p['hit_point']) in hits]
+    indirect = any(p['hit_point'] in buff_hits for p in points)
+    fields, chained = _field_links(tw, triggers, linked, unanimated=not events)
+    if not available and not (fields or indirect):
+        return
+    name = row.get('name', '')
+    tip = tw.rows['boss_skill_tips_info'].get(number, {}).get('solution_hint', '')
+    # Exclude alternate difficulty, negative healing, failure/party-wipe
+    # branches and actions requiring unimplemented shared damage/targets.
+    if ('绝境' in row.get('bianjiqi_name', '') or '失败' in name or '团灭' in tip
+            or '全体必杀' in tip or '分摊' in tip and not any(p.get('attack_range') == 2 for p in points)
+            or any((p.get('damage_pct') or 0) < 0 for p in points)
+            or row.get('target_party') == (5,) or name.startswith('远程普攻')):
+        return
+    transition = 0
+    if '转P' in name and name[-1:].isdecimal():
+        transition = int(name[-1])
+    elif name == '转阶段' and not tw.get('monsters', boss).get('skill_list'):
+        transition = 2
+    elif tip.startswith('进入阶段'):
+        transition = 3 if '三' in tip else 2
+    elif not events and not fields and len(set(models)) > 1 and not points and not triggers:
+        transition = 2  # model-only transition before the alternate clip set
+    if not transition:
+        valid = any(p.get('damage_pct') or p.get('buffs') or
+                    p.get('csw_type') == 1 and p.get('csw_no') in tw.rows['monsters']
+                    and (number in tw.rows['boss_skill_tips_info'] or len(bound) > 1) for p in bound)
+        # End-only clips can be announced, but an unbound hit must never
+        # be synthesized. The runtime still requires its exact HIT event.
+        announced = (number in tw.rows['boss_skill_tips_info']
+                     and any(p.get('damage_pct') for p in points))
+        if not (valid or fields or indirect or triggers and points or announced):
+            return
+        if name == '结算' or '·内' in name or '·外' in name:
+            return  # conditional follow-ups are not independently cast
+        if row.get('target_party') == (4,) and all(
+                not p.get('csw_no') and not any(b.get('target') == 1 for b in p.get('buffs', ()))
+                for p in bound):
+            return
+        if triggers and not points and len(fields) > 1 and not chained and all(
+                tw.get('magic_fields', f'{i}_1').get('cf_create_type') for i in triggers):
+            return  # compound positional controller without server geometry
+    stage = 0 if not available or 0 in available else min(available)
+    return dict(number=number, name=name, fields=fields, chained=chained, transition=transition,
+                stage=stage, points=points, triggers=triggers, tip=tip)
+
+
+def _variants(tw, actions, monster):
+    """Preserve authored combos. In a prototype shared by difficulties,
+    prefer the first equivalent cast over later alternate payloads.
+    """
+    def signature(group):
+        return tuple((p.get('damage_pct'), p.get('buffs')) for p in group['points'])
+
+    def payload(group):
+        return {b.get('no') for p in group['points'] for b in p.get('buffs', ())}
+
+    seen = {}
+    specific = {a['name'].partition('（')[0] for a in actions if a['name'].endswith('（侠士）')}
+    for action in actions:
+        name = action['name']
+        if name in specific:
+            continue
+        points = action['points']
+        if name in seen and '普攻' not in name:
+            previous = seen[name]
+            if monster.get('skill_list'):
+                if (previous['tip'] or action['tip'] or not points or
+                        signature(action) != signature(previous)):
+                    continue
+            elif action['stage'] == previous['stage']:
+                if action['triggers'] and action['triggers'] == previous['triggers']:
+                    continue
+                if tw.get('skill', f"{action['number']}_1").get('skill_segment'):
+                    if bool(action['fields']) == bool(previous['fields']) and (
+                            not points or payload(action) != payload(previous)):
+                        continue
+        seen[name] = action
+        yield action
+
+
+def _rotation(tw, actions, hints):
+    """SERVER_DRAFT_POLICY: a base melee action and evenly distributed
+    mechanics, overridden by actual stage-only clips and Pn tip text.
+    """
+    basic, mechanics, transitions = [], [], {}
+    for action in actions:
+        no, name, points = action['number'], action['name'], action['points']
+        if action['transition']:
+            transitions[action['transition']] = no
+        elif (points and (points[0].get('length') or points[0].get('radius'))
+              and (not basic or name == tw.get('skill', f'{basic[0]}_1')['name']
+                   and ('普攻' in name and (not mechanics or name == '普攻'))
+                   or name.startswith('P') and '阶段普攻' in name)):
+            basic.append(no)
+        else:
+            mechanics.append(action)
+    if not basic:
+        return
+    # Prefer explicit phase transitions, then the names of phase-specific
+    # attacks and stage tips. Without those, reserve the last band for
+    # an extended rotation. A second ordinary attack starts a new phase.
+    phases = {i for i in (2, 3) if i in transitions or hints.get(f'P{i}_pro_hintA')
+              or any(f'P{i}' in a['name'] for a in actions)}
+    count = max(phases) if phases else (3 if len(mechanics) >= 6 and not any(
+        '普攻' in a['name'] for a in mechanics) else 2)
+    groups = [[] for _ in range(count)]
+    unlocks = {i: text for i in range(2, count + 1)
+               if '新增技能' in (text := hints.get(f'P{i}_pro_hintB', ''))}
+    # A later variant can share an earlier skill's warning. In a long
+    # rotation show warned variants before the unannounced area pulses.
+    if count == 3 and not phases and not unlocks:
+        mechanics.sort(key=lambda a: a['number'] not in tw.rows['boss_skill_tips_info'])
+    enhanced = {a['name'].removesuffix('（强化）') for a in mechanics if a['name'].endswith('（强化）')}
+    paired = [a for a in mechanics if a['name'].removesuffix('（强化）') in enhanced]
+    if paired:
+        mechanics = [a for a in mechanics if a not in paired]
+        groups[-1].extend(a['number'] for a in paired)
+    for index, action in enumerate(mechanics):
+        no, name = action['number'], action['name']
+        stage = action['stage'] or math.ceil((index + 1) * count / len(mechanics))
+        if unlocks:
+            explicit = next((i for i, text in unlocks.items() if name in text), None)
+            if count == 3:
+                stage = explicit or 1
+            elif explicit:
+                stage = explicit
+                transitions[stage] = no
+        if 'P3' in name:
+            stage = 3
+        groups[min(stage, count) - 1].append(no)
+    return dict(basic=tuple(basic), thresholds=SERVER_DRAFT_POLICY['bands'][count],
+                unlock=tuple(map(tuple, groups)), transition=transitions)
+
+
+def _cooldown(tw, action):
+    """SERVER_DRAFT_POLICY. Distinguish a long caster hazard from a
+    target's ground patch. A launcher's flight budget is not its cooldown.
+    """
+    if any(p.get('csw_type') == 1 and p.get('buffs') and not p.get('damage_pct')
+           for p in action['points']):
+        return SERVER_DRAFT_POLICY['rescue']
+    duration = SERVER_DRAFT_POLICY['persistent_field']
+    for no in action['fields']:
+        row = tw.get('magic_fields', f'{no}_1')
+        if (row.get('movement') == 1 and row.get('center') == 1
+                and row.get('lifetime', 0) >= duration):
+            return duration
+        if row.get('cs_start_time') == -1 and row.get('cs_no'):
+            return duration
+        if row.get('movement') == 6:
+            for spec in row.get('buffs', ()):
+                buff = tw.rows['buffs'].get(f"{spec['no']}_{spec.get('level', 1)}", {})
+                if any(delay < 0 for _, delay in buff.get('add_magic_ids', ())):
+                    return duration
+    return SERVER_DRAFT_POLICY['mechanic_cooldown']
+
+
+def _build_catalog(tw):
+    from . import dungeon, dungeon_flow
+    rows = tw.rows
+    roster = set()
+    for scene in dungeon.formal_scenes(tw):
+        bosses = tw.get('fuben_rewards', scene)['boss_no']
+        roster.update(bosses)
+        flow = SimpleNamespace(monsters=rows[f'spaces.s{scene}.monster'],
+                               events=rows[f'spaces.s{scene}.event'], boss_numbers=bosses)
+        for serial, placement in flow.monsters.items():
+            if placement['monster_no'] not in roster and dungeon_flow.boss_encounter(flow, serial):
+                roster.add(placement['monster_no'])
+    fields_by_skill = defaultdict(list)
+    for row in rows['magic_fields'].values():
+        if row.get('level') == 1 and row.get('use_skill_num'):
+            fields_by_skill[row['use_skill_num']].append(row)
+    buff_hits = {hit[0] for row in rows['buffs'].values() if row.get('hit_start_times')
+                 for hit in row.get('add_hit_ids', ()) if isinstance(hit, tuple) and hit}
+    # Alternate difficulties can share an FSM prototype but omit its banners.
+    hints = {tw.get('monsters', n)['prototype_id']: row for n in sorted(roster)
+             if (row := rows['boss_stage_change_tips_info'].get(n))}
+    plans, skills, fields, damage_fields, chained = {}, set(), {}, {}, set()
+    cooldowns = {}
+    for boss in sorted(roster):
+        monster = tw.get('monsters', boss)
+        proto = monster['prototype_id']
+        model = tw.get('monsters_show', boss)['model_id']
+        stages = rows['boss_stage'].get(boss, {}).get('stages', ())
+        models = (model, *(stage[0] for stage in stages))
+        actions = []
+        for number in tw.get('proto_monsters', proto).get('posi_skill', ()):
+            row = rows['skill'].get(f'{number}_1')
+            if not row or row.get('id') != number:
+                continue
+            action = _action(tw, boss, row, models, fields_by_skill[number],
+                             skill_points(tw, number), buff_hits)
+            if action:
+                actions.append(action)
+        actions = list(_variants(tw, actions, monster))
+        plan = _rotation(tw, actions, hints.get(proto, {}))
+        if not plan:
+            continue
+        plans[boss] = plan
+        for action in actions:
+            number = action['number']
+            skills.add(number)
+            cooldowns[number] = _cooldown(tw, action)
+            if action['fields']:
+                fields[number] = action['fields']
+                damage_fields[number] = _damage_fields(tw, action)
+            if action['chained']:
+                chained.add(number)
+    return BossCatalog(plans, frozenset(skills), fields, damage_fields, cooldowns, frozenset(chained))
+
+
+def boss_catalog(tw):
+    return generation_index(tw, 'boss_ai', 'catalog', lambda: _build_catalog(tw))
 
 
 @dataclass(slots=True)
@@ -141,9 +447,8 @@ class BossState:
         self.epoch += 1
 
 
-def _plan(boss_no):
-    from .dungeon import boss_plan
-    return SERVER_DRAFT_FSM_SCHEDULE['bosses'].get(boss_no) or boss_plan(boss_no)
+def _plan(boss_no, tw=None):
+    return boss_catalog(tw or _default_tables()).plans.get(boss_no)
 
 
 def _state(body):
@@ -160,15 +465,24 @@ def reset(body):
 
 def skill_points(tw, skill_id):
     """All cues of the skill. Some skill rows list a stale hitpoint tuple."""
-    prefix = f'{skill_id}_1_'
-    return sorted((row for key, row in tw.rows['hit_points'].items()
-                   if str(key).startswith(prefix) and row.get('skill_id') == skill_id),
-                  key=lambda row: row['hit_point'])
+    def build():
+        points = defaultdict(list)
+        for key, row in tw.rows['hit_points'].items():
+            no = row.get('skill_id')
+            if key == f"{no}_1_{row.get('hit_point')}":
+                points[no].append(row)
+        for group in points.values():
+            group.sort(key=lambda row: row['hit_point'])
+        return points
+
+    return generation_index(tw, 'boss_ai', 'points', build).get(skill_id, ())
 
 
 def engage_attack(tw, boss_no):
     """Approach to basic-attack reach, not to the first (possibly 40 m) skill."""
-    plan = _plan(boss_no)
+    if tw.get('monsters', boss_no).get('base_type') not in ('boss', 'BOSS'):
+        return
+    plan = _plan(boss_no, tw)
     if plan is None:
         return None
     skill_id = plan['basic'][0]
@@ -193,8 +507,8 @@ def in_boss_area(tw, spaceno, boss_no, xyz):
     return False
 
 
-def update_stage(mob):
-    body, plan = mob.body, _plan(mob.template)
+def update_stage(mob, tw=None):
+    body, plan = mob.body, _plan(mob.template, tw)
     state = _state(body)
     hp, hp_max = body.attrs['HP'], body.attrs['HP_MAX']
     stage = 1 + sum(hp <= hp_max * limit for limit in plan['thresholds'])
@@ -207,9 +521,9 @@ def update_stage(mob):
 
 def stage_announcement(tw, mob):
     """Return a newly reached stage once, only for bosses with client tip rows."""
-    if _plan(mob.template) is None:
+    if _plan(mob.template, tw) is None:
         return None
-    state = update_stage(mob)
+    state = update_stage(mob, tw)
     if state.stage <= state.announced:
         return None
     state.announced = state.stage
@@ -219,7 +533,7 @@ def stage_announcement(tw, mob):
 
 def choose_skill(tw, mob, now):
     """Queued transition, then a ready unlocked mechanic, then the basic attack."""
-    plan, state = _plan(mob.template), _state(mob.body)
+    plan, state = _plan(mob.template, tw), _state(mob.body)
     if state.queued:
         return state.queued.pop(0)
     pool = [no for group in plan['unlock'][:state.stage] for no in group
@@ -229,8 +543,7 @@ def choose_skill(tw, mob, now):
         skill_id = pool[index]
         if state.skill_cds.get(skill_id, 0) <= now:
             state.rotation_idx = index + 1
-            state.skill_cds[skill_id] = now + SERVER_DRAFT_FSM_SCHEDULE['cooldowns'].get(
-                skill_id, SERVER_DRAFT_FSM_SCHEDULE['mechanic_cooldown'])
+            state.skill_cds[skill_id] = now + boss_catalog(tw).cooldowns[skill_id]
             return skill_id
     skill_id = plan['basic'][state.basic_idx % len(plan['basic'])]
     state.basic_idx += 1
@@ -325,11 +638,10 @@ def _belongs(tw, skill_id, row):
 
 
 def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
-    from .dungeon import boss_fields
     skill_id, offset = skill['id'], 0.0
     body = mob.body
     pid = aggro.session.entity.wire_id
-    numbers = SKILL_MAGIC_FIELDS.get(skill_id, ()) or boss_fields(skill_id)
+    numbers = boss_catalog(tw).fields.get(skill_id, ())
     entry = tw.rows['magic_fields'].get(f'{trigger}_1')
     if not entry:
         return
@@ -385,7 +697,7 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
         else:
             attached = pid if row.get('center') in (2, 5) else b''
             _add_field(tw, state, skill_id, row, now + offset, mob, attached)
-        if skill_id in _CHAINED:
+        if skill_id in boss_catalog(tw).chained:
             offset += row.get('lifetime') or 0
 
 
@@ -489,17 +801,19 @@ def _field_only_cues(tw, number):
     190503 -> 10190.cf_create_no -> 10191 (3s, 6s, 9s), 190504 -> 10192
     (3s). No missing animation is interpreted as an immediate melee hit.
     """
-    from .dungeon import boss_fields
-    numbers = boss_fields(number)
+    numbers = boss_catalog(tw).fields.get(number, ())
     if not numbers:
         return ()
     fields = [tw.get('magic_fields', f'{no}_1') for no in numbers]
     if any(f.get('use_skill_num') != number or not f.get('delay_settlement') for f in fields):
         return ()
-    creators = [r['no'] for r in tw.rows['magic_fields'].values()
+    def creators_for_fields():
+        return [r['no'] for r in tw.rows['magic_fields'].values()
                 if r.get('level') == 1 and r.get('cf_create_type') == 1
                 and r.get('cf_create_pos_mode') == 3
                 and set(r.get('cf_create_no', ())) == set(numbers)]
+
+    creators = generation_index(tw, 'boss_ai.creators', numbers, creators_for_fields)
     if len(creators) > 1:
         return ()
     return tuple((0., dungeon_cues.MAGIC, str(n)) for n in creators or numbers)
@@ -573,8 +887,16 @@ def _advance_animation(world, inst, mob, now):
         if point.get('csw_no') and aggro is not None:
             summon_boss_wave(world, inst, mob, point, aggro)
         if point.get('buffs'):
-            _apply(tw, body.effects, point, 1, 0, due, body.point.scene, True, body.point.innate)
-            body.publish(mob)
+            # An end_by_ai loop may grant a zero-duration encounter effect.
+            # TW 10470903 -> buffs[30442_1] needs the unarchived medicine/
+            # break condition. rm_param is not an ordinary duration here.
+            # Do not create a persistent shield with no supported end.
+            own = point
+            if skill.get('end_by_ai'):
+                own = dict(point, buffs=tuple(b for b in point['buffs'] if b.get('duration')))
+            if own['buffs']:
+                _apply(tw, body.effects, own, 1, 0, due, body.point.scene, True, body.point.innate)
+                body.publish(mob)
         if not (point.get('damage_pct') or any(b.get('target') == 2 for b in point.get('buffs') or ())):
             continue
         # Target._find_calc_center:780–804 uses the current target for
@@ -595,8 +917,8 @@ async def boss_strike(world, player, mob, now):
     """Announce a cast first. The caller holds the current target's lock."""
     inst = instance_of(world, player, mob)
     tw, body = world.tw, mob.body
-    scripted = _plan(mob.template) is not None
-    state = update_stage(mob) if scripted else _state(body)
+    scripted = _plan(mob.template, tw) is not None
+    state = update_stage(mob, tw) if scripted else _state(body)
     _advance_animation(world, inst, mob, now)
     skill = (tw.get('skill', f'{choose_skill(tw, mob, now)}_1') if scripted
              else body.point.attack[0])
@@ -748,7 +1070,7 @@ def instance_of(world, player, mob):
     inst = dungeons.instance_for_player(player)
     if inst is None or inst.monsters.get(mob.guid) is not mob:
         return
-    if _plan(mob.template) is not None:
+    if _plan(mob.template, world.tw) is not None:
         return inst
     if inst.flow is None or not mob.body.point.attack:
         return

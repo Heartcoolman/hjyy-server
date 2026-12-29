@@ -108,20 +108,185 @@ def boss_encounter(flow, serial):
         return number, ()
 
 
-class DungeonFlow:
+class EventEngine:
+    """TW spaces.s*.event. A serial fires once, a wait completes only after
+    its distinct placements die. Adapters own actor creation, UI and awards.
+    Times are in the instance clock (monotonic or persisted wall time).
+    """
+
+    def __init__(self, scene, events, monsters, dynamic_airwalls=None):
+        self.scene = scene
+        self.events = events or {}
+        self.monsters = monsters or {}
+        self.dynamic_airwalls = dynamic_airwalls or {}
+        self.active_walls = {i for i, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
+        self._seq = 0
+        self.scheduled = []  # (due, insertion order, serial)
+        self.fired = set()
+        self.fired_order = []
+        self.armed = {}
+        self.killed = set()
+        self.blocked = set()
+        self.gaps = []
+        self.ended = False
+        self.ended_at = None
+        self.over_event = None
+
+    def schedule_start(self, world, now):
+        start = min((n for n, row in self.events.items() if row.get('No') == START), default=None)
+        if start is None:
+            self._gap(world, f'spaces.s{self.scene}.event', 'missing_start_event')
+        else:
+            self._schedule(start, now)
+
+    @staticmethod
+    def health_edges(row, maximum):
+        # Both fractional and whole-percent forms occur in spaces.s*.monster.
+        for threshold, event in zip(row.get('trigger_hp_percent', ()),
+                                    row.get('events_triggered_by_hp', ())):
+            yield math.floor(maximum * (threshold / 100 if threshold > 1 else threshold)), event
+
+    def trigger_health(self, row, hp, maximum, now, *, dead=False):
+        for limit, event in self.health_edges(row, maximum):
+            if dead or hp <= limit:
+                self._schedule(event, now)
+
+    def _next_seq(self):
+        self._seq += 1
+        return self._seq
+
+    def _gap(self, world, subject, reason):
+        record = (subject, reason)
+        if record in self.gaps:
+            return
+        self.gaps.append(record)
+        gaps = getattr(getattr(world, 'app', None), 'gaps', None)
+        if gaps is not None and hasattr(gaps, 'record'):
+            try:
+                gaps.record('dungeon_flow', subject, reason)
+            except Exception:
+                pass
+
+    def _schedule(self, event_serial, due):
+        if event_serial in self.fired or event_serial in self.blocked:
+            return
+        if any(item[2] == event_serial for item in self.scheduled):
+            return
+        self.scheduled.append((due, self._next_seq(), event_serial))
+
+    def _schedule_successors(self, world, inst, row, now):
+        successors = _sequence(row.get('next_event'))
+        delays = _sequence(row.get('next_event_delay'))
+        for index, successor in enumerate(successors):
+            if type(successor) is not int:
+                continue
+            if successor not in self.events:
+                self._gap(world, f'spaces.s{self.scene}.event.{successor}', 'missing_event')
+            delay = delays[index] if index < len(delays) else 0
+            if type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0:
+                delay = 0
+            self._schedule(successor, now + float(delay))
+
+    def _wait_kill_ready(self, world, row):
+        detected = tuple(row.get('monsters_id_detected') or ())
+        need = row.get('number_killed')
+        valid = []
+        for serial in detected:
+            if serial not in self.monsters:
+                self._gap(world, f'spaces.s{self.scene}.monster.{serial}',
+                          'missing_wait_kill_monster')
+                continue
+            valid.append(serial)
+        if need is None:
+            need = len(detected)
+        if (type(need) is not int or not 0 < need <= len(set(valid))
+                or len(set(valid)) != len(detected)):
+            self._gap(world, f'spaces.s{self.scene}.event.{row.get("serial_id", "?")}',
+                      'invalid_wait_kill')
+            return False
+        killed = sum(1 for serial in valid if serial in self.killed)
+        return killed >= need
+
+    def _validate(self, world, number, row, kind):
+        return kind in (START, RELEASE, WAIT_KILL, OVER, MODEL_PUT, MODEL_REMOVE, DIALOG, CUTSCENE)
+
+    def _defer(self, world, inst, number, row, kind):
+        return False
+
+    def _advance_extra(self, world, inst, now):
+        return False
+
+    def _on_wait(self, world, inst):
+        pass
+
+    def _fire_event(self, world, inst, number, now):
+        if number in self.fired:
+            return False
+        row = self.events.get(number)
+        if not row or not self._validate(world, number, row, row.get('No')):
+            if number not in self.blocked:
+                self.blocked.add(number)
+                self._gap(world, f'spaces.s{self.scene}.event.{number}',
+                          'unsupported_event' if row else 'missing_event')
+            return False
+        self.fired.add(number)
+        self.fired_order.append(number)
+        if row['No'] == WAIT_KILL:
+            self.armed[number] = row
+            self._on_wait(world, inst)
+        elif not self._defer(world, inst, number, row, row['No']):
+            self._complete(world, inst, number, row, now)
+        return True
+
+    def _release_points(self, world, row):
+        return row.get('monster_id_released') or ()
+
+    def _complete(self, world, inst, number, row, now):
+        for serial in self._release_points(world, row):
+            self._station(world, inst, serial)
+        if row['No'] == MODEL_PUT:
+            self.active_walls.update(row.get('model_put', ()))
+        elif row['No'] == MODEL_REMOVE:
+            self.active_walls.difference_update(row.get('model_removed', ()))
+        elif row['No'] == OVER and not self.ended:
+            self.ended = True
+            self.ended_at = now
+            self.over_event = number
+        self._after_event(world, inst, number, row, now)
+        self._schedule_successors(world, inst, row, now)
+
+    def run_due(self, world, inst, now, *, deadline=math.inf, replay=False):
+        # Each event is consumed once. A gate may arm on the same tick as
+        # a release or after its targets died. Never count a serial twice.
+        while True:
+            due = min(self.scheduled, default=None)
+            if due and due[0] <= now and due[0] < deadline:
+                self.scheduled.remove(due)
+                self._fire_event(world, inst, due[2], due[0] if replay else now)
+                continue
+            for serial in sorted(self.armed):
+                row = self.armed[serial]
+                if self._wait_kill_ready(world, row):
+                    self._on_wait(world, inst)
+                    del self.armed[serial]
+                    self._complete(world, inst, serial, row, now)
+                    break
+            else:
+                if not self._advance_extra(world, inst, now):
+                    return
+
+
+class DungeonFlow(EventEngine):
     """One instance's live event DAG state plus client synchronization."""
 
     def __init__(self, scene, events, quests, navipoints, traps, npcs, monsters,
                  dynamic_airwalls, interact_points, boss_numbers, avg_level,
                  level_bounds, instance_name=''):
-        self.scene = scene
-        self.events = events or {}
+        super().__init__(scene, events, monsters, dynamic_airwalls)
         self.quests = quests or {}
         self.navipoints = navipoints or {}
         self.traps = traps or {}
         self.npcs = npcs or {}
-        self.monsters = monsters or {}
-        self.dynamic_airwalls = dynamic_airwalls or {}
         self.interact_points = interact_points or {}
         self.boss_numbers = tuple(boss_numbers or ())
         self.monster_level = _level_clamp(avg_level, level_bounds)
@@ -139,16 +304,10 @@ class DungeonFlow:
         self.started_at = 0.0
         self.last_now = 0.0
         self._clock_anchored = False
-        self._seq = 0
-        self.fired = set()             # event serials already executed
-        self.fired_order = []
-        self.armed = {}                # WAIT_KILL event serial -> row
         self.trap_checks = {}          # TRAP_CHECK event serial -> row
-        self.scheduled = []            # [(due_mono, seq, event_serial)]
         self.quest = 0
         self.monster_target = {}       # {monster_no: [killed, goal]}
         self.trap_target = {}          # {trap_tag: [done, goal]}
-        self.killed = set()            # killed monster serials (flow table)
         self.released = set()          # monster serials spawned by flow/preload
         self.created_traps = {i for i, row in self.traps.items() if row.get('is_loaded')}
         self.triggered_traps = set()
@@ -186,23 +345,17 @@ class DungeonFlow:
         self.point_holds = {}
         self.point_pulses = {}
         self.deleted_traps = set()
-        self.active_walls = {sid for sid, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
         self.boss_walls = set()
         self.interactive = {sid for sid, x in self.interact_points.items() if x.get('is_loaded')}
         self.used_points = set()
-        self.blocked = set()
         self.emitted_events = []       # history, never replay one-shot effects
         self.initial_ops = ()
         self.joined = set()
         self.issued_movies = set()
         self.outbox = []               # pending client ops
         self.boss_battle_keys = {}     # boss_no -> active boss_in_battle key
-        self.ended = False
-        self.ended_at = None
-        self.over_event = None
         self.over_notified = False
         self.guidance_dirty = False
-        self.gaps = []                 # structured (subject, reason) records
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -262,22 +415,6 @@ class DungeonFlow:
         return inst.entrance, inst.orientation
 
     # --------------------------------------------------------------- utilities
-    def _next_seq(self):
-        self._seq += 1
-        return self._seq
-
-    def _gap(self, world, subject, reason):
-        record = (subject, reason)
-        if record in self.gaps:
-            return
-        self.gaps.append(record)
-        gaps = getattr(getattr(world, 'app', None), 'gaps', None)
-        if gaps is not None and hasattr(gaps, 'record'):
-            try:
-                gaps.record('dungeon_flow', subject, reason)
-            except Exception:
-                pass
-
     def _station(self, world, inst, serial):
         row = self.monsters.get(serial)
         if row is None:
@@ -324,11 +461,7 @@ class DungeonFlow:
             entry = row.get('jinzhan_chufa_event')
             if entry:
                 self._schedule(entry, now)
-            for threshold, event in zip(row.get('trigger_hp_percent', ()),
-                                        row.get('events_triggered_by_hp', ())):
-                ratio = threshold / 100 if threshold > 1 else threshold
-                if body.died is not None or hp <= maximum * ratio:
-                    self._schedule(event, now)
+            self.trigger_health(row, hp, maximum, now, dead=body.died is not None)
 
     def notice_linked_wave(self, inst, player, now):
         """Re-engage the current pack using its live positions and leash.
@@ -373,28 +506,6 @@ class DungeonFlow:
                                   for due, n, members in self.teleports]
                 self.started_at = now_mono
         return now_mono
-
-    def _schedule(self, event_serial, due):
-        if event_serial in self.fired:
-            return
-        if any(item[2] == event_serial for item in self.scheduled):
-            return
-        if event_serial in self.armed or event_serial in self.trap_checks:
-            return
-        self.scheduled.append((due, self._next_seq(), event_serial))
-
-    def _schedule_successors(self, world, inst, row, now):
-        successors = _sequence(row.get('next_event'))
-        delays = _sequence(row.get('next_event_delay'))
-        for index, successor in enumerate(successors):
-            if not isinstance(successor, int):
-                continue
-            if successor not in self.events:
-                self._gap(world, f'spaces.s{self.scene}.event.{successor}', 'missing_event')
-            delay = delays[index] if index < len(delays) else 0
-            if not isinstance(delay, (int, float)) or not math.isfinite(delay) or delay < 0:
-                delay = 0
-            self._schedule(successor, now + float(delay))
 
     # ------------------------------------------------------------ state emit
     def _push(self, *op):
@@ -512,15 +623,7 @@ class DungeonFlow:
         self.started = True
         self.started_at = now_mono
         self.last_now = now_mono
-        start_serial = None
-        for serial in sorted(self.events):
-            if self.events[serial].get('No') == START:
-                start_serial = serial
-                break
-        if start_serial is None:
-            self._gap(world, f'spaces.s{self.scene}.event', 'missing_start_event')
-            return
-        self._schedule(start_serial, now_mono)
+        self.schedule_start(world, now_mono)
         self.pump(world, inst, now_mono)
         # No players can be present before the instance is registered/entered;
         # the entry snapshot carries the complete state and fired events.
@@ -528,26 +631,6 @@ class DungeonFlow:
         self.outbox.clear()
 
     # --------------------------------------------------------------- firing DAG
-    def _wait_kill_ready(self, world, row):
-        detected = tuple(row.get('monsters_id_detected') or ())
-        need = row.get('number_killed')
-        valid = []
-        for serial in detected:
-            if serial not in self.monsters:
-                self._gap(world, f'spaces.s{self.scene}.monster.{serial}',
-                          'missing_wait_kill_monster')
-                continue
-            valid.append(serial)
-        if need is None:
-            need = len(detected)
-        if (type(need) is not int or not 0 < need <= len(set(valid))
-                or len(set(valid)) != len(detected)):
-            self._gap(world, f'spaces.s{self.scene}.event.{row.get("serial_id", "?")}',
-                      'invalid_wait_kill')
-            return False
-        killed = sum(1 for serial in valid if serial in self.killed)
-        return killed >= need
-
     def _trap_check_ready(self, world, row):
         wanted = tuple(row.get('check_trap_id') or ())
         if not wanted:
@@ -573,14 +656,7 @@ class DungeonFlow:
                     continue
                 if serial not in self.deleted_traps:
                     self.created_traps.add(serial)
-        if row.get('monster_id_released'):
-            for serial in row['monster_id_released']:
-                self._station(world, inst, serial)
-        if kind == MODEL_PUT:
-            self.active_walls.update(row.get('model_put', ()))
-        elif kind == MODEL_REMOVE:
-            self.active_walls.difference_update(row.get('model_removed', ()))
-        elif kind == MONSTER_REMOVE:
+        if kind == MONSTER_REMOVE:
             for serial in row.get('monster_id_removed', ()):
                 actor = inst.by_serial.pop(serial, None)
                 if actor is not None:
@@ -665,20 +741,9 @@ class DungeonFlow:
             if self.countdown:
                 self._push('space_del', self.countdown[0])
                 self.countdown = None
-            self.ended = True
-            self.ended_at = now
-            self.over_event = number
         self._emit_event(number, row)
 
-    def _fire_event(self, world, inst, number, now):
-        if number in self.fired:
-            return False
-        row = self.events.get(number)
-        if row is None:
-            self.blocked.add(number)
-            self._gap(world, f'spaces.s{self.scene}.event.{number}', 'missing_event')
-            return False
-        kind = row.get('No')
+    def _validate(self, world, number, row, kind):
         if (kind not in _CONTROL and kind not in _EMIT_KINDS
                 or kind == OPEN_GAMEPLAY and row.get('open_gameplay_id') != 1
                 or kind == DETECT_GAMEPLAY and row.get('detect_gameplay_id') != 1
@@ -696,13 +761,14 @@ class DungeonFlow:
             self.blocked.add(number)
             self._gap(world, f'spaces.s{self.scene}.event.{number}', 'premature_over')
             return False
-        self.fired.add(number)
-        self.fired_order.append(number)
-        if kind == WAIT_KILL:
-            self.armed[number] = row
-            self.guidance_dirty = True
-            self._emit_targets(world, inst, force=True)
-        elif kind == TRAP_CHECK:
+        return True
+
+    def _on_wait(self, world, inst):
+        self.guidance_dirty = True
+        self._emit_targets(world, inst, force=True)
+
+    def _defer(self, world, inst, number, row, kind):
+        if kind == TRAP_CHECK:
             self.trap_checks[number] = row
             self._emit_trap_target(world, inst)
         elif kind == DETECT_GAMEPLAY:
@@ -711,10 +777,10 @@ class DungeonFlow:
             self.monster_checks[number] = row
             self._emit_targets(world, inst, force=True)
         else:
-            self._complete(world, inst, number, row, now)
+            return False
         return True
 
-    def _complete(self, world, inst, number, row, now):
+    def _after_event(self, world, inst, number, row, now):
         """Only completed gates can publish a new quest or arm its objects."""
         self._apply_action(world, inst, number, row, row['No'], now)
         quest = row.get('is_quest_updated')
@@ -724,43 +790,20 @@ class DungeonFlow:
         if changed or row['No'] in (WAIT_KILL, MONSTER_GAMEPLAY):
             self._emit_targets(world, inst)
         self._emit_trap_target(world, inst, force=changed)
-        self._schedule_successors(world, inst, row, now)
+
+    def _advance_extra(self, world, inst, now):
+        for serial in sorted(self.trap_checks):
+            row = self.trap_checks[serial]
+            if self._trap_check_ready(world, row):
+                del self.trap_checks[serial]
+                self._complete(world, inst, serial, row, now)
+                return True
+        return self._advance_gameplay(world, inst, now)
 
     def pump(self, world, inst, now):
         self.last_now = max(self.last_now, now)
         self._combat_triggers(world, inst, now)
-        for _ in range(10000):
-            progress = False
-            due = [item for item in self.scheduled if item[0] <= now]
-            if due:
-                due.sort(key=lambda item: (item[0], item[1]))
-                due_item = due[0]
-                self.scheduled.remove(due_item)
-                self._fire_event(world, inst, due_item[2], now)
-                progress = True
-                continue
-            for serial in sorted(self.armed):
-                row = self.armed[serial]
-                if self._wait_kill_ready(world, row):
-                    self._emit_targets(world, inst)
-                    del self.armed[serial]
-                    self._complete(world, inst, serial, row, now)
-                    progress = True
-                    break
-            if progress:
-                continue
-            for serial in sorted(self.trap_checks):
-                row = self.trap_checks[serial]
-                if self._trap_check_ready(world, row):
-                    del self.trap_checks[serial]
-                    self._complete(world, inst, serial, row, now)
-                    progress = True
-                    break
-            if progress:
-                continue
-            if self._advance_gameplay(world, inst, now):
-                continue
-            break
+        self.run_due(world, inst, now)
         for due, number, members in tuple(self.teleports):
             if due <= now:
                 self.teleports.remove((due, number, members))
