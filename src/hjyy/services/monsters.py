@@ -422,6 +422,27 @@ class Monster:
         destination = leader.actor.body.position
         if not within(self.position, destination, radius, point['height']):
             if not buffs.has(self.effects, 'fb_move'):
+                # The attack still tests the actual player XYZ. A ground
+                # pursuit cannot inherit an airborne target's Y. EW7
+                # W7706–7954: even after landing the monster's own attack
+                # cylinder stopped pursuit several metres above the deck.
+                air = getattr(leader, 'air', None)
+                if air and (air.active or not air.on_land or air.scripted and air.scripted.armed
+                            or leader.travel and leader.travel.guide_landing):
+                    from .movement import _resources, blocked_segment
+                    x, y, z = self.position
+                    dx, dz = destination[0] - x, destination[2] - z
+                    span = math.hypot(dx, dz)
+                    if not span:
+                        return False
+                    step = min(1., (self.point.template.get('run_move_speed') or 0) * elapsed / span)
+                    flat = x + dx*step, y, z + dz*step
+                    support = _resources().query(self.point.scene, self.position, flat, steps=True)
+                    if not support.path:
+                        return False
+                    destination = flat[0], support.height, flat[2]
+                    if blocked_segment(leader, self.position, destination):
+                        return False
                 self._move(destination, elapsed)
             return False
         if distance(self.position, destination):

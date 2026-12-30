@@ -9,7 +9,7 @@ import time
 
 from hjyy.sync.schema import View
 from . import chapter, chapter_rules as rules, xianyu_roof
-from .movement import ARRIVAL_RADIUS, Motion, blocked_segment
+from .movement import ARRIVAL_RADIUS, POSE_INTERVAL, Motion, blocked_segment
 from .tables import position
 from .tw_data import generation_index
 from .visits import ARRIVAL_TIMEOUT
@@ -44,6 +44,80 @@ class GuideJump:
                    and school in row.get('school', ()) and row.get('trigger_event')
                    and row.get('finish_event')
                    for row in _completed_steps(tw, root(player, 'guides')))
+
+
+@dataclass(slots=True)
+class GuideLanding:
+    """One descent from a checked guide jump into its authored encounter.
+
+    StateGuiderJump.leave:146, StateSkill:161–208 and SkillHelper:382–397.
+    Pose sending may be disabled through a combo. Contact can precede STOP
+    (EW7 P7118–23), or follow it after a sampled fall (P18480–98).
+    """
+    jump: xianyu_roof.ScriptedJump
+    cast: object
+    started: float
+    stop: tuple | None = None
+    contact: float | None = None
+
+    def current(self, player, now):
+        from .movement import _model
+        return (0 <= now - self.started < ARRIVAL_TIMEOUT and self.jump.path.valid(player)
+                and self.jump.motion.model == _model(player.session.app.world.tw, player.actor.body)
+                and self.jump.guide.current(player) and not player.air.active
+                and not player.air.playback and not player.travel.relocation)
+
+    def follows(self, player, cast, now):
+        return (not self.stop and self.current(player, now) and cast.tid > self.cast.tid
+                and cast.row.get('is_fly_skill') and self.cast.row.get('combo') == cast.row['id'])
+
+    def stopped(self, player, args, now):
+        point, change = args
+        if (self.stop or type(change) not in (int, bool) or change != 1
+                or type(point) is not list or not position(tuple(point)) or not self.current(player, now)):
+            return False
+        self.stop = now, tuple(point)
+        return True
+
+    def covers(self, player, xyz, now, available):
+        from .movement import _resources, _support_delta
+
+        body, travel = player.actor.body, player.travel
+        cast = self.cast
+        if (not self.stop or self.contact is None or not player.air.on_land
+                or player.combat.cast or not self.current(player, now)
+                or player.combat.last_ended != (cast.epoch, cast.main, cast.row['id'], cast.tid)
+                or not self.started <= self.contact <= now or not self.started <= self.stop[0] <= now
+                or body.position != travel._last_pose or xyz[1] >= body.position[1]
+                or math.dist(xyz[::2], body.position[::2]) > min(available, ARRIVAL_RADIUS)):
+            return False
+        stopped, point = self.stop
+        if self.contact <= stopped:
+            # The terminal combo's first post-STOP pose must be identical.
+            if cast.row.get('combo') or now-stopped > POSE_INTERVAL or math.dist(point, xyz) > 1e-4:
+                return False
+        else:
+            # An interrupted chain needs a checked fall before contact, not
+            # merely a client LAND. Only finish straight down on that tick.
+            prior = travel.previous_ground
+            if (not prior or not stopped < travel.updated <= self.contact
+                    or now-self.contact > xianyu_roof.JITTER or xyz[::2] != body.position[::2]
+                    or not point[1] > prior[0][1] > body.position[1]
+                    or math.dist(point[::2], body.position[::2]) > ARRIVAL_RADIUS):
+                return False
+        # A floor comes from the current task, never from STOP. Restrict
+        # the landing to the same jump corridor and check loaded collision.
+        row = player.session.app.world.tw.get('tasks', self.jump.guide.number)
+        route = self.jump.path
+        if (row.get('special_monsters_world') != body.spaceno
+                or not xianyu_roof.corridor(route.origin, route.dest, xyz, ARRIVAL_RADIUS)[0]
+                or not any(position(pos) and math.dist(pos[::2], route.dest[::2]) <= travel.limits.burst
+                           and abs(pos[1]-xyz[1]) <= _support_delta()
+                           for group in row.get('special_monsters_pos', ()) for pos in group)):
+            return False
+        support = _resources().query(body.spaceno, xyz, xyz)
+        return support.status == 'unavailable' or bool(
+            support.path and abs(support.height-xyz[1]) <= _support_delta())
 
 
 def _completed_steps(tw, bag):
@@ -202,13 +276,15 @@ class TaskGoal:
 
 class Flight(xianyu_roof.NavigationFlight):
     """The chapter slot has the same trajectory and lifecycle as a free route."""
-    __slots__ = ()
+    __slots__ = ('resuming', 'last_report')
 
     def __init__(self, task, number, epoch, started, source, air_end, ground, radius,
                  *, edge=None, scope=None, anchor=None, last=None, passed=False):
         goal = TaskGoal(task, number, epoch, source, air_end, ground, radius, scope)
         routes = (xianyu_roof.Route(scope, source, edge),) if edge else ()
         super().__init__(routes, started, goal=goal, anchor=anchor, last=last, passed=passed)
+        self.resuming = False
+        self.last_report = None
 
     @property
     def epoch(self):
@@ -219,7 +295,51 @@ class Flight(xianyu_roof.NavigationFlight):
         self.goal = replace(self.goal, epoch=value)
 
     def arm(self, player, data):
-        return super().arm(player, data, now=time.monotonic())
+        result = super().arm(player, data, now=time.monotonic())
+        if self.resuming:
+            if not result:
+                self.cancel(player)
+            self.resuming = False
+        return result
+
+    def resume(self, player, space_id, now):
+        """StateNavigating.__fly_anim -> StateGuiderJump.__do_fly_next.
+
+        P5291–96 already took off. P5337 repeats START during the matching
+        jump guide, before STOP. Keep the original clock and private anchor.
+        The new JumpDes must still identify the very same directed edge.
+        """
+        if (self.guided_jump or not self.announced or self.anchor is None or not self.path
+                or self.last is None or player.air.on_land or not self.valid(player, now)
+                or not self.goal.scope or space_id != player.session.app.codec.wire(self.goal.scope[1])
+                or not self.goal.guide_pause(player)):
+            return False
+        self.guided_jump = self.resuming = True
+        self.announced = False
+        self.goal.trace(player, 'guide_resume')
+        return True
+
+    def sample(self, player, xyz, yaw, speed, now):
+        if self.resuming:
+            self.cancel(player)
+            return False
+        if self.guided_jump and self.last_report is not None:
+            # Do not turn the guide's pause into reusable per-step credit.
+            limits = player.travel.limits
+            elapsed = now - self.last_report
+            if (elapsed < 0 or math.dist(self.last, xyz) > limits.burst + limits.max_speed*elapsed
+                    or math.dist(xyz[::2], self.air_end[::2])
+                    > math.dist(self.last[::2], self.air_end[::2]) + ARRIVAL_RADIUS
+                    or blocked_segment(player, self.last, xyz)):
+                self.cancel(player)
+                return False
+        consumed = super().sample(player, xyz, yaw, speed, now)
+        if consumed:
+            self.last_report = now
+        return consumed
+
+    def can_stop(self, player, args, now):
+        return not self.resuming and super().can_stop(player, args, now)
 
     def arrived(self, tw, pos, limits, now):
         return self.reached(tw, pos, limits, now)
@@ -344,6 +464,9 @@ async def local_move(session, name, args):
         now = time.monotonic()
         body = player.actor.body
         if player.air.mode(player, now) in (Motion.CUTSCENE, Motion.FREE_JUMP):
+            return
+        if (name == START and isinstance(player.roof, Flight)
+                and player.roof.resume(player, args[0], now)):
             return
         # StateSkill.leave and navigation share SyncMainPlayer's transition.
         # Record evidence only. The existing route/coach handler owns any warp.
