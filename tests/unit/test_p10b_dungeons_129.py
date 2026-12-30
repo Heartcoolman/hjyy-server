@@ -1231,10 +1231,15 @@ class RaidSockets(RaidProgress, OfflineTest):
 
     async def rejoin(self, inst, index, *, room=None):
         peer, old = self.peers[index], self.players[index]
+        # Server._serve finishes logout and the home-position save after the
+        # socket closes. Wait for that task without cancelling it on timeout.
+        session_task = self.server._sessions[old.session]
         await peer.close()
         self.open_peers.remove(peer)
-        await peer.wait_for(lambda: old.actor.guid not in self.world.players
-                            and old.session not in self.server._sessions, desc='release character reservation')
+        await asyncio.wait_for(asyncio.shield(session_task), timeout=10)
+        self.assertNotIn(old.actor.guid, self.world.players)
+        self.assertNotIn(old.session, self.server._sessions)
+        self.assertNotIn(old.session.char.id, self.server.space.occupants)
         raw = await self.client().__aenter__()
         avatars = await raw.login(self.config.users[index])
         await raw.enter(avatars[0]['id'])
