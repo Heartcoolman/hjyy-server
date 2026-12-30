@@ -860,6 +860,11 @@ async def recover_locked(world, player):
     if props.has_root('adventure'):
         from . import p9_jianghu_adventure
         await p9_jianghu_adventure.resume_selection(player, world.tw)
+    # The stored body stays at home. Recover the tracked room before the
+    # school landing or the completed-school hub can replace its destination.
+    if (world.app.config.auto_chapter and player.actor.body.spaceno == world.visits.home
+            and await enter_drama_locked(world, player, 'chapter_resume')):
+        return
     # A guest map is not persisted. After the public handoff a return to
     # the original school instance can strand an active adventure there:
     # scene_info.space_type=10 does not permit public coach travel.
@@ -1223,9 +1228,75 @@ def arm_interrupt(player, mode):
     return dict(armed=True, task=item['No'], mode=mode)
 
 
+def active_drama(world, player, *, tid=None, scene=None):
+    """TaskService:1684. Only a server-owned doing task can name a private room.
+
+    Prefer the tracked task on login and coach navigation. Some fetch flows
+    do not select it. In that case require a single eligible task.
+    """
+    props, tw = player.actor.properties, world.tw
+    bag = props.snapshot_root(TASKS, View.OWNER)
+    if tid is None and scene is None:
+        tid = bag.get(CURRENT)
+    choices = []
+    for key, item in instances(bag):
+        if (tid is not None and key != tid or item.get('state') != DOING or item.get('ID') != key):
+            continue
+        row = tw.rows['tasks'].get(item['No'])
+        dest = row and story_engine.drama_destination(tw, row)
+        if not dest or scene is not None and scene != dest:
+            continue
+        base = props.snapshot_root('base', View.OWNER)
+        done = props.snapshot_root(FINISHED, View.OWNER)
+        if (done.get(item['No']) or base['level'] < row.get('open_level', 1)
+                or row.get('school_no') and base['school'] not in row['school_no']
+                or _dedicated(tw, item) or world.visits.is_dungeon(dest)):
+            continue
+        if not late.story_access(tw, props, row, key):
+            continue
+        route = story_engine.drama_entry(tw, row, done)
+        if key == bag.get(CURRENT):
+            return route
+        if route:
+            choices.append(route)
+    return choices[0] if len(choices) == 1 else None
+
+
+async def enter_drama_locked(world, player, reason, *, tid=None, scene=None, route=None, exiting=False):
+    """Share the ordinary visit handshake and travel restrictions across all entry paths."""
+    from . import coach, visits
+    route = route or active_drama(world, player, tid=tid, scene=scene)
+    if not route:
+        return False
+    room = route.scene
+    origin = player.actor.body.spaceno
+    if (not coach.available(world, player) or not exiting and room in player.session.missing_maps
+            or world.tw.get('scene_info', origin).get('is_persona')):
+        return False
+    if exiting:
+        if origin != room:
+            return False
+        public = visits.public_scenes(world.scenes)
+        for dest, point in story_engine.drama_exits(world.tw, route):
+            if (dest in public and dest not in player.session.missing_maps
+                    and not world.visits.is_dungeon(dest)):
+                return await _teleport_locked(world, player, dest, point, reason=reason)
+        return False
+    if origin == room:
+        return True  # A repeated navigation callback must not reset the pose or the view.
+    if (origin != world.visits.home and origin not in story_engine.drama_rooms(world.tw)
+            and world.tw.get('scene_info', origin).get('space_type') != coach.OPEN_WORLD):
+        return False
+    return await _teleport_locked(world, player, room, route.position, route.yaw, reason=reason)
+
+
 async def _transfer_to_task_inst_locked(world, player, tid, row):
     """try_transfer_to_task_inst: move owner into the task's parallel instance scene."""
     tw = world.tw
+    if story_engine.drama_destination(tw, row):
+        if not await enter_drama_locked(world, player, 'task_inst', tid=tid):
+            return 'invalid_story_destination'
+        return None
     if row.get('task_type') == 2:
         if not late.active_extra(tw, player.actor.properties, row, tid):
             return 'unsupported_request'
@@ -1271,6 +1342,7 @@ async def _abandon_generic_locked(world, player, tid, number, item, row):
         await session.reply('task_event_from_server', tid, {'task_no': number}, MODIFY, [])
         await session.reply('abandon_task_back', True, OK, {'task_no': number}, False)
     await world.app.db.delivered(receipt)
+    await enter_drama_locked(world, player, 'task_restart', tid=tid)
     return None
 
 
@@ -1956,6 +2028,8 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
 
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
+    if fetching and not strict_legacy:
+        await enter_drama_locked(world, player, 'task_fetch', tid=tid)
     if not fetching and MOWEN_GUIDE in row.get('post_task', ()):
         await _finish_mowen_guide(world, player)
     if not fetching and number == rules.END and world.app.config.auto_chapter:

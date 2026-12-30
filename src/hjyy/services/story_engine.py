@@ -4,6 +4,7 @@ Every rule reads tw.rows directly (tasks, debate, debate_idx, scene_info,
 spaces.s*.npc, spaces.s*.trap, npc_navigate). No synthetic coordinates or IDs.
 """
 from collections import deque
+from dataclasses import dataclass
 from functools import cache
 import math
 
@@ -627,6 +628,97 @@ def in_range_generic(tw, row, key, scene, xyz) -> bool:
         return True
     # UI mini-game callbacks (pintu / gameplay / normal_question) and kills carry no walk target.
     return not pu or scene == pu
+
+
+def drama_scene(tw, scene):
+    """SpaceTag.is_drama:1459. Only ordinary story rooms use this route.
+
+    WorldManager.is_space_type_single_story_dungeon:2046 also recognizes
+    other activities. Persona, player-authored and team spaces keep their managers.
+    """
+    info = tw.rows.get('scene_info', {}).get(scene, {})
+    return (positive(scene) and info.get('space_no') == scene and info.get('space_type') == 10
+            and not (info.get('is_persona') or info.get('is_dungeon') or info.get('is_team_needed')))
+
+
+def drama_destination(tw, row):
+    """Only the current step can authorize entry. finish_space_no is a future reward."""
+    dest = (row.get('parallel_universes') or row.get('fetch_space_no') or row.get('task_npc_world')
+            or row.get('target_space') or row.get('ques_npc_spaceno') or row.get('event_npc_world')
+            or row.get('special_monsters_world'))
+    if not drama_scene(tw, dest) or row.get('team_fb'):
+        return None
+    from . import tasks
+    if is_generic_main(tw, row.get('no')) or tasks.is_task(tw, row.get('no')):
+        return dest
+
+
+def drama_rooms(tw):
+    return _cached(tw, 'story.rooms', None, lambda: frozenset(
+        scene for row in tw.rows['tasks'].values() if (scene := drama_destination(tw, row))))
+
+
+def drama_world(tw, scene):
+    """MainPlayerService._navigate_from_world_to_other_drama:894–910."""
+    terrain = tw.get('scene_info', scene)['map_no']
+    return tw.rows['map_no_to_world_space'].get(terrain, {}).get('space_no')
+
+
+@dataclass(frozen=True, slots=True)
+class DramaRoute:
+    scene: int
+    position: tuple
+    yaw: float
+    previous: int | None
+
+
+def drama_entry(tw, row, done):
+    """Follow completed reciprocal edges back to the last authored entrance.
+
+    A fork without a unique predecessor falls back to scene_info, never
+    an objective or client-supplied position.
+    """
+    scene = drama_destination(tw, row)
+    if not scene:
+        return None
+    seen, landing, previous = set(), None, None
+    while row['no'] not in seen:
+        seen.add(row['no'])
+        if not landing and row.get('fetch_space_no') == scene and position(row.get('fetch_space_position')):
+            landing = transfer_target(tw, row, scene)
+        parents = []
+        for n in row.get('pre_task', ()):
+            parent = _task(tw, n)
+            if not parent or not done.get(n):
+                continue
+            if (row['no'] in parent.get('post_task', ())
+                    or any(row['no'] in branch for branch in
+                           valid_debate_branches(tw, parent.get('ques_argue_no')))):
+                parents.append(parent)
+        if len(parents) != 1:
+            break
+        row, = parents
+        if row.get('finish_space_no'):
+            if row['finish_space_no'] == scene:
+                previous = row.get('parallel_universes') or row.get('target_space') or row.get('task_npc_world')
+                landing = landing or finish_transfer_target(tw, row)
+            break
+        if drama_destination(tw, row) != scene:
+            break
+    landing = landing or transfer_target(tw, {}, scene)
+    return DramaRoute(*landing, previous) if landing else None
+
+
+def drama_exits(tw, route):
+    """Resolve a nested room's previous drama to its world, never to another private copy."""
+    info = tw.get('scene_info', route.scene)
+    if out := info.get('out_space_no_online'):
+        yield out, info.get('out_point')
+    if previous := route.previous:
+        yield (drama_world(tw, previous) if drama_scene(tw, previous) else previous), None
+    if out := info.get('out_space_no'):
+        yield out, None
+    yield drama_world(tw, route.scene), None
 
 
 def transfer_target(tw, row, target_space=None):
