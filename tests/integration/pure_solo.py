@@ -16,7 +16,7 @@ from unittest.mock import patch
 from hjyy.app import Server
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import chapter_rules as rules
-from hjyy.services import chapter, coach, day_play, story_engine
+from hjyy.services import airborne, chapter, coach, day_play, movement, story_engine
 from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG as GEAR
 from hjyy.sync.equipment import WORN
@@ -72,7 +72,7 @@ class ShaolinJourney(OfflineTest):
         # Never replace time.monotonic in asyncio or the TCP transport.
         clock = SimpleNamespace(time=time.time, monotonic=time.time)
         for module in ('gateway.session', 'entities.player_avatar', 'services.actions',
-                       'services.runtime', 'services.visits',
+                       'services.runtime', 'services.visits', 'services.qinggong', 'services.combat',
                        'services.task_collection', 'services.visibility', 'services.chapter',
                        'entities.avatar_members.imp_movement', 'services.story_navigation'):
             self.enterContext(patch(f'hjyy.{module}.time', clock))
@@ -153,6 +153,36 @@ class ShaolinJourney(OfflineTest):
         await self.peer.sync()
         self.assertFalse(self.role.pending)
 
+    async def jump_to(self, dest, yaw):
+        # StateJump:337/2113. For steep gaps the straight walk between
+        # two task positions is not a ground path. Send a paid slow jump
+        # with the model's actual apex, contact and two landing samples.
+        body, limits = self.role.actor.body, self.role.travel.limits
+        arc = airborne.slow_track(self.tw, body, 1)
+        raw, origin = self.peer.raw, body.position
+        self.now += airborne.RECOVERY_GRACE
+        await self.rpc('rpc_jump_state_change', 337, list(origin), origin[1])
+        await self.rpc('jump_change_land_state', 0)
+        self.assertTrue(self.role.air.active)
+        self.now += arc.duration / 2
+        peak = (origin[0], origin[1] + arc.rise, origin[2])
+        await raw.send(raw.movement(*peak, yaw=yaw, speed=0))
+        await self.peer.sync()
+        steps = math.ceil(math.dist(peak, dest) / (limits.burst * .9))
+        for i in range(1, steps + 1):
+            self.now += limits.burst / limits.max_speed
+            xyz = [a + (b-a) * i / steps for a, b in zip(peak, dest)]
+            await raw.send(raw.movement(*xyz, yaw=yaw, speed=0))
+            await self.peer.sync()
+        await self.rpc('rpc_jump_state_change', 2113, list(dest), dest[1])
+        await self.rpc('jump_change_land_state', 1)
+        self.now += movement.POSE_INTERVAL
+        await raw.send(raw.movement(*dest, yaw=yaw, speed=0))
+        await self.peer.sync()
+        self.assertFalse(self.role.air.active)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.now += airborne.RECOVERY_GRACE
+
     async def walk(self, dest):
         start = self.role.actor.body.position
         length = math.dist(start, dest)
@@ -160,6 +190,15 @@ class ShaolinJourney(OfflineTest):
         speed = self.tw.get('move_speed', 1)['run']
         yaw = math.atan2(dest[0] - start[0], dest[2] - start[2])
         raw = self.peer.raw
+        rise = dest[1] - start[1]
+        if abs(rise) > movement.GROUND_CLEARANCE + movement.GROUND_GRADE * math.dist(start[::2], dest[::2]):
+            arc = airborne.slow_track(self.tw, self.role.actor.body, 1)
+            hops = max(1, math.ceil(rise / (arc.rise - movement.ARRIVAL_RADIUS)),
+                       math.ceil(length / (self.role.travel.limits.max_speed * airborne.FLIGHT_TIMEOUT / 2)))
+            for i in range(1, hops+1):
+                await self.jump_to(tuple(a + (b-a) * i / hops for a, b in zip(start, dest)), yaw)
+            self.assertLess(math.dist(self.role.actor.body.position, dest), .01)
+            return
         for i in range(1, steps + 1):
             self.now += length / steps / speed + .01
             xyz = [a + (b - a) * i / steps for a, b in zip(start, dest)]

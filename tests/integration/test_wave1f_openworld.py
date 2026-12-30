@@ -87,7 +87,9 @@ class OpenWorld(Loopback):
         start = peer.raw.xyz
         role = self.world.players[peer.raw.entity.guid]
         length = math.dist(start, end)
-        speed = self.tw.get('move_speed', 1)['crash']
+        await peer.call('rpc_run_set_mode', 1)
+        await peer.wait_for(lambda: peer.props['move_data']['run_mode'] == 1, desc='fast run')
+        speed = peer.props['move_data']['speed']
         steps = math.ceil(length / (role.travel.limits.burst / 2))
         yaw = math.atan2(end[0] - start[0], end[2] - start[2])
         for i in range(1, steps + 1):
