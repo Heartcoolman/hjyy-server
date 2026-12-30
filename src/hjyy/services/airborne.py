@@ -25,50 +25,31 @@ STABLE_HEIGHT = 0.08
 
 @dataclass(frozen=True, slots=True)
 class _Arc:
+    """Vertical envelope of one paid model clip, in seconds and metres."""
     duration: float
-    peak_at: float
     rise: float
-    fall: float
-    paths: tuple
+    up_speed: float
 
     def length(self, age):
-        """Maximum scaled Y path through the sampled root keys, not net height."""
-        best = 0.
-        for path in self.paths:
-            t, length = path[0]
-            for end, total in path[1:]:
-                if age < end:
-                    length += (total - length) * (age - t) / (end - t)
-                    break
-                t, length = end, total
-            best = max(best, length)
-        return best
+        return min(self.rise, max(0., age) * self.up_speed)
 
 
 @cache
 def _arc(model, stage):
     from .ground_motion import jump_models
 
-    # StateJump._change_state:167 and __input_walk_handler:302. Walking
-    # can replace a standing clip without a second START or a new payment.
-    row = jump_models()[str(model)]['stages'][str(stage)]
-    paths, peaks, rises, durations, cues = [], [], [], [], []
+    # StateJump._change_state:167 and __input_walk_handler:302. Changing
+    # from stand to run does not buy a new stage. Bind both clips once.
+    clips = jump_models()[str(model)]['stages'][str(stage)]
+    duration = rise = speed = 0.
     for kind in ('fly_stand', 'fly_run'):
-        clip = row[kind]
-        rate = clip['speed']
-        frames = [(k[0]/1000/rate, k[2]*clip['scale'][1]) for k in clip['keys']]
-        peak, y = max(frames, key=lambda pair: pair[1])
-        peaks.append(peak)
-        rises.append(y - frames[0][1])
-        cues.append(clip['fall'])
-        durations.append(clip['duration']/rate)
-        path = [(0., 0.)]
-        previous = frames[0][1]
-        for t, height in frames[1:]:
-            path.append((t, path[-1][1] + abs(height - previous)))
-            previous = height
-        paths.append(tuple(path))
-    return _Arc(max(durations), min(peaks), max(rises), max(cues), tuple(paths))
+        clip = clips[kind]
+        keys, scale, rate = clip['keys'], clip['scale'][1], clip['speed']
+        duration = max(duration, clip['duration'] / rate)
+        rise = max(rise, (max(k[2] for k in keys) - keys[0][2]) * scale)
+        speed = max(speed, max((b[2]-a[2]) * scale * rate * 1000 / (b[0]-a[0])
+                               for a, b in zip(keys, keys[1:]) if b[0] > a[0]))
+    return _Arc(duration, rise, speed)
 
 
 def slow_track(tw, body, stage):
@@ -83,64 +64,42 @@ def slow_track(tw, body, stage):
 
 @dataclass(slots=True)
 class _JumpStage:
-    """StateJump._set_speed:274–288. Only a charged START opens this budget."""
+    """Independent XZ balance, model rise and downward travel since paid START."""
     start: float
     height: float
     speed: float
     horizontal: float
     vertical: float
-    falling: bool = False
+    updated: float
+    peak: float
     arc: _Arc | None = None
-    initial: float = 0.
+    falling: bool = False
+    descent_y: float | None = None
     spent_xz: float = 0.
     spent_y: float = 0.
-    queued_until: float = 0.
-    descending_steps: int = 0
-    peak: float = 0.
-    descent_y: float | None = None
 
-    def pending(self, now, window):
+    def credit(self, now, rate, burst):
+        dt = max(0., now - self.updated)
         age = now - self.start
-        return (self.arc and (self.descent_y is not None or self.descending_steps >= 2)
-                and self.peak > self.height + STABLE_HEIGHT
-                and self.arc.peak_at - window <= age <= self.arc.fall + window)
-
-    def credit(self, travel, now, rate, burst):
-        # XZ keeps the normal burst, even over a long pause. Y may include
-        # queued frames (P8513–15), but shares a single bounded balance.
-        dt = max(0., now - max(self.start, travel.updated))
-        age = max(0., now - self.start)
-        # Integrate g*t over this interval only. No time before the
-        # charged stage, and no transfer of falling speed to the XZ axis.
-        span = min(dt, age)
-        down = xianyu_roof.GRAVITY * (age - span / 2) if self.falling else 0.
-        xz = self.horizontal + dt * rate
-        y = self.vertical + span * (self.speed + down)
-        window = burst / rate
-        # P4001–4017. A stalled sender can drain one backlog. The rolling
-        # window still caps each pose, and every accepted frame (including
-        # ordinary 3-D movement) consumes the same stage totals.
-        if (self.arc and not self.falling and age <= self.arc.duration + window
-                and (dt > window or now <= self.queued_until)):
-            elapsed = min(age, self.arc.duration)
-            xz = max(xz, self.initial + elapsed*rate - self.spent_xz)
-            y = max(y, burst + self.arc.length(elapsed) - self.spent_y)
-        return min(burst, xz), min(2 * burst, y)
+        # Integrate gravity only over newly elapsed server time. Buffered
+        # descent may span the entire platform gap, never another XZ step.
+        down = dt * (self.speed + xianyu_roof.GRAVITY * (age - dt / 2))
+        horizontal = self.horizontal + dt * min(rate, self.speed)
+        # A paused sender may batch a second window. Ordinary packets carry
+        # at most one window forward, regardless of how much Y they spent.
+        capacity = 2*burst if dt * rate > burst else max(burst, self.horizontal)
+        return min(capacity, horizontal), self.vertical + down
 
     def ceiling(self, now, burst):
-        # Server-only bound, not a reconstruction of the model's individual
-        # keys. Gravity limits cumulative rise even when START never ends.
-        gravity = xianyu_roof.GRAVITY
-        t = min(now - self.start, self.speed / gravity)
-        rise = t * (self.speed - gravity * t / 2)
-        if self.arc:
-            rise = min(rise, self.arc.rise, self.arc.length(now-self.start))
-        return self.height + burst + rise
+        arc = self.arc
+        if not arc:
+            return self.height + STABLE_HEIGHT
+        return self.height + min(arc.rise + ARRIVAL_RADIUS,
+                                 arc.length(now - self.start) + burst)
 
 
 def _same_floor(origin, pos):
-    # Legacy standing returns without a contact signal and stale packet
-    # filtering only. A confirmed terrain change is evaluated separately.
+    # Local tolerance for returning to the same floor and rejecting stale poses.
     horizontal = math.hypot(pos[0] - origin[0], pos[2] - origin[2])
     return abs(pos[1] - origin[1]) <= min(ARRIVAL_RADIUS, 0.15 + 0.25 * horizontal)
 
@@ -177,7 +136,6 @@ def fast_track(tw, body, stage):
 @dataclass(slots=True)
 class _FastJump:
     """A paid animation. Extra XZ credit is confined to the third forward arc."""
-    stage: int
     track: Mapping
     start: float
     origin: tuple
@@ -193,70 +151,27 @@ class _FastJump:
         return ((xyz[0] - old[0]) * math.sin(self.yaw)
                 + (xyz[2] - old[2]) * math.cos(self.yaw))
 
-    def covers(self, travel, old, xyz, now, available, tail):
-        track = self.track
-        if self.stage != 3:
-            dt = max(0., now - max(self.start, travel.updated))
-            return (self.ended is None and track['up_start'] <= now - self.start <= track['up_end']
-                    and 0 < xyz[1] - old[1] <= dt * track['up_speed']
-                    and xyz[1] - self.origin[1] <= track['rise']
-                    and math.dist(old[::2], xyz[::2]) <= available)
-        # Use the ordinary burst duration only along this animation's +Z axis.
+    def covers(self, travel, old, xyz, now, available, tail=0.):
+        # StateJump._set_speed:274. Only the fast forward clip can exceed
+        # the normal XZ balance. A drop freezes its unspent distance once.
         step = self.forward(old, xyz)
-        if step <= 0 or self.advanced + step > track['forward']:
+        if step <= 0 or self.advanced + step > self.track['forward']:
             return False
         updated, remaining = travel.updated, travel.remaining
         if self.ended is not None:
-            # Packets buffered during cast processing share one frozen budget.
             if self.descending or xyz[1] < old[1] or not 0 <= now - self.ended <= tail:
                 return False
             now, old = self.ended, self.last_pose
             updated, remaining = self.last_update, self.credit
-            available = min(travel.limits.burst, remaining + max(0, now - updated) * travel.limits.max_speed)
-        if not (0 <= now - self.start <= track['duration']
-                and 0 <= xyz[1] - self.origin[1] <= track['height']):
-            return False
-        dx, dy, dz = (b - a for a, b in zip(old, xyz))
-        sx, sz = math.sin(self.yaw), math.cos(self.yaw)
-        peak = track['forward_speed']
-        # A render pause may merge several packets. Do not bank spare
-        # credit past the burst window, or borrow time from before takeoff.
-        elapsed = max(0, now - max(self.start, updated))
+            available = min(travel.limits.burst, remaining + max(0., now-updated)*travel.limits.max_speed)
+        dt = max(0., now - max(self.start, updated))
         window = travel.limits.burst / travel.limits.max_speed
-        budget = peak * elapsed + min(remaining, peak * max(0, window - elapsed))
-        return (dx * sx + dz * sz > 0 and math.hypot(dx, dz) <= budget
-                and math.hypot(dx * sz - dz * sx, dy) <= available
-                and math.dist(self.origin[::2], xyz[::2]) <= track['forward'])
-
-
-@dataclass(slots=True)
-class _StandingArc:
-    """Observed descent after a paid third jump, including steering."""
-    start: tuple
-    peak: float
-    height: float
-    updated: float
-    descent_rate: float = 0.0
-
-    def record(self, height, now):
-        # Only accepted positions and server time contribute. Animation velocity
-        # is sampled by StateJump._set_speed:274, not sent as a movement speed.
-        elapsed = now - self.updated
-        self.descent_rate = max(0.0, (self.height - height) / elapsed) if elapsed > 0 else 0.0
-        if height > self.height:
-            self.peak = height
-        self.height, self.updated = height, now
-
-    def allowance(self, travel, now):
-        if self.peak <= self.start[1] or not self.descent_rate:
-            return 0.0
-        # Project the last accepted descent over the next packet interval.
-        # Bound short-interval jitter by the confirmed rise and descent over
-        # one transport burst window. Never use a client clock or land_pos.
-        window = travel.limits.burst / travel.limits.max_speed
-        confirmed = min(self.peak - self.start[1], self.peak - self.height)
-        rate = min(self.descent_rate, confirmed / window)
-        return min(travel.limits.burst, rate * max(0.0, now - travel.updated))
+        peak = self.track['forward_speed']
+        dx, dz = xyz[0] - old[0], xyz[2] - old[2]
+        return (0 <= now - self.start <= self.track['duration']
+                and xyz[1] - self.origin[1] <= self.track['rise'] + ARRIVAL_RADIUS
+                and math.hypot(dx, dz) <= peak * dt + min(remaining, peak * max(0., window-dt))
+                and abs(dx * math.cos(self.yaw) - dz * math.sin(self.yaw)) <= available)
 
 
 @dataclass(slots=True)
@@ -277,7 +192,6 @@ class Airborne:
     _stage: _JumpStage | None = None
     _stable: bool = False
     _guard_until: float = 0.0
-    _standing_arc: _StandingArc | None = None
     _drop_return: bool = False
     _fast: _FastJump | None = None
     _land_cue: bool = False
@@ -306,23 +220,33 @@ class Airborne:
         SyncMainPlayer.start_local_move is also sent before a manual jump.
         A nearby waypoint alone must not reserve the next START or mount.
         """
-        if self.playback:
-            if self.playback.live(player, now):
-                return Motion.CUTSCENE
-            self.playback.close(player)
+        if self.playback and self.playback.live(player, now):
+            return Motion.CUTSCENE
         if self.active:
             return Motion.FREE_JUMP
-        flight = self.scripted or getattr(player, 'roof', None)
-        # An older action timestamp cannot expire a newer local flight.
-        # Actual arm, sample and stop still require nonnegative elapsed time.
-        if flight:
-            if not flight.valid(player, max(now, flight.started)):
-                flight.cancel(player)
-            elif flight.armed:
-                if player.travel and player.travel.has_motion:
-                    player.travel.interrupt('navigation')
-                return Motion.NAVIGATION
+        flight = xianyu_roof.navigation(player)
+        if flight and flight.armed and flight.valid(player, max(now, flight.started)):
+            return Motion.NAVIGATION
         return Motion.GROUND
+
+    def expire_playback(self, player, now):
+        movie = self.playback
+        if movie and not movie.live(player, now):
+            movie.close(player)
+            # An expired task movie must not keep the coach/transfer lock.
+            task = getattr(player, 'story_movie', None)
+            if (movie.flow is None and task and task.epoch == movie.epoch
+                    and task.number == movie.number and task.client_id == movie.callback):
+                player.story_movie = None
+
+    def stop_playback(self, player, number, callback, now, *, flow=None):
+        self.expire_playback(player, now)
+        movie = self.playback
+        if (not movie or movie.flow is not flow or movie.number != number
+                or movie.callback != callback or now < movie.deadline - MOVIE_TIMEOUT):
+            return False
+        movie.close(player, stopped=now)
+        return True
 
     def play(self, player, number, callback, now, *, flow=None):
         player.travel.bind(player)
@@ -335,8 +259,8 @@ class Airborne:
         player.actor.stop_run(now, landing=True)
 
     def _leave_navigation(self, player):
-        if self.scripted:
-            self.scripted.cancel(player)
+        if flight := xianyu_roof.navigation(player):
+            flight.cancel(player)
         self.qfly_landing = self.descent = self._level_since = None
         if getattr(player, 'roof', None) or getattr(player, 'roof_retry', None):
             player.roof = player.roof_retry = None
@@ -365,6 +289,8 @@ class Airborne:
             limits = player.travel.limits
             return (self._early_land is not None and not self._restarted
                     and 0 <= now - self._early_land <= limits.burst / limits.max_speed)
+        if not self._touched_down:
+            return False
         if self._previous is not None and _same_floor(self._ground.position, self._flight.position):
             return True
         if not self._routes and self._contact_step and self._at_ground(player, now):
@@ -412,14 +338,9 @@ class Airborne:
         rate, burst = limits.max_speed, limits.burst
         age = now - self._run_start
         gravity = xianyu_roof.GRAVITY
-        # P4191,4244,4325 span more than one burst. Only a steep descent
-        # can carry a second window, still at the ordinary horizontal rate.
-        # A token decrease in Y cannot authorize a long horizontal stride.
         horizontal = math.dist(old[::2], xyz[::2])
-        if horizontal > available and (old[1] - xyz[1] <= horizontal
-                                       or horizontal > min(rate * dt, 2 * burst)):
-            return False
-        return (math.dist(self._ground.position[::2], xyz[::2]) <= burst + rate * age
+        return (horizontal <= max(available, min(rate * dt, 2 * burst))
+                and math.dist(self._ground.position[::2], xyz[::2]) <= burst + rate * age
                 and old[1] - xyz[1] <= ARRIVAL_RADIUS + dt * (rate + gravity * (age + burst / rate))
                 and self._ground.position[1] - xyz[1] <= burst + rate * age + gravity * age**2 / 2)
 
@@ -441,10 +362,11 @@ class Airborne:
         self._crossed = None
         self._touched_down = self._contact_step = self._confirmed = False
         self._contact_pos = None
-        self._fast = self._standing_arc = None
+        self._fast = None
         self._stage = None
         self._early_land = None
-        self._drop_return = self._land_cue = self._off_ground = False
+        self._drop_return = self._land_cue = False
+        self._off_ground = not self.on_land
         self._run_start, self._run_fall = None, False
         self._peak = self._flight.position[1]
         self._takeoff = now, self._peak
@@ -457,8 +379,9 @@ class Airborne:
         return True
 
     def start_standing_return(self, now):
-        pos = self._flight.position
-        self._standing_arc = _StandingArc(pos, pos[1], pos[1], now)
+        # Legacy StateJump caller. A standing return uses its paid stage;
+        # no extra distance is issued by this notification.
+        return self._stage is not None and self._stage.start == now
 
     @property
     def phase(self):
@@ -471,96 +394,83 @@ class Airborne:
         return 'flight'
 
     def paid_stage(self, travel, now, speed, arc=None):
-        # JumpAttr.FLY_SPD from this school's jump_cost, never client height.
+        # Only qinggong._change may open a stage after its charge succeeds.
+        if not self.active or now >= self.deadline or self._ended:
+            return
         horizontal = travel.remaining
-        if self._stage:
-            horizontal = min(horizontal, self._stage.horizontal)
+        if previous := self._stage:
+            # The next START can share a timestamp with its first pose.
+            # Settle only elapsed time at the previous rate before switching.
+            rate = min(previous.speed, self.speed_limit or travel.limits.max_speed)
+            capacity = travel.limits.burst * rate / travel.limits.max_speed
+            horizontal = min(capacity, previous.horizontal + rate * max(0., now - previous.updated))
         height = self._flight.position[1]
         self._stage = _JumpStage(now, height, speed, horizontal, travel.limits.burst,
-                                 arc=arc, initial=horizontal, peak=height)
+                                 now, height, arc)
         travel.sequence += 1
         travel.horizontal_used = travel.vertical_used = 0.
 
     def falling(self, travel):
         if self._stage:
             self._stage.falling = True
-            self._stage.queued_until = 0.
-            self._stage.vertical = min(self._stage.vertical, travel.limits.burst)
-            if self._stage.arc and self._stage.descent_y is None:
-                self._stage.descent_y = self._flight.position[1]
+            self._stage.descent_y = self._flight.position[1]
 
     def axis_credit(self, player, now, rate, burst):
         if (self._stage and self.active and player.actor.body is self._flight
                 and not player.pending and self._stage.start <= now < self.deadline
                 and (not self._ended or self._land_cue)):
-            return self._stage.credit(player.travel, now, rate, burst)
+            return self._stage.credit(now, rate, burst)
 
     def check_arc(self, xyz, now, rate, burst):
-        """Small ordinary steps also spend the paid path. Do not let them
-        bypass the cumulative ceiling, a confirmed fall or a stage change."""
+        """Even a sequence of short steps must respect the stage's total rise."""
         stage = self._stage
-        if not stage or not stage.arc or self._ended:
+        if not stage:
             return
         old = self._flight.position
-        age = now - stage.start
-        window = burst / rate
-        horizontal = stage.initial + rate * max(0., age) - stage.spent_xz
+        horizontal, down = stage.credit(now, rate, burst)
         limit = stage.ceiling(now, burst)
-        if stage.descent_y is not None:
-            limit = min(limit, stage.descent_y + STABLE_HEIGHT)
-        rising = xyz[1] > old[1] + STABLE_HEIGHT
-        if (math.dist(old[::2], xyz[::2]) > max(0., horizontal) + 1e-4
-                or xyz[1] > limit
-                or rising and (stage.falling or stage.pending(now, window)
-                               or age > stage.arc.duration + window)):
-            raise MoveError('distance_limit', horizontal_available=round(max(0., horizontal), 4),
+        if (stage.descent_y is not None or self.glide_until or not stage.arc
+                or now - stage.start > stage.arc.duration + burst / rate):
+            limit = min(limit, (old[1] if stage.descent_y is None else stage.descent_y)
+                        + STABLE_HEIGHT)
+        # After descent and both cues, checked motion may climb the landing slope.
+        if self._touched_down and self.on_land:
+            limit = max(limit, min(stage.peak, old[1] + xianyu_roof.END_NAV_DIST))
+            if slope_step(old, xyz, xianyu_roof.START_NAV_DIST):
+                limit = max(limit, xyz[1])
+        if (xyz[1] > limit or old[1] - xyz[1] > down
+                or math.dist(old[::2], xyz[::2]) > horizontal and not self._fast):
+            raise MoveError('distance_limit', horizontal_available=round(horizontal, 4),
                             vertical_available=round(max(0., limit-old[1]), 4))
 
     def within_stage(self, xyz, credit, now, burst):
         old = self._flight.position
-        dy = xyz[1] - old[1]
-        if not self._off_ground or dy > 0 and (self._stage.falling or self.glide_until
-                                             or xyz[1] > self._stage.ceiling(now, burst)):
-            return False
-        descending = ((self._stage.falling or self._stage.pending(now, burst/self._flight_rate))
-                      and self._lifted and dy < 0
-                      and self._peak - old[1] > STABLE_HEIGHT)
-        # Contact can precede the last pose and LAND (P6129–39). Neither
-        # signal alone proves a floor; only _settle may publish this pose.
-        if self.on_land and (dy >= 0 or not (self._land_cue or descending)):
-            return False
-        if dy < 0 and xyz[1] < self._ground.position[1] - STABLE_HEIGHT and not self._land_cue:
-            # P6886–6902 crosses the takeoff height before contact. Require
-            # real travel away from the takeoff and an established descent.
-            # Keep a stationary jump tied to its original ground.
-            age = now - self._takeoff[0]
-            fall = self._flight_rate * age + xianyu_roof.GRAVITY * age**2 / 2
-            if (not descending or self._takeoff[1] - xyz[1] > burst + fall
-                    or math.dist(old[::2], self._ground.position[::2]) <= ARRIVAL_RADIUS):
-                return False
-        return math.dist(old[::2], xyz[::2]) <= credit[0] and abs(dy) <= credit[1]
+        return (self._off_ground and math.dist(old[::2], xyz[::2]) <= min(burst, credit[0])
+                and old[1] - xyz[1] <= credit[1])
 
     def debit_stage(self, credit, horizontal, dy, now, travel):
         stage = self._stage
-        window = travel.limits.burst / travel.limits.max_speed
-        if stage.arc and not stage.falling and now - max(stage.start, travel.updated) > window:
-            stage.queued_until = now + window
+        stage.updated = max(stage.updated, now)
+        stage.horizontal = max(0., credit[0] - horizontal)
+        stage.vertical = min(travel.limits.burst, max(0., credit[1] + min(dy, 0.)))
         stage.spent_xz += horizontal
         stage.spent_y += abs(dy)
-        stage.descending_steps = stage.descending_steps + 1 if dy < 0 else 0
         height = self._flight.position[1] + dy
+        if self._previous is None and self.on_land and not self._off_ground:
+            # START may precede the final uphill ground pose. Only the first
+            # checked step can adjust takeoff, within the arrival tolerance.
+            stage.height += max(0., min(dy, horizontal, ARRIVAL_RADIUS))
         stage.peak = max(stage.peak, height)
-        # A repeated pose or sub-tolerance jitter cannot restart ascent.
         if stage.descent_y is not None:
             stage.descent_y = min(stage.descent_y, height)
-        elif stage.pending(now, window) and stage.peak - height > STABLE_HEIGHT:
+        elif stage.peak > stage.height + STABLE_HEIGHT and stage.peak - height >= ARRIVAL_RADIUS:
             stage.descent_y = height
-        stage.horizontal = max(0., credit[0] - horizontal)
-        stage.vertical = max(0., credit[1] - abs(dy))
 
     def set_fast_jump(self, now, stage, track):
-        self._fast = (_FastJump(stage, track, now, self._flight.position, self._flight.yaw)
-                      if track else None)
+        if track and self._stage:
+            self._stage.arc = _Arc(track['duration'], track['rise'], track['up_speed'])
+        self._fast = (_FastJump(track, now, self._flight.position, self._flight.yaw)
+                      if track and stage == 3 else None)
 
     def _drop_clip(self, player):
         from .dungeon_cues import timeline
@@ -582,16 +492,6 @@ class Airborne:
                 or player.actor.body is not self._flight):
             return False
         old, ground = self._flight.position, self._ground.position
-        # StateJump._set_speed:274–288 separates animation Y from XZ. A
-        # standing jump can become a moving fall before the cue (P8661).
-        # Spend regular credit on XZ first. The projected descent can only
-        # cover the remaining Y back towards takeoff, never an ascent.
-        arc = self._standing_arc
-        if arc and self._off_ground and self._takeoff[1] - STABLE_HEIGHT <= xyz[1] < old[1]:
-            extra = arc.allowance(player.travel, now)
-            horizontal = math.dist(old[::2], xyz[::2])
-            if extra > 0 and math.hypot(horizontal, max(0., old[1] - xyz[1] - extra)) <= available:
-                return True
         drop = self._drop_clip(player)
         if (self._fast and not self.on_land and (not self._ended or drop)
                 and self._fast.covers(player.travel, old, xyz, now, available,
@@ -612,6 +512,16 @@ class Airborne:
 
     def check(self, player, xyz, now):
         """Reject stale heights and bound any return to the saved ground."""
+        if self.active and player.actor.body is self._flight:
+            # A bare FALL notification has no paid rise. RUN and an ended
+            # clip also retain a fixed ceiling across repeated small poses.
+            if self._stage is None and (self.jump_state or self._ended):
+                rise = player.travel.limits.burst if self._run_start is not None else STABLE_HEIGHT
+                if xyz[1] > self._takeoff[1] + rise:
+                    raise MoveError('distance_limit', vertical_available=rise)
+            if self._stage and self._ended and not self._land_cue:
+                if xyz[1] > self._stage.ceiling(now, player.travel.limits.burst):
+                    raise MoveError('distance_limit')
         if not self.active and not player.pending and now < self._guard_until:
             old = player.actor.body.position
             # After an observed LAND the next step may already be uphill.
@@ -634,23 +544,14 @@ class Airborne:
                            and old[1]-xyz[1] <= xianyu_roof.GRAVITY * dt * (age - dt/2))
             if not step and not falling and not _same_floor(old, xyz):
                 raise MoveError('stale_airborne_position')
-        if (self._drop_return and self.on_land and not player.pending and now < self.deadline
-                and player.actor.body is self._flight and xyz[::2] == self._flight.position[::2]
-                and abs(xyz[1] - self._ground.position[1]) <= STABLE_HEIGHT
-                and xyz[1] < self._flight.position[1]):
-            return player.travel.limits.burst
-        arc = self._standing_arc
-        if (arc and self._lifted and not player.pending and now < self.deadline
-                and player.actor.body is self._flight and xyz[::2] == arc.start[::2]
-                and self._ground.position[1] - STABLE_HEIGHT <= xyz[1] < arc.height):
-            return arc.allowance(player.travel, now)
         return 0.0
 
     def land(self, player, now, *, stationary=False, land_cue=False, first_stage=False):
         """An end event may precede or follow the final movement samples."""
         if not self.active:
             return False
-        if stationary and not self._lifted and self._flight.position == self._ground.position:
+        if (stationary and not self._off_ground and not self._lifted
+                and self._flight.position == self._ground.position):
             # A complete action with no displacement never promotes a new pose.
             self._restore(player, now)
             return True
@@ -679,12 +580,13 @@ class Airborne:
                 player.travel.guide_landing = None
             elif landing.contact is None:
                 landing.contact = now
-        if player.travel and player.travel.queued:
-            player.travel.queued.contact(player.combat.cast, on_land)
+        if queue := getattr(player.travel, 'queued', None):
+            queue.contact(player.combat.cast, on_land)
         self._level_since = None
         if self.descent and not self.descent.contact(player, on_land, now):
             self.descent = None
         if not on_land:
+            self._off_ground |= self.active
             self._contact_pos = None
             self._touched_down = self._contact_step = False
         elif self.active:
@@ -725,9 +627,12 @@ class Airborne:
 
     def _at_ground(self, player, now):
         ground, pos = self._ground.position, self._flight.position
+        if (not self.on_land or not self._off_ground
+                or not self._touched_down and self._peak - pos[1] <= STABLE_HEIGHT):
+            return False
         if _same_floor(ground, pos) or self._lower_step(pos):
             return True
-        if not (self._land_cue and self._off_ground and self.on_land and self._touched_down):
+        if not self._touched_down:
             return False
         # Server-only envelope in addition to Travel's per-packet debit.
         # Gravity can only increase the downward allowance, never XZ or rise.
@@ -769,8 +674,6 @@ class Airborne:
                 self._contact_step = False
                 self._contact_pos = None
             self._mark_contact()
-        if self._standing_arc:
-            self._standing_arc.record(pos[1], now)
         self._stable = prev is not None and abs(pos[1] - prev[1]) <= STABLE_HEIGHT
         # Q2959–2969, Q3006–3013: RUN contact may arrive after two
         # consecutive downhill steps. Require horizontal support for both.
@@ -797,7 +700,7 @@ class Airborne:
     def _settle(self, player, now):
         supported = self._downhill_steps >= 2 and self._touched_down and self.on_land
         if not (self._ended and self._lifted and (self._stable or supported) and now < self.deadline
-                and player.actor.body is self._flight
+                and not player.pending and not self.playback and player.actor.body is self._flight
                 and self._at_ground(player, now)):
             return False
         # Never copy the land_pos supplied by the action event. This pose
@@ -808,8 +711,7 @@ class Airborne:
         # FallHurtHandler._fallhurt:72 uses the physics peak, suppressing
         # cutscenes. Only a checked LAND can publish it, never _restore.
         height = self._peak - self._flight.position[1]
-        if (self._confirmed and self._free_fall and height > STABLE_HEIGHT
-                and not player.pending and not self.playback):
+        if self._confirmed and self._free_fall and height > STABLE_HEIGHT:
             player.travel.record_landing(player, height, now)
         self._restore(player, now)
         return True
@@ -821,7 +723,6 @@ class Airborne:
         self._run_start, self._run_fall = None, False
         self._routes = ()
         self._crossed = self._contact_pos = None
-        self._standing_arc = None
         self._stage = None
         self._fast = None
         self._drop_return = False
@@ -860,12 +761,12 @@ class Airborne:
             descent = player.travel.guide_landing
             if now >= descent.started and not descent.current(player, now):
                 player.travel.guide_landing = None
-        if self.scripted and not self.scripted.valid(player, max(now, self.scripted.started)):
-            self.scripted.cancel(player)
+        flight = xianyu_roof.navigation(player)
+        if flight and not flight.valid(player, max(now, flight.started)):
+            flight.cancel(player)
         if player.travel and player.travel.relocation:
             await player.travel.remind_relocation(player, now)
-        if self.playback and not self.playback.live(player, now):
-            self.playback.close(player)
+        self.expire_playback(player, now)
         if self.descent and now > self.descent.ready + RECOVERY_GRACE + FLIGHT_TIMEOUT:
             self.descent = None
         if self.active and now >= self.deadline:

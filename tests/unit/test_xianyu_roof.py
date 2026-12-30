@@ -396,11 +396,15 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
         apex = (dest[0], height, dest[2])
         await self.jump(1., 401)
         p.air.contact(p, False, 1.01)
+        # This height exceeds the first clip's rise. Pay for the second
+        # stage before continuing towards the higher authored waypoint.
         for i in range(1, 7):
+            if i == 3:
+                await self.jump(1.51, 402)
             self.move(1. + i * .25, tuple(a + i * (b - a) / 6
                                           for a, b in zip(self.origin, apex)))
         self.move(2.6, apex)
-        await self.jump(2.7, 2177)
+        await self.jump(2.7, 2178)
         self.assertFalse(p.air.contact(p, True, 2.75))
         self.assertIsNot(p.actor.body, self.home)
         p.air.contact(p, False, 2.76)

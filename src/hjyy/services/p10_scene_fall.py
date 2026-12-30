@@ -18,7 +18,7 @@ No client-reported movement grants money, a buff or a completed rescue.
 import math
 import time
 
-from . import battle_effects
+from . import battle_effects, xianyu_roof
 from .day_play import game_day
 from .p10_scene import (Refused, by_id, commit, deliver, eid, finish, idle,
                         mobile, nearby, offer, proposed, root)
@@ -83,15 +83,15 @@ def _observed(player, data, now):
     receipt = travel.landing
     if (receipt and receipt.epoch == player.view.epoch and receipt.scene == player.actor.body.spaceno
             and 0 <= now - receipt.at <= 2. and not player.pending and not player.combat.cast
-            and not (player.air.active or player.air.playback or player.air.scripted
-                     or getattr(player, 'roof', None) or travel.relocation)):
+            and not (player.air.active or player.air.playback or xianyu_roof.navigation(player))):
         return receipt.height
     return 0.
 
 
 async def _report(world, player, data, fall, cfg, args):
     height, water = args[:2]
-    observed = _observed(player, data, time.monotonic())
+    received = getattr(player.session, 'frame_received_at', None)
+    observed = _observed(player, data, time.monotonic() if received is None else received)
     if (cfg is None or type(height) is not int or not 0 < height <= 10000
             or type(water) is not bool or player.combat.dead
             or world.tw.get('scene_info', data.scene).get('space_type') != 0

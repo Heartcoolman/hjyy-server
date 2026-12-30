@@ -1,5 +1,6 @@
 """Jinling phone replay: approved samples, and distances for missing rejected frames."""
 from types import SimpleNamespace
+import math
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -77,7 +78,12 @@ class JinlingAir(unittest.IsolatedAsyncioTestCase):
     async def test_third_fast_jump_replays_first_refusal_without_free_teleport(self):
         await self.fast()
         p = self.p
-        self.assertAlmostEqual(p.travel.remaining, 2.4515, delta=.03)
+        # Only XZ spends the paid balance. Use the recorded last two poses.
+        rate, limits = p.air.speed_limit, p.travel.limits
+        burst = limits.burst * rate / limits.max_speed
+        horizontal, _ = p.air.axis_credit(p, 54.368, rate, burst)
+        stride = math.dist((-981.0247, 297.4342), (-981.008, 293.01312))
+        self.assertAlmostEqual(horizontal, burst - stride, delta=.03)
         for pos in ((-981., 18.48, 270.), (-975., 18.48, 293.), (-981., 55., 289.)):
             with self.assertRaises(MoveError):
                 self.move(54.469, pos)

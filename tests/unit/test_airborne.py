@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, Mock
 
 from hjyy.services.airborne import Airborne, FLIGHT_TIMEOUT
 from hjyy.services.movement import Limits, MoveError, Travel
+from hjyy.services.tw_data import TwData
+from tests.unit import test_jinling_air
 from hjyy.services.visibility import Actor
 from hjyy.storage.models import Character
 
@@ -16,7 +18,8 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         self.actor = Actor(None, None, self.home)
         self.air = Airborne()
         travel = Travel.start(Limits((-50, -50, -50), (50, 50, 50), 10, 4), 1)
-        self.player = SimpleNamespace(actor=self.actor, travel=travel, pending=False,
+        self.player = SimpleNamespace(actor=self.actor, air=self.air, travel=travel, pending=False,
+                                      combat=SimpleNamespace(cast=None),
                                       session=SimpleNamespace(char=self.home, log=Mock(), conn=Mock(),
                                                               reply=AsyncMock()))
 
@@ -32,66 +35,52 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         self.sample(1.3, 3., 2. + 4.878)
         air.land(p, 1.4)
         ground = self.home.position
-        self.assertEqual(air.check(p, ground, 1.5), 0.)
+        self.assertFalse(air.covers_motion(p, ground, 1.5, 0.))
         air.confirm_drop()
-        self.assertEqual(air.check(p, ground, 1.5), 0.)
-        air.on_land = True
-        for pos in ((3.1, 2., 1.), (3., 1.7, 1.), (3., 3., 1.)):
-            self.assertEqual(air.check(p, pos, 1.5), 0.)
-        self.assertEqual(air.check(p, ground, air.deadline), 0.)
-        extra = air.check(p, ground, 1.5)
-        old = self.actor.body.position
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            p.travel.check(old, ground, 0., 0., 1.5)
-        p.travel.check(old, ground, 0., 0., 1.5, vertical_return=extra)
-        self.assertEqual(p.travel.remaining, 0.)
+        self.assertFalse(air.covers_motion(p, ground, 1.5, 0.))
+        air.contact(p, True, 1.5)
+        for pos in ((3.1, 2., 1.), (3., 1.4, 1.), (3., 3., 1.)):
+            self.assertFalse(air.covers_motion(p, pos, 1.5, 0.))
+        self.assertFalse(air.covers_motion(p, ground, air.deadline, 0.))
+        self.assertTrue(air.covers_motion(p, ground, 1.5, 0.))
         self.assertFalse(self.sample(1.5, 3., 2.))
-        self.assertEqual(air.check(p, (3., 1.99, 1.), 1.55), 0.)
+        self.assertFalse(air.covers_motion(p, (3., 1.99, 1.), 1.55, 0.))
         self.assertTrue(self.sample(1.6, 3., 2.))
         self.assertIs(self.actor.body, self.home)
 
-    def test_vertical_return_stays_ground_bound_and_cannot_fund_horizontal_motion(self):
-        travel = self.player.travel
-
-        def check(when, y, *, x=3., speed=0.):
-            old, pos = self.actor.body.position, (x, y, 1.)
-            extra = self.air.check(self.player, pos, when)
-            travel.check(old, pos, 0., speed, when, vertical_return=extra)
-            return self.sample(when, x, y)
-
-        self.air.begin(self.player, 1.)
-        check(1.4, 6.)
-        self.air.start_standing_return(1.4)
-        for when, y in ((1.8, 10.), (2.2, 14.), (2.51, 17.), (2.66, 15.5),
-                        (2.8, 13.5), (2.95, 11.)):
-            self.assertFalse(check(when, y))
-        before = travel.updated, travel.remaining
-        for when, y, kw, reason in (
-                (3.1, 7.25, {'speed': 11}, 'speed_range'),
-                (3.1, -51., {}, 'outside_test_area'),
-                (3.1, 7.25, {'x': 3.01}, 'distance_limit'),
-                (3.1, 14., {}, 'distance_limit'),
-                (2.95, 7.25, {}, 'distance_limit'),
-                (3.1, 2., {}, 'distance_limit'),
-                (3.5, 2., {}, 'distance_limit')):
-            with self.assertRaisesRegex(MoveError, reason):
-                check(when, y, **kw)
-            self.assertEqual((travel.updated, travel.remaining), before)
-        self.assertFalse(check(3.11, 7.25))
-        self.assertEqual(travel.remaining, 0.)
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            check(3.11, 7.25, x=3.01)
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            check(3.4, 1.75)  # No credit below the original ground.
-        self.assertFalse(self.air.land(self.player, 3.35))
-        self.assertFalse(check(3.4, 2.))
-        self.assertTrue(check(3.45, 2.))
-        self.assertIs(self.actor.body, self.home)
+    async def test_vertical_return_spends_only_actual_horizontal_distance(self):
+        # Jinling 305–307. The sender turns during descent, before LAND.
+        replay = test_jinling_air.JinlingAir()
+        replay.tw = TwData.load()
+        replay.setUp()
+        p = replay.p
+        x, y, z = replay.home.position
+        await replay.jump(1., 305)
+        p.air.contact(p, False, 1.01)
+        replay.move(1.3, (x, y+2., z))
+        await replay.jump(1.4, 306)
+        replay.move(1.8, (x, y+5., z))
+        await replay.jump(1.9, 307)
+        replay.move(2.4, (x, y+10., z))
+        await replay.jump(2.5, 1075)
+        limit = p.travel.limits
+        def balance():
+            return p.air.axis_credit(p, 2.75, limit.max_speed, limit.burst)[0]
+        before = balance()
+        for pos in ((x+before+1, y+5., z), (x, y+11., z), (x, y-100., z)):
+            with self.assertRaisesRegex(MoveError, 'distance_limit'):
+                replay.move(2.75, pos)
+            self.assertEqual(balance(), before)
+        self.assertFalse(replay.move(2.75, (x+.01, y+5., z)))
+        self.assertAlmostEqual(balance(), before-.01)
+        self.assertEqual(replay.home.position, (x, y, z))
 
     def test_early_end_waits_for_two_near_ground_samples(self):
         self.assertTrue(self.air.begin(self.player, 1))
         self.assertIsNot(self.actor.body, self.home)
+        self.air.contact(self.player, False, 1.1)
         self.assertFalse(self.sample(1.25, 3, 4.6))
+        self.air.contact(self.player, True, 1.4)
         self.assertFalse(self.air.land(self.player, 1.45))
         # The apex can look stable. Repeated high samples must stay transient.
         self.assertFalse(self.sample(1.47, 3, 4.6))
@@ -105,7 +94,9 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
 
     def test_ground_samples_may_arrive_first_and_must_be_consecutive(self):
         self.air.begin(self.player, 1)
+        self.air.contact(self.player, False, 1.1)
         self.sample(1.25, 3, 4.3)
+        self.air.contact(self.player, True, 1.45)
         self.sample(1.50, 4, 2.09)
         self.sample(1.52, 4, 2.03)
         self.sample(1.55, 4, 2.95)
@@ -114,7 +105,9 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.sample(1.66, 4, 2.10))
         self.assertTrue(self.sample(1.70, 4, 2.11))
         self.air.begin(self.player, 3)
+        self.air.contact(self.player, False, 3.1)
         self.sample(3.25, 4, 4.71)
+        self.air.contact(self.player, True, 3.6)
         self.sample(3.64, 4, 2.11)
         self.sample(3.68, 4, 2.11)
         self.assertTrue(self.air.active)
@@ -145,7 +138,9 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         guest = replace(self.home, spaceno=2104, position=(9., 11., 3.))
         self.actor.body = guest
         self.air.begin(self.player, 1)
+        self.air.contact(self.player, False, 1.1)
         self.sample(1.24, 9, 13.6)
+        self.air.contact(self.player, True, 1.6)
         self.air.land(self.player, 1.61)
         self.sample(1.62, 9, 11)
         self.assertTrue(self.sample(1.65, 9, 11))

@@ -3,7 +3,6 @@ import time
 
 from hjyy.protocol.entity_id import validate_client_id
 from hjyy.services import chapter, chapter_rules as rules, qinggong
-from hjyy.services.movement import Motion
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -43,6 +42,9 @@ async def prologue(session, name, args):
     if (type(number) is not int or
             (name == START and (type(rest[0]) is not int or rest[0] < 0))):
         return
+    now = getattr(session, 'frame_received_at', None)
+    if now is None:
+        now = time.monotonic()
     manager = getattr(world, 'dungeons', None)
     instance = manager.instance_for_player(player) if manager else None
     if instance and instance.flow:
@@ -53,19 +55,17 @@ async def prologue(session, name, args):
                     or manager.instance_for_player(player) is not instance or player.pending
                     or session.entity.wire_id not in instance.members_in_space or not player.travel):
                 return
-            air, now = player.air, time.monotonic()
-            active = air.mode(player, now) is Motion.CUTSCENE
+            air = player.air
+            air.expire_playback(player, now)
             if name == START:
-                if active or player.combat.dead or not instance.flow.movie_notice(
+                if air.playback or player.combat.dead or not instance.flow.movie_notice(
                         player, number, client_id, start=True):
                     return
                 if air.active:
                     await qinggong.cancel_flight_locked(world, player)
                 air.play(player, number, client_id, now, flow=instance.flow)
-            elif (active and air.playback.flow is instance.flow
-                  and air.playback.number == number and air.playback.callback == client_id
-                  and all(type(v) in (int, bool) and v in (0, 1) for v in rest)):
-                air.playback.close(player, stopped=now)
+            elif all(type(v) in (int, bool) and v in (0, 1) for v in rest):
+                air.stop_playback(player, number, client_id, now, flow=instance.flow)
         return
     if number not in (chapter.GLIDER_SCENE, rules.END):
         return
@@ -84,21 +84,21 @@ async def prologue(session, name, args):
             session.app.gaps.record('task', name, 'invalid_cutscene_context', session=session)
             return
         if name == START:
-            if movie.client_id is None:
+            player.air.expire_playback(player, now)
+            if movie.client_id is None and not player.air.playback:
                 if player.air.active:
                     await qinggong.cancel_flight_locked(world, player)
                 movie.client_id = client_id
-                player.air.play(player, number, client_id, time.monotonic())
+                player.air.play(player, number, client_id, now)
             return
         skip, save = rest
         if (movie.client_id != client_id or type(skip) not in (int, bool) or skip not in (0, 1)
-                or type(save) not in (int, bool) or save != 1):
+                or type(save) not in (int, bool) or save != 1
+                or not player.air.stop_playback(player, number, client_id, now)):
             session.app.gaps.record('task', name, 'unmatched_cutscene_end', session=session)
             return
         if not skip:
             player.watched_movies.add(number)
-        if player.air.playback:
-            player.air.playback.close(player, stopped=time.monotonic())
         player.story_movie = None
         if movie.number == rules.END:
             await world.visits.leave_ship(player)

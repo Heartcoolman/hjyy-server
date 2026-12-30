@@ -268,9 +268,11 @@ async def _publish(session, event, payload):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         if event == sync_event('JumpDes'):
             from hjyy.services.tables import position
-            jump = player.air.scripted or player.roof
+            from hjyy.services.xianyu_roof import navigation
+            jump = navigation(player)
             dest, flag = payload.get('dest'), payload.get('flag')
-            payload = jump.arm(player, payload) if jump else None
+            now = getattr(session, 'frame_received_at', None)
+            payload = jump.arm(player, payload, now=now) if jump else None
             if payload is None:
                 session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
                             sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None,
