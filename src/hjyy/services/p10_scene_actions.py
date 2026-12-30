@@ -112,6 +112,8 @@ async def _speed(world, player, data, flag):
     if not math.isfinite(speed) or speed <= 0:
         raise Refused('invalid_speed')
     if mounts.speed_changed(player, patch):
+        if player.travel:
+            player.travel.reconcile_rate(player, time.monotonic())
         receipts = await commit(world, [(player, patch)])
         await finish(world, receipts, player)
     data.navigating = number if flag else 0

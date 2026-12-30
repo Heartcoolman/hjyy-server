@@ -71,7 +71,9 @@ def _rejected_cue(session, state, name, args, reason):
 
 
 async def combat(session, name, args):
-    received_at = time.monotonic()
+    received_at = getattr(session, 'frame_received_at', None)
+    if received_at is None:
+        received_at = time.monotonic()
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
     if player is None or player.session is not session:
@@ -93,7 +95,7 @@ async def combat(session, name, args):
             if name == 'combat_skill_start_cd':
                 reason = state.start_cd(args[0], now)
             elif name == 'rpc_combat_skill_end':
-                reason = state.end(player, args[0], now)
+                reason = state.end(player, args[0], now, received_at=received_at)
             elif name == 'rpc_report_manual_combat':
                 # Boolean RPC values use PropValue.ivalue on this wire.
                 flag, = args

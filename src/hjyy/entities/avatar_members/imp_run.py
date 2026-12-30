@@ -1,5 +1,6 @@
 """TW MainPlayerService.set_run_mode and reset_run_mode (main_player.py:252–283)."""
 from uuid import uuid4
+import time
 
 from hjyy.services import item_settings, mounts
 from hjyy.services.movement import movement_delivery
@@ -42,6 +43,8 @@ async def switch(session, name, args):
                 state.setdefault(item_settings.DATA, {})['saved_run_mode'] = mode
             return name.encode('ascii')
 
+        if player.travel:
+            player.travel.reconcile_rate(player, time.monotonic())
         receipt = await world.change_locked(player, uuid4().hex, change)
         async with movement_delivery(session):
             await world.flush_owner(player)

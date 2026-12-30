@@ -201,7 +201,13 @@ def speed_patch(tw, state, area=None, *, rates=None, navigating=False, boost=Fal
     if fast and area is not None:
         fast = tw.get('scene_info', area).get('space_type') != _MULTI_ROB
     key = 'SPD_RIDE_FAST' if mount.get('is_riding') else 'SPD_FAST' if fast else 'SPD_SLOW'
-    return {'attr': speeds, 'move_data': {'speed': speeds[key] / _SPEED_RATE}}
+    speed = speeds[key] / _SPEED_RATE
+    if not mount.get('is_riding') and state.get('jump', {}).get('InDeepWater'):
+        # move_speed[1], JumpAttr:443,483. Use the selected run mode and
+        # remaining stamina, never the rate in the next PositionInfo.
+        sprint = fast and state['jump'].get('JP', 0) > 0
+        speed = tw.get('move_speed', 1)['water_crash' if sprint else 'swim']
+    return {'attr': speeds, 'move_data': {'speed': speed}}
 
 
 def apply_speed(state, patch):
@@ -222,17 +228,18 @@ def riding_flags(world, player, no, now):
                 and now < local['boost_until'])
 
 
-def live_speed(world, player, *, mount=None, data=None, rates=None, run_mode=None,
+def live_speed(world, player, *, mount=None, data=None, rates=None, run_mode=None, jump=None,
                navigating=None, boost=None, area=None):
     """Read only the roots needed for the staged speed change, under the owner lock."""
     from .p10_scene import root
     if mount is None:
         mount = root(player, 'mount')
-    state = dict(mount=mount, move_data=root(player, 'move_data'))
+    state = dict(mount=mount, move_data=root(player, 'move_data'),
+                 jump=root(player, 'jump') if jump is None else jump)
     if run_mode is not None:
         state['move_data']['run_mode'] = run_mode
     if mount.get('is_riding'):
-        state.update(mounts_data=data or root(player, 'mounts_data'), jump=root(player, 'jump'),
+        state.update(mounts_data=data or root(player, 'mounts_data'),
                      character=root(player, 'character'))
         if navigating is None or boost is None:
             flags = riding_flags(world, player, state['mounts_data']['dress_mount'], time.monotonic())
@@ -258,6 +265,8 @@ def speed_changed(player, patch):
 def refresh_live(player, patch):
     """Speed-only tick under the player lock. The world flushes this revision."""
     if speed_changed(player, patch):
+        if getattr(player, 'travel', None):
+            player.travel.reconcile_rate(player, time.monotonic())
         player.actor.properties.edit_live(patch, lambda state: apply_speed(state, patch))
 
 
@@ -266,13 +275,11 @@ def motion_limit(player, now, xyz, *, mount=None):
     from .movement import MoveError
 
     props = player.actor.properties
-    if not props.has_root('mount'):
-        return None
     if mount is None:
-        mount = props.snapshot_root('mount', View.OWNER)
+        mount = scene.root(player, 'mount')
     world = player.session.app.world
     if not mount.get('is_riding'):
-        return live_speed(world, player, mount=mount)['move_data']['speed']
+        return scene.root(player, 'move_data').get('speed') or None
     data = props.snapshot_root('mounts_data', View.OWNER)
     no = data['dress_mount']
     area = player.actor.body.spaceno
@@ -454,6 +461,8 @@ async def _publish(world, player, mount, data, event=None, *, key=None):
                 del draft[NORMAL_BAG][key]
         return b'mount'
 
+    if getattr(player, 'travel', None):
+        player.travel.reconcile_rate(player, time.monotonic())
     receipt = await world.change_locked(player, uuid4().hex, save)
     if event is not None:
         publish_event(world, player, event, flying=mount['is_flying'])
@@ -548,8 +557,28 @@ async def unlock_mount_locked(world, player, key):
     return True
 
 
+async def dismount_realtime_locked(world, player, now) -> bool:
+    """SyncRide:47. The next normal combat checkpoint persists this live edit."""
+    from . import combat, p10_scene
+    if not p10_scene.root(player, 'mount').get('is_riding'):
+        return False
+    patch = live_speed(world, player, mount={})
+    if getattr(player, 'travel', None):
+        player.travel.reconcile_rate(player, now)
+
+    def change(state):
+        _clear(state['mount'], state['mounts_data'])
+        apply_speed(state, patch)
+
+    if not combat.live_edit(world, player, ('mount', 'mounts_data', *patch), change):
+        raise RuntimeError('Combat dismount requires a live character')
+    publish_event(world, player, ('RideDown', {}))
+    await combat.finish(world, player)
+    return True
+
+
 async def dismount_locked(world, player):
-    """Also called before combat, death and entering a forbidden scene."""
+    """Durable dismounts for ordinary requests and scene changes."""
     if not player.actor.properties.has_root('mount'):
         return False
     mount, data = _snapshot(player)
@@ -680,8 +709,6 @@ async def request(session, name, args):
             if not ride_available(tw, no) or not _supports(tw.get('ride_data', no), slot):
                 return await _ride_failure(world, player, ERR_NO_MOUNT, 'unavailable_mount', _UNAVAILABLE)
             ride = tw.get('ride_data', no)
-            if player.travel:
-                player.travel.warm_ground(player)
             data['dress_mount'] = no
             mount.update(is_riding=True, used_mount=str(no), riding_mode=_modes(ride)[0])
             # SyncRide:26-40, StateRideOn:61 and RideOtherPlayer:61 use the
