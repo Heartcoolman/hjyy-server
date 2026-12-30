@@ -30,11 +30,18 @@ def answers(tw, question, preferred):
     raise AssertionError(question)
 
 
-class Preflight(ShaolinJourney):
+class SchoolJourney(ShaolinJourney):
     async def boot(self, *, create=False):
         await super().boot(create=create)
         if self.props[chapter.FINISHED].get(6020):
-            self.assertEqual(self.peer.raw.map_no, self.tw.get('tasks', 6020)['target_space'])
+            # A tracked second-chapter drama now resumes before the public hub.
+            expected = self.tw.get('tasks', 6020)['target_space']
+            if chapter.CURRENT in self.tasks:
+                task = self.tw.get('tasks', self.active()[1])
+                room = task.get('parallel_universes')
+                if room and self.tw.get('scene_info', room)['space_type'] == 10:
+                    expected = room
+            self.assertEqual(self.peer.raw.map_no, expected)
         # Only report hits in the animation. Buff-owned hits use their own clock.
         clips = dungeon_cues.records()
         for skill, cues in self.cues.items():
@@ -84,10 +91,6 @@ class Preflight(ShaolinJourney):
                 self.assertEqual(stored[tid][rules.AFTER_TASKS], [self.branch])
                 self.assertNotIn(tasks.CHOICES, self.tasks)
                 self.assertEqual(stored[tasks.CHOICES][371], self.slot)
-                if self.peer.raw.map_no != row['parallel_universes']:
-                    await self.rpc('try_transfer_to_task_inst', tid.encode())
-                    await self.arrive()
-                    await self.rpc('loading_completed', {})
                 self.assertEqual(self.peer.raw.map_no, row['parallel_universes'])
             return
         if key in (tasks.POETRY, tasks.TOKEN):
@@ -191,6 +194,8 @@ class Preflight(ShaolinJourney):
         self.assertTrue(all(e['push_ms'] > 0 for e in hits))
         self.assertTrue(all(e['commit_ms'] == 0 for e in timings))
 
+
+class Preflight(SchoolJourney):
     async def test_canghai_help(self):
         await self.journey(6, '沧海观潮', 15446, branch=2734)
 

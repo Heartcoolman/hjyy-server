@@ -208,6 +208,18 @@ async def enter(world, session, spaceno, spaceid, cntl_info):
             await _fail(session, spaceno, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT)
             return
         position = _position(cntl_info)
+        # MainPlayerService:894–910 routes cross-terrain navigation through
+        # map_no_to_world_space before requesting the actual story room. Only
+        # collapse a non-public proxy for the tracked task. Ordinary public
+        # coach trips, including trips within the same map, stay independent.
+        if origin != spaceno and player.actor.properties.has_root('tasks_data'):
+            from . import chapter, story_engine, visits
+            if (spaceno not in visits.public_scenes(world.scenes)
+                    and (route := chapter.active_drama(world, player))
+                    and story_engine.drama_world(tw, route.scene) == spaceno):
+                if not await chapter.enter_drama_locked(world, player, 'task_coach', route=route):
+                    await _fail(session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+                return
         if spaceno == origin:
             target = same_map_landing(tw, origin, tuple(body.position), position)
         else:

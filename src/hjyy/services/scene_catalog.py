@@ -16,6 +16,21 @@ from .tables import TableError, positive, position
 NPC_TABLE = re.compile(r'spaces\.s([1-9][0-9]*)\.npc')
 CREATORS = {'create_local_npc': 'local_tasks', 'battle_npcs_no': 'battle_tasks',
             'event_npc_no': 'event_tasks'}
+# TW bot/task_states/state_navigate.py:879,891,940,994,1007,1082,1094 and
+# state_base.py:198,208. A speaker is not necessarily the task's battle ally.
+TASK_CONTACTS = {
+    'finish_npc_no': 'task_npc_world', 'fetch_npc_no': 'task_npc_world',
+    'ques_npc_no': 'ques_npc_spaceno', 'talk_npc_no': 'find_space_no',
+    'npc_no': 'npc_world_no', 'receiver_id': 'receiver_space_id',
+    'seller_id': 'seller_space_id', 'give_task_npc_no': 'task_npc_world',
+    'follow_npc_id': 'follow_npc_scene', 'interact_npc_no': 'task_npc_world',
+    'task_entrance_npc_no': 'task_npc_world',
+}
+# Additional template references describe staging, cameras and combat goals.
+# Keep them searchable without turning them into extra network spawns.
+NPC_GROUPS = ('npc_come', 'npc_show_no', 'start_dialog_npc_no', 'guard_npc',
+              'patrol_npc_id', 'color_npc', 'kill_battle_npcs_no')
+NPC_REFS = ('event_npc_no', 'creat_special_npc_no', 'focus_npc', 'gift_npc_id', *TASK_CONTACTS)
 
 
 def _identity(table, key, row, column):
@@ -220,18 +235,20 @@ class SceneCatalog(SceneLayers):
         row = self._get('tasks', no, 'no')
         result = dict(task=no)
         roles = defaultdict(set)
-        for field in ('pre_task', 'post_task', 'create_local_npc', 'battle_npcs_no'):
+        for field in ('pre_task', 'post_task', 'create_local_npc', 'battle_npcs_no', *NPC_GROUPS):
+            if field in NPC_GROUPS and field not in row:
+                continue
             result[field] = _numbers('tasks', no, row, field)
-            if field in CREATORS:
+            if field in CREATORS or field in NPC_GROUPS:
                 for npc in result[field]:
                     roles[npc].add(field)
-        for field in ('open_level', 'event_npc_world', 'battle_npcs_world', 'task_npc_world',
-                      'event_npc_no', 'fetch_npc_no', 'finish_npc_no', 'talk_npc_no'):
+        for field in ('open_level', 'event_npc_world', 'battle_npcs_world', 'parallel_universes',
+                      'special_npc_scene', *dict.fromkeys(TASK_CONTACTS.values()), *NPC_REFS):
             if field in row:
                 if type(row[field]) is not int:
                     raise TableError('tasks', no, field, 'invalid_reference')
                 result[field] = row[field]
-                if field.endswith('npc_no') and positive(row[field]):
+                if field in NPC_REFS and positive(row[field]):
                     roles[row[field]].add(field)
         if 'event_npc_pos' in row:
             if not position(row['event_npc_pos']):

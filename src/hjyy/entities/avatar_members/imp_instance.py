@@ -11,7 +11,7 @@ Client evidence:
   saved quest by scene, :383 chooses the team's normal reward mode.
 - apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
-from hjyy.services import coach, p8_renwuzhi, p11_treasure_guild_war as wars, visits
+from hjyy.services import chapter, coach, p8_renwuzhi, p11_treasure_guild_war as wars, story_engine, visits
 from hjyy.services.dungeon import ERR_ENTER_SPACE_OF_INVALID_SPACENO
 from hjyy.services.tables import positive
 
@@ -30,7 +30,7 @@ _FLAGS = frozenset(('call_from_client', 'not_has_map_change', 'from_follow',
                     'random_enter_sepline', 'force_enter_sepline'))
 
 
-def normalize_control(control, *, coach_trip=False):
+def normalize_control(control, *, coach_trip=False, story_trip=False):
     """imp_space.apply_enter_space:328–332 adds two booleans before dispatch.
 
     PropValue.ivalue encodes both booleans as 0/1. They confer no authority.
@@ -52,10 +52,13 @@ def normalize_control(control, *, coach_trip=False):
             if not (type(value) in (float, int) and -3.4e38 <= value <= 3.4e38
                     or coach.valid_position(value)):
                 return None
-        elif coach_trip and key == 'position':
+        elif (coach_trip or story_trip) and key == 'position':
             if value is not None and not coach.valid_position(value):
                 return None
-            route[key] = value
+            # NavigateManager:268–292 can send the current pose or the task
+            # pose for a drama. Only the server's table may choose the landing.
+            if coach_trip:
+                route[key] = value
         else:
             return None
     return route
@@ -70,7 +73,9 @@ async def handle(session, name, args):
         scene, sid, control = args
         if type(scene) is not int:
             return
-        control = normalize_control(control, coach_trip=coach.supported(world.tw, scene))
+        drama = (story_engine.drama_scene(world.tw, scene)
+                 and scene in story_engine.drama_rooms(world.tw))
+        control = normalize_control(control, coach_trip=coach.supported(world.tw, scene), story_trip=drama)
         if control is None:
             await session.reply('rpc_enter_space_back', scene, ERR_ENTER_SPACE_OF_INVALID_SPACENO, {})
             return
@@ -94,6 +99,16 @@ async def handle(session, name, args):
                         await wars.enter_cave_locked(world, player)
         elif spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
             await _guild_enter(world, session, spaceno, spaceid)
+        elif drama:
+            player = world.players.get(session.entity.guid)
+            if player and player.session is session:
+                async with player.lock:
+                    if (session.state != 'IN_GAME' or world.players.get(session.entity.guid) is not player
+                            or player.pending):
+                        return
+                    if (spaceid not in ('', b'', None)
+                            or not await chapter.enter_drama_locked(world, player, 'task_inst', scene=spaceno)):
+                        await session.reply('rpc_enter_space_back', spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO, {})
         elif coach.supported(world.tw, spaceno):
             await coach.enter(world, session, spaceno, spaceid, cntl_info)
         elif solo.supported(spaceno):
@@ -111,6 +126,11 @@ async def handle(session, name, args):
                     await manager.exit_player(session)
                     return
                 async with player.lock:
+                    if (world.players.get(session.entity.guid) is player and not player.pending
+                            and player.actor.body.spaceno in story_engine.drama_rooms(world.tw)
+                            and await chapter.enter_drama_locked(world, player, 'task_exit',
+                                                                 scene=player.actor.body.spaceno, exiting=True)):
+                        return
                     if (world.players.get(session.entity.guid) is player and not player.pending
                             and player.actor.body.spaceno in (
                                 wars.CAVE_SPACE, wars.FORCE_SPACE,

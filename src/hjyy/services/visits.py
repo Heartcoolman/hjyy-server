@@ -6,7 +6,7 @@ import time
 from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
-from . import chapter, chapter_rules, mounts, qinggong
+from . import chapter, chapter_rules, mounts, qinggong, story_engine
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import TableError, _freeze
@@ -273,7 +273,9 @@ class Visits:
         info = world.tw.get('scene_info', dest) if world.app.config.catalog_items else {}
         # scene_info.is_persona applies to every entry path, including chapter
         # transfers. Never publish a personal room in the public instance map.
-        if space_id is None and info.get('is_persona'):
+        if space_id is None and info and (info.get('is_persona') or (
+                dest != self.home and story_engine.drama_scene(world.tw, dest)
+                and dest in story_engine.drama_rooms(world.tw))):
             space_id = world.app.codec.wire(new_id())
         if space_id is None:
             if dest not in self.instances:
@@ -299,6 +301,7 @@ class Visits:
                 await mounts.check_ground_locked(world, player)
         async with movement_delivery(session):
             await player.view.depart(next(world.epochs))
+            player.view.task_npcs = None
             await session.conn.send_batch(batch)
         if session.state != 'IN_GAME' or world.players.get(actor.guid) is not player:
             raise MoveError('expired_player')

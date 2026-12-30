@@ -262,6 +262,15 @@ def active_extra(tw, props, row, tid):
             and not state['base'].get('rebirth_level') and not request_error(state, tw, row['no']))
 
 
+def story_access(tw, props, row, tid):
+    """Recheck role/branch eligibility for an already owned doing task."""
+    if not managed(tw, row['no']):
+        return True
+    if row.get('task_type') == 2:
+        return active_extra(tw, props, row, tid)
+    return not request_error(objective_state(props, row), tw, row['no'])
+
+
 def _scored_chapters(tw):
     """Generic chapters with an authored ending meter and its debate source."""
     def build():
