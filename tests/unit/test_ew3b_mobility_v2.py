@@ -75,8 +75,9 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(p.travel._active_skill(p, 1.1), motion)
                     p.travel.begin_skill(self.tw, p, 1.2)
                     self.assertIs(p.travel.roll, motion)
-                    p.travel.end_skill(cast)
-                    self.assertIsNone(p.travel.roll)
+                    p.travel.end_skill(cast, 1.2)
+                    self.assertTrue(p.travel.roll.ended)
+                    self.assertIsNone(p.travel._active_skill(p, 1.6))
                     models.add(model)
         self.assertEqual(len(models), 22)
 
@@ -90,7 +91,7 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         self.move(1.65, (x, y, z-3))
         p.combat.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         p.combat.cast = None
-        p.travel.end_skill(cast)
+        p.travel.end_skill(cast, 1.7)
         self.move(1.75, (x, y, z-7.73))
         self.assertIsNone(p.travel.skill)
         with self.assertRaises(MoveError):

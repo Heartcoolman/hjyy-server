@@ -397,10 +397,10 @@ async def finish(world, player, receipt=None):
             await world.app.db.delivered(receipt)
 
 
-async def dismount(world, player):
+async def dismount(world, player, *, received_at=None):
     if player.actor.properties.has_root('mount'):
-        from .mounts import dismount_locked
-        await dismount_locked(world, player)
+        from .mounts import dismount_realtime_locked
+        await dismount_realtime_locked(world, player, time.monotonic() if received_at is None else received_at)
 
 
 def _shield_attrs(player, effects, shields):
@@ -769,6 +769,8 @@ class Combat:
             live_roots.add('buffs_data')
         if speed is not None:
             live_roots.update(speed)
+            if getattr(player, 'travel', None):
+                player.travel.reconcile_rate(player, time.monotonic())
         if encoded != self._projected_timers:
             live_roots.add('base')
 
@@ -935,7 +937,7 @@ class Combat:
         self.pending_cd = self.combo = None
         self.combo_until = 0
 
-    def end(self, player, data, now):
+    def end(self, player, data, now, *, received_at=None):
         cast = self.cast
         if (type(data) is not list or len(data) != 3
                 or any(type(x) is not int or x < 0 for x in data)):
@@ -956,12 +958,12 @@ class Combat:
             self.common_end, self.common_id = 0, None
         # SkillBase.clear:236 only reports cooldown when leaving the main skill.
         if not self.combo or data[1] not in (0, cast.main, self.combo, self.failed_combo):
-            self.stop(player, now)
+            self.stop(player, now, received_at=received_at)
         else:
             self.combo_until = cast.expiry
-            self._finish_cast(player, now)
+            self._finish_cast(player, now, received_at=received_at)
 
-    def _finish_cast(self, player, now=None):
+    def _finish_cast(self, player, now=None, *, received_at=None):
         cast = self.cast
         if cast is not None and now is not None:
             session = getattr(player, 'session', None)
@@ -980,14 +982,14 @@ class Combat:
                         self.flight_ended = cast.epoch, now, row
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         if getattr(player, 'travel', None):
-            player.travel.end_skill(cast)
+            player.travel.end_skill(cast, received_at)
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
         self.cast = None
 
-    def stop(self, player, now):
+    def stop(self, player, now, *, received_at=None):
         if self.cast:
-            self._finish_cast(player, now)
+            self._finish_cast(player, now, received_at=received_at)
         if self.pending_cd:
             self.start_cd([self.pending_cd], now)
 
@@ -1292,7 +1294,7 @@ class Combat:
                     del charges[main]
             else:
                 charges[main] = (release_count - 1, now + max(first['cd'], 10.0))
-        await dismount(world, player)
+        await dismount(world, player, received_at=received_at)
         if ctx:
             if not ctx.apply(additions, debit, suit=suit):
                 return 'disabled_cast'
@@ -1307,7 +1309,7 @@ class Combat:
                 duel.heal(world, player, suit.restore)
             battle_hits.publish_suits(world, player, suit, now)
         if roll:
-            self.stop(player, now)
+            self.stop(player, now, received_at=received_at)
             self.common_end, self.common_id = 0, None
         elif not ignore_gcd and panel['skill_slot'] != 'attack':
             self.common_end = now + (row.get('common_cd') or 0) + tw.get('operation_config', 1)['skill_common_cd_time']

@@ -5,7 +5,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.services import airborne, equipment, p10_scene_fall, p9_guanshan, qinggong, xianyu_roof
+from hjyy.gateway import session
+from hjyy.services import actions, airborne, equipment, p10_scene_fall, p9_guanshan, qinggong, xianyu_roof
 from tests.integration import test_ew3b_mobility_v2 as motion, test_ew3d_profile_dispatch_sync as profile
 from tests.integration.lv129_support import Loopback
 
@@ -86,11 +87,15 @@ class Wire(Loopback):
     lookup = profile.PublicProfile.lookup
     pause_ticks = motion.Mobility.pause_ticks
     pose = motion.Mobility.pose
-    clock = motion.Mobility.clock
     barrier = motion.Mobility.barrier
     harbor = motion.Mobility.harbor
     gameplay_time = motion.Mobility.gameplay_time
     cast = motion.Mobility.cast
+
+    def clock(self):
+        motion.Mobility.clock(self)
+        for module in (actions, session):
+            self.enterContext(patch.object(module, 'time', qinggong.time))
 
     def setUp(self):
         super().setUp()

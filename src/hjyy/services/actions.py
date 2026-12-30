@@ -102,6 +102,9 @@ def parse_notice(name, args):
 
 
 async def notice(session, name, args):
+    received_at = getattr(session, 'frame_received_at', None)
+    if received_at is None:
+        received_at = time.monotonic()
     world = session.app.world
     if not world or not session.app.config.travel_checks:
         return
@@ -121,12 +124,12 @@ async def notice(session, name, args):
                     scene=player.actor.body.spaceno, epoch=player.view.epoch, **fields)
         if session.app.config.catalog_items:
             from .qinggong import handle_locked
-            return await handle_locked(world, player, name, args)
+            return await handle_locked(world, player, name, args, received_at=received_at)
         if name == ROLL_COST:
             session.app.gaps.record('action', name, 'cost_not_applied', session=session)
         if name != JUMP:
             return
-        now = time.monotonic()
+        now = received_at
         activity = player.actor.activity
         if fields['code'] == TAKEOFF and player.air.begin(player, now):
             activity.finish(cancelled=True)
