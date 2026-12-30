@@ -60,6 +60,11 @@ def edges(tw, scene):
     return generation_index(tw, 'navigation_flights', scene, build)
 
 
+def navigation(player):
+    """Read the current local candidate or flight without arming or expiring it."""
+    return player.air.scripted or getattr(player, 'roof', None)
+
+
 def scope(player):
     """Bind local movement to the live map, including uninstanced world maps."""
     world = getattr(getattr(player.session, 'app', None), 'world', None)
@@ -248,9 +253,15 @@ class Qfly:
         a, b = self.keys[0][1], self.keys[-1][1]
         return math.dist(xyz, b) <= min(ARRIVAL_RADIUS, math.dist(a, b) / 4)
 
+    @property
+    def max_stride(self):
+        # Long clips may be sparsely sampled. Never skip an entire flight
+        # in one stride, even if STOP waits for the animation to finish.
+        return max(MAX_GAP, self.reach / 2)
+
     def live(self, elapsed):
         return (self.elapsed <= elapsed < self.end + MAX_GAP
-                and (elapsed - self.elapsed <= MAX_GAP or self.phase >= self.reach))
+                and (elapsed - self.elapsed <= self.max_stride + JITTER or self.phase >= self.reach))
 
     def interrupted_at(self, point):
         # StateGuiderJump.leave:151 reports the physics pose, not necessarily
@@ -266,10 +277,8 @@ class Qfly:
                     return True
         return False
 
-    def check(self, xyz, elapsed, *, guide_transition=False):
-        # Find one common phase for all three axes on the clipped polyline.
-        # Neither an earlier segment nor a plausible XZ at a different height
-        # can satisfy the test. Per-step time and total time are both bounded.
+    def check(self, xyz, elapsed):
+        """Check the directed 3-D corridor, independently of per-frame animation time."""
         if not self.live(elapsed):
             raise MoveError('invalid_navigation_route', stage='step')
         if self.phase >= self.reach:
@@ -277,36 +286,32 @@ class Qfly:
                 raise MoveError('invalid_navigation_route', stage='hold')
             self.elapsed = elapsed
             return False
-        dt = elapsed - self.elapsed
-        low = max(self.phase, elapsed - JITTER)
-        high = min(self.phase + dt + JITTER, elapsed + JITTER)
-        if guide_transition:
-            # P2850–54: the next cue resumes the animation one physics
-            # tick ahead of the pose sender. Never add to elapsed credit.
-            high += POSE_INTERVAL
-        if low > high:
-            raise MoveError('invalid_navigation_route', stage='step')
+
+        # A client can run ahead of the pose sender or buffer a group of poses.
+        # Search the whole remaining path up to one reporting window ahead.
+        # Keep the closest segment, using time only to disambiguate loops/holds.
+        low = max(0., self.phase - JITTER)
+        high = min(self.reach, elapsed + MAX_GAP / 2, self.phase + self.max_stride + JITTER)
         start = max(0, bisect_right(self.keys, low, key=itemgetter(0)) - 1)
-        best = (math.inf, 0.)
+        best = (math.inf, math.inf, 0.)
         for j in range(start, len(self.keys) - 1):
             t, a = self.keys[j]
             u, b = self.keys[j+1]
             if t > high:
                 break
-            along, length, _ = _projection(a, b, xyz)
-            phase = t + (u-t) * along / length if length else high
-            phase = max(low, t, min(high, u, phase))
-            pose = tuple(x + (y-x) * (phase-t) / (u-t) for x, y in zip(a, b))
-            best = min(best, (math.dist(xyz, pose), phase))
-        error, phase = best
-        if error > ARRIVAL_RADIUS:
+            along, length, error = _projection(a, b, xyz)
+            phase = (t + (u-t)*max(0., min(1., along/length)) if length
+                     else max(t, min(u, elapsed)))
+            if low <= phase <= high and error <= END_NAV_DIST:
+                best = min(best, (max(0., error - ARRIVAL_RADIUS), abs(phase-elapsed), phase))
+        error, _, phase = best
+        if not math.isfinite(error):
             raise MoveError('invalid_navigation_route', stage='curve', elapsed_ms=round(elapsed*1000))
-        self.phase, self.elapsed = phase, elapsed
+        self.phase, self.elapsed = max(self.phase, phase), elapsed
         if elapsed >= self.reach - JITTER and self.near_end(xyz):
             self.phase = self.reach
+        # A near-terminal hold or the takeoff alone is never mid-route evidence.
         a, b = self.keys[0][1], self.keys[-1][1]
-        # On short or vertical edges the arc can be higher than its whole
-        # chord. Require a real mid-clip sample away from both endpoints.
         margin = min(ARRIVAL_RADIUS, math.dist(a, b) / 4)
         return (.15 * self.reach < phase < .85 * self.reach
                 and min(math.dist(a, xyz), math.dist(b, xyz)) > margin)
@@ -331,7 +336,6 @@ class NavigationFlight:
     motion: Qfly | None = None
     closed: bool = False
     guide: object | None = None
-    guide_transition_used: bool = False
 
     @property
     def start(self):
@@ -414,7 +418,7 @@ class NavigationFlight:
                 self.started = now
             self.path = path
             self.announced = True
-            player.travel.landing = None
+            player.travel.interrupt('navigation')
         return payload
 
     def starts_at(self, actor, xyz, limits):
@@ -435,7 +439,7 @@ class NavigationFlight:
 
     def cancel(self, player):
         self.closed = True
-        if self.goal:
+        if self.goal and getattr(player, 'roof', None) is self:
             player.roof = None
         elif player.air.scripted is self:
             if self.motion and self.motion.grounded is not None:
@@ -448,8 +452,9 @@ class NavigationFlight:
             if self.motion:
                 raise MoveError('invalid_navigation_route', stage='expired_or_blocked')
             return False
-        if self.announced and not self.goal and blocked_segment(
-                player, self.last or self.path.origin, xyz, flight=self):
+        if (self.announced or self.goal) and blocked_segment(
+                player, self.last or player.actor.body.position, xyz,
+                flight=self if self.path else None):
             self.cancel(player)
             raise MoveError('active_airwall', stage='step')
         if self.motion:
@@ -457,15 +462,7 @@ class NavigationFlight:
                 player.travel.limits.destination(xyz, yaw)
                 if not 0 <= speed <= player.travel.limits.max_speed:
                     raise MoveError('speed_range')
-                transition = False
-                if self.guide and self.guide.section and not self.guide_transition_used:
-                    progress = getattr(player, 'guide_progress', None)
-                    following = self.guide.section, self.path.edge.nav + 1
-                    transition = bool(progress and progress.epoch == player.view.epoch
-                                      and progress.active == following)
-                    self.guide_transition_used = transition
-                self.passed |= self.motion.check(xyz, now - self.started,
-                                                 guide_transition=transition)
+                self.passed |= self.motion.check(xyz, now - self.started)
             except MoveError:
                 self.cancel(player)
                 raise
@@ -531,7 +528,7 @@ class NavigationFlight:
                 and type(change) in (int, bool) and change == 1
                 and type(pos) is list and position(tuple(pos))
                 and self.reached(player.session.app.world.tw, pos, player.travel.limits, now)
-                and (self.goal or not blocked_segment(player, self.last, self.ground, flight=self))
+                and not blocked_segment(player, self.last, self.ground, flight=self if self.path else None)
                 and not blocked_segment(player, self.anchor, self.ground))
 
 
@@ -766,7 +763,7 @@ class LandingDescent:
 
 async def local_locked(world, player, start, args, now, *, flight=None):
     air = player.air
-    jump = getattr(player, 'roof', None) or air.scripted
+    jump = navigation(player)
     if start:
         if jump:
             jump.cancel(player)
@@ -822,8 +819,6 @@ async def local_locked(world, player, start, args, now, *, flight=None):
     player.travel.relocation = None
     air.on_land = True
     if jump.goal:
-        if jump.ground != jump.goal.air_end:
-            player.travel.deck_end = jump.goal, now
         await jump.goal.complete(world, player)
     else:
         if jump.motion:

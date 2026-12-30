@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
+from hjyy.gateway import session as gateway_session
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import coach, qinggong, runtime, story_navigation, xianyu_roof
 from tests.e2e.world_case import WorldCase
@@ -100,7 +101,7 @@ class Navigation(Loopback):
         self.elapsed = 0.
         base = time.monotonic() + 1.
         clock = SimpleNamespace(monotonic=lambda: base + self.elapsed, time=time.time)
-        for module in (player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
+        for module in (gateway_session, player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
             self.enterContext(patch.object(module, 'time', clock))
 
     async def pose(self, point):
@@ -203,6 +204,11 @@ class Navigation(Loopback):
         self.peer, role = await self.new_peer(0, school=4)
         # P947–948 request payload omitted. Use P953 as the 0.30 m correction.
         await self.arrive(self.peer, role, 7, (-980.7642822, -3.7262223, 311.2268372))
+        # JL2 advances about 1.8 m per 240 ms (move_speed[1].crash).
+        # Ask the server for the corresponding run mode before replay.
+        await self.peer.call('rpc_run_set_mode_manually', 1)
+        await self.peer.wait_for(lambda: self.peer.props['move_data']['speed']
+                                 == self.tw.get('move_speed', 1)['crash'], desc='fast run')
         await self.stop_loop()
         self.gameplay_clock()
         origin = role.actor.body.position
@@ -295,8 +301,8 @@ class Navigation(Loopback):
         await self.barrier()
         self.assertIsNotNone(role.air.scripted)
         deadline = role.air.scripted.started + 5
-        clock = SimpleNamespace(monotonic=lambda: deadline)
-        with patch.object(story_navigation, 'time', clock):
+        clock = SimpleNamespace(monotonic=lambda: deadline, time=time.time)
+        with patch.object(story_navigation, 'time', clock), patch.object(gateway_session, 'time', clock):
             await self.stop_move(target)
         self.assertEqual(role.actor.body.position, anchor)
         self.assertFalse(self.peer.transforms)

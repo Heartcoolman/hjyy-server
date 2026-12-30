@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.entities import player_avatar
+from hjyy.gateway import session as gateway_session
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import dungeon, qinggong, runtime, story_navigation, world_traps, xianyu_roof
 from hjyy.services.tw_contracts import sync_event
@@ -67,7 +68,7 @@ class RoofCrossings(OfflineTest):
                                      time=lambda: wall + self.ms / 1000)
         # Advance only the server's gameplay clocks. Every client input crosses
         # TCP, including the arrival pose. Never assign a position or trap.
-        for module in (runtime, dungeon, qinggong, story_navigation, xianyu_roof,
+        for module in (gateway_session, runtime, dungeon, qinggong, story_navigation, xianyu_roof,
                        player_avatar, world_traps):
             if hasattr(module, 'time'):
                 self.enterContext(patch.object(module, 'time', self.clock))

@@ -34,7 +34,8 @@ class GuideJump:
     def current(self, player):
         tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
         item = tasks.get(self.task, {})
-        return item.get('No') == self.number and item.get('state') == chapter.DOING
+        return (tasks.get(chapter.CURRENT) == self.task and item.get('No') == self.number
+                and item.get('state') == chapter.DOING)
 
     def skill_ready(self, player):
         from .p10_scene import root
@@ -59,10 +60,13 @@ class GuideLanding:
     started: float
     stop: tuple | None = None
     contact: float | None = None
+    consumed: bool = False
 
     def current(self, player, now):
         from .movement import _model
-        return (0 <= now - self.started < ARRIVAL_TIMEOUT and self.jump.path.valid(player)
+        return (not self.consumed and 0 <= now - self.started < ARRIVAL_TIMEOUT
+                and self.jump.path is not None and self.jump.path.valid(player)
+                and self.jump.motion is not None and self.jump.guide is not None
                 and self.jump.motion.model == _model(player.session.app.world.tw, player.actor.body)
                 and self.jump.guide.current(player) and not player.air.active
                 and not player.air.playback and not player.travel.relocation)
@@ -80,8 +84,6 @@ class GuideLanding:
         return True
 
     def covers(self, player, xyz, now, available):
-        from .movement import _resources, _support_delta
-
         body, travel = player.actor.body, player.travel
         cast = self.cast
         if (not self.stop or self.contact is None or not player.air.on_land
@@ -105,19 +107,18 @@ class GuideLanding:
                     or not point[1] > prior[0][1] > body.position[1]
                     or math.dist(point[::2], body.position[::2]) > ARRIVAL_RADIUS):
                 return False
-        # A floor comes from the current task, never from STOP. Restrict
-        # the landing to the same jump corridor and check loaded collision.
+        # The active task supplies the floor even when no physics tiles
+        # are available. Consume only a matched, checked terminal sample.
         row = player.session.app.world.tw.get('tasks', self.jump.guide.number)
         route = self.jump.path
         if (row.get('special_monsters_world') != body.spaceno
                 or not xianyu_roof.corridor(route.origin, route.dest, xyz, ARRIVAL_RADIUS)[0]
                 or not any(position(pos) and math.dist(pos[::2], route.dest[::2]) <= travel.limits.burst
-                           and abs(pos[1]-xyz[1]) <= _support_delta()
+                           and abs(pos[1]-xyz[1]) <= ARRIVAL_RADIUS
                            for group in row.get('special_monsters_pos', ()) for pos in group)):
             return False
-        support = _resources().query(body.spaceno, xyz, xyz)
-        return support.status == 'unavailable' or bool(
-            support.path and abs(support.height-xyz[1]) <= _support_delta())
+        self.consumed = True
+        return True
 
 
 def _completed_steps(tw, bag):
@@ -159,10 +160,11 @@ def _guide_jump(world, player, current, now):
             continue
         number = row.get('related_task_id')
         tasks = root(player, chapter.TASKS)
-        tid = next((k for k, item in tasks.items() if isinstance(item, dict)
-                    and item.get('No') == number and item.get('state') == chapter.DOING), None)
+        tid = tasks.get(chapter.CURRENT)
+        item = tasks.get(tid, {})
         task = tw.rows['tasks'].get(number, {})
-        if not tid or task.get('parallel_universes') != body.spaceno:
+        if (not tid or item.get('No') != number or item.get('state') != chapter.DOING
+                or task.get('parallel_universes') != body.spaceno):
             continue
         # The guide starts on the preceding chapter's arrival platform.
         for origin in _platforms(tw, number, body.spaceno):
@@ -294,8 +296,8 @@ class Flight(xianyu_roof.NavigationFlight):
     def epoch(self, value):
         self.goal = replace(self.goal, epoch=value)
 
-    def arm(self, player, data):
-        result = super().arm(player, data, now=time.monotonic())
+    def arm(self, player, data, *, now=None):
+        result = super().arm(player, data, now=time.monotonic() if now is None else now)
         if self.resuming:
             if not result:
                 self.cancel(player)
@@ -372,65 +374,12 @@ def _trace(player, number, action, **fields):
 
 
 def deck_catchup(player, xyz, elapsed):
-    """First post-story pose after an untargeted destination skill.
-
-    Pure P6238–6251, P6362: a story pause can exceed the entire clip.
-    Only the next unsampled segment of its original translation may finish.
-    """
-    from .dungeon_cues import timeline
-    from .movement import _model, _translation
-
-    world = player.session.app.world
-    epoch, tid, origin, yaw, *issued = player.travel.banquet_dash
-    ended = player.combat.last_ended
-    if (player.view.epoch != epoch or not ended or (ended[0], ended[3]) != (epoch, tid)
-            or player.combat.cast or player.roof or player.air.active or not player.air.on_land):
-        return False
-    player.travel.banquet_dash = None
-    key = _current(world, player)
-    if not key or not any(e.dest[1] > world.tw.get('tasks', key[1])['target_position'][1]
-                          for e in task_edges(world.tw, key[1])[0]):
-        return False
-    body = player.actor.body
-    row = world.tw.rows['skill'].get(f'{ended[2]}_1')
-    if not row or row.get('school') != body.school or row.get('attack_move_control') != 1:
-        return False
-    model = _model(world.tw, body)
-    if issued and issued != [model]:
-        return False
-    # Old four-field receipts did not record a model. Use only a distance
-    # common to every school model when that historical body is unavailable.
-    models = (model,) if model else world.tw.get('school_show', body.school)['model_id_2']
-    reach = row.get('attack_distance_horizontal', 0.)
-    for model in models:
-        clip = timeline(row.get('skill_id') or row['id'], model, motion=True)
-        if not clip:
-            return False
-        reach = min(reach, _translation(clip)[2])
-    old = body.position
-    dx, dy, dz = (b - a for a, b in zip(origin, xyz))
-    sx, sz = math.sin(yaw), math.cos(yaw)
-    ox, oz = old[0] - origin[0], old[2] - origin[2]
-    prior = ox * sx + oz * sz
-    return (0 < prior < dx * sx + dz * sz <= reach
-            and abs(ox * sz - oz * sx) <= ARRIVAL_RADIUS
-            and math.hypot(dx * sz - dz * sx, dy) <= ARRIVAL_RADIUS
-            and abs(old[1] - xyz[1]) <= ARRIVAL_RADIUS
-            and math.dist(old, xyz) <= world.tw.get('move_speed', 1)['run'] * elapsed)
+    """Compatibility for older Travel callers. No task grants skill distance."""
+    return False
 
 
 def deck_height(player, xyz, now):
-    # TW SyncMainPlayer.stop_local_move:51. P6504–6511: one late frame
-    # at -15.4837 follows qfly's -15.468, before finish_task_position.
-    # Preserve the validated tasks[50608] deck Y only for that frame.
-    # Horizontal motion, facing and speed still pass Travel.check.
-    flight, landed = player.travel.deck_end
-    player.travel.deck_end = None
-    limits = player.travel.limits
-    if (0 <= now - landed <= limits.burst / limits.max_speed
-            and player.actor.body.position == flight.ground and not player.air.active
-            and player.view.epoch == flight.epoch and math.dist(xyz, flight.air_end) <= ARRIVAL_RADIUS):
-        return xyz[0], flight.ground[1], xyz[2]
+    """Older pose handlers may still call this. Never override a reported Y."""
     return xyz
 
 
@@ -461,7 +410,9 @@ async def local_move(session, name, args):
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME':
             return
-        now = time.monotonic()
+        now = getattr(session, 'frame_received_at', None)
+        if now is None:
+            now = time.monotonic()
         body = player.actor.body
         if player.air.mode(player, now) in (Motion.CUTSCENE, Motion.FREE_JUMP):
             return
@@ -523,3 +474,8 @@ async def local_move(session, name, args):
                 return await xianyu_roof.local_locked(world, player, True, args, now)
             return await xianyu_roof.local_locked(world, player, True, args, now, flight=flight)
         await xianyu_roof.local_locked(world, player, False, args, now)
+        # The owner accepts corrections again after SyncMainPlayer:51–69 STOP.
+        from hjyy.entities import player_avatar
+        flush = getattr(player_avatar, 'flush_pending_correction', None)
+        if flush:
+            await flush(player, now)
