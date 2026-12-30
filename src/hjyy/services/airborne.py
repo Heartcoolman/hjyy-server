@@ -209,6 +209,7 @@ class Airborne:
     _free_fall: bool = False
     _run_start: float | None = None
     _run_fall: bool = False
+    _run_contact: tuple | None = None
     scripted: xianyu_roof.ScriptedJump | None = None
     descent: xianyu_roof.LandingDescent | None = None
     qfly_landing: xianyu_roof.QflyLanding | None = None
@@ -255,14 +256,18 @@ class Airborne:
         body = player.actor.body
         self.playback = Playback(number, callback, player.view.epoch, now + MOVIE_TIMEOUT, flow,
                                  player.travel.sequence, body.position, body.body_type)
-        self._leave_navigation(player)
+        # P12007–16: a cutscene interrupts the trip at the preceding
+        # endpoint. Keep its receipt, never a live flight or descent.
+        self._leave_navigation(player, keep_landing=True)
         self._free_fall = False
         player.actor.stop_run(now, landing=True)
 
-    def _leave_navigation(self, player):
+    def _leave_navigation(self, player, *, keep_landing=False):
         if flight := xianyu_roof.navigation(player):
             flight.cancel(player)
-        self.qfly_landing = self.descent = self._level_since = None
+        if not keep_landing:
+            self.qfly_landing = None
+        self.descent = self._level_since = None
         if getattr(player, 'roof', None) or getattr(player, 'roof_retry', None):
             player.roof = player.roof_retry = None
 
@@ -313,6 +318,17 @@ class Airborne:
                 and self._run_start <= now < self.deadline and self._off_ground
                 and self._flight.position[1] < self._ground.position[1] - STABLE_HEIGHT)
 
+    def can_resume_run(self, player, now):
+        # P7939–7989: the landing platform is above the original takeoff.
+        # A LAND cue and level travel after contact can precede the first
+        # measurable drop. Do not promote that platform to a rollback pose.
+        return self.running_down(player, now) or (
+            self.active and self._stage is not None and self._ended and self._land_cue
+            and self._off_ground and self.on_land and self._stable and self._lifted
+            and self._run_contact is not None and player.actor.body is self._flight
+            and self._stage.start <= now < self.deadline and not player.pending
+            and math.dist(self._run_contact[::2], self._flight.position[::2]) > ARRIVAL_RADIUS)
+
     def run_phase(self, now, *, falling):
         # TW StateJump.enter:96, __cue_jump_fall:504, __cue_jump_land:520.
         # Android 2040 P3997–4096 crosses several eaves in one descent.
@@ -320,6 +336,11 @@ class Airborne:
         if self._run_start is None:
             self._run_start = now
         if not falling:
+            if self._stage:
+                # RUN is free. Keep the existing balances, ceiling and deadline.
+                self._stage.falling = True
+                self._stage.descent_y = self._flight.position[1]
+            self._run_contact = None
             self._ended = self._land_cue = self._stable = False
             self._downhill_steps = 0
         self._run_fall = falling
@@ -369,6 +390,7 @@ class Airborne:
         self._drop_return = self._land_cue = False
         self._off_ground = not self.on_land
         self._run_start, self._run_fall = None, False
+        self._run_contact = None
         self._peak = self._flight.position[1]
         self._takeoff = now, self._peak
         self._free_fall = True
@@ -593,9 +615,12 @@ class Airborne:
             self.descent = None
         if not on_land:
             self._off_ground |= self.active
+            self._run_contact = None
             self._contact_pos = None
             self._touched_down = self._contact_step = False
         elif self.active:
+            if self._run_contact is None:
+                self._run_contact = self._flight.position
             self._mark_contact()
         return self.active and on_land and self._settle(player, now)
 

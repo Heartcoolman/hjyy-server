@@ -260,7 +260,7 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
         return _reject(player, actions.JUMP, 'expired_flight')
     # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
     # A transient contact can restart RUN before the first stable ground.
-    downhill = (not old and code == (RUN | START) and air.running_down(player, tick))
+    downhill = (not old and code == (RUN | START) and air.can_resume_run(player, tick))
     relaunch = bool(not old and code & START and (air.on_land or code & STAGE == 1)
                     and air.can_relaunch(player, tick))
     if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):

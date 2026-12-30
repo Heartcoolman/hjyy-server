@@ -70,3 +70,15 @@
 - task_navigate.py:178、state_navigating.py:1389、1440、sync_main_player.py:42、51、69 给出飞跃选择、起止和旁观消息。羡鱼港导航点 50 的最后地面采样离起点 2.148 米，旧半径 2 米。仅自动飞跃起点加现有 0.5 米抵达容差。
 - 万劫山庄 2050、2060、2070 的 navipoint[223].qinggong_coordinate 等于 quest[1].trap_id 对应机关 1 的位置。R6 首次停报在 5.608 秒，超过普通 4 秒动作窗口。仅该路线按路程除以最大速度补足时间，仍校验当前副本、有效机关、动画、目标、中段和结束采样。上述容差与时限属本地策略。
 - 2040、2050 的 TCP 回放沿用 R6 已接收起飞帧。旧日志未保存越限坐标，中段按两端插值，终点取导航表。切图前后 7 次抵达坐标拒绝均在 0.13 秒内收到有效抵达，保留验证。
+
+## 双安卓动作回放（63.1.1.79，server-only draft）
+
+- 证据为 route1-android-20261231 的主服和纯净服 protocol、world。位置包未记录施法目标和 STOP 原参，回放用同次怪物位置、已核对的动画和终点重建，不能视为复测。
+- SkillHelper.check_dest_pos:421–495、StateSkill:161–208、skill_cues.trans 及 skill.attack_move_control/skill_dest_pos 区分锁定终点和动画平移。主 P14676、15405 击杀后仍有后撤。纯 W2491、P6127–6143 的锁定突进直到下一招才报位置。结束时冻结剩余额度，清选中不改变原施法锁。
+- 主 P12541–12575 没有击杀。tw_ground_motion_skill 的 420_1003 在 0.700–0.833 秒前进 8.002 米，2.866–3.033 秒原路返回。无锁定时仅识别本地动画采样，不发布突进或增加位移。
+- JumpService.skill_cost_handler、jump_cost、MOTION_DATA 和 SkillHelper._try_chang_send_interval:399 支持已付费翻滚的合帧。P6525–6529 走完 10 米，P8754、9059 侧向偏差 0.579、0.571 米，P10212 首帧仅 0.0585 米。
+- SyncMainPlayer.on_sync_server_position:21 和 start/stop_local_move:42–67 对应 P15421–15427 的本地控制切换。延迟重发、坡度容差、极端下坠上限和采样窗口均为本服防护策略，未修改响应格式。
+- Physics.init_gravity:260、jump_change_land_state 和 P6553–6580 区分下落和抬升。江南 P6860 锚点 Y 为 −228.200，P6987 水平约 1.318 米、累计上升 1.693 米。
+- StateNavigating.__fly_anim:1389 与 _use_fly_navigate:1642 使用模型 graph、flag、qfly、dest。P11957 等四次发的是上一条边已确认的终点，仍须匹配同实例已到达的有向边和对应动画。
+- StateJump._report_state:260、__cue_jump_land:520 与 P7939–8011 显示 LAND 后接触平台再 RUN。沿用原回退点和期限。纯 P6705–6709 的重复 STOP 姿态仅丢弃，不写高度。
+- Combat.begin 读取 skill_dmg，battle_hits._point 读取 hit_points、buffs 和 skill_cues，formula_player/monster 读取 battle_params。P764、775、纯 P571 仅有整段耗时，函数级归因以独立进程跟踪为限。
