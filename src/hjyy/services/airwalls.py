@@ -35,7 +35,7 @@ def _index():
 
 @lru_cache(maxsize=512)
 def scene(number):
-    """Frozen rows by serial_id, including dormant event gates."""
+    """Shared geometry by serial_id. Instances own activation, including dormant gates."""
     from .tables import _freeze, unique
 
     data = _index().get(number)
@@ -52,12 +52,17 @@ def ordinary(row):
             and row.get('collision_type') is None)
 
 
+def loaded(rows):
+    """Preloaded serials and their geometry, before instance events take over."""
+    return ((serial, row) for serial, row in rows.items() if row.get('is_loaded'))
+
+
 @lru_cache(maxsize=512)
 def initial(number):
     # WorldManager:1777–1794 filters race_road by the active boat lane.
     # No lane is authoritative in normal player movement.
-    return tuple(row for row in scene(number).values()
-                 if row.get('is_loaded') and not row.get('race_road') and ordinary(row))
+    return tuple(row for _, row in loaded(scene(number))
+                 if not row.get('race_road') and ordinary(row))
 
 
 @dataclass(frozen=True, slots=True)

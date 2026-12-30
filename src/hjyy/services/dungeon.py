@@ -1173,7 +1173,7 @@ class DungeonManager:
         inst.member_guids[pid] = player.actor.guid
         await inst.flow.send_snapshot_locked(self.world, inst, player)
         await self._restore_rolls_locked(inst, player)
-        # NOTE: never call visits.landed here; client position packet confirms arrival.
+        # Visits owns confirmation, including unchanged same-map transfers.
 
     async def exit_player(self, session, *, reason='dungeon_exit', leave_team=False):
         world = self.world
@@ -1300,9 +1300,7 @@ class DungeonManager:
             # Clear arrival guard only via a fresh transfer (sets new arrival_deadline).
             await world.visits.story_transfer(player, target_scene, target_xyz, target_yaw, reason)
         else:
-            if player.pending:
-                player.arrival_deadline = 0.0
-                player.return_unconfirmed = False
+            world.visits.cancel_arrival(player)
             await world.transform_locked(player, target_xyz, target_yaw, source=reason)
 
     def _schedule_maintenance(self, inst):
@@ -2347,12 +2345,12 @@ class DungeonManager:
                                             target=b'', edit=restore)
         player.combat.dead = False
         stamp = time.monotonic()
+        world.visits.cancel_arrival(player)
+        player.air.cancel(player, stamp)
         actor.body.position, actor.body.yaw = tuple(float(v) for v in xyz), float(yaw)
         actor.stop_run(stamp, landing=True)
         if player.travel:
             player.travel.relocate(stamp)
-        player.arrival_deadline = 0.0
-        player.return_unconfirmed = False
         actor.sync(sync_event('Revive'), dict(pos=list(xyz), yaw=float(yaw)))
         async with movement_delivery(player.session):
             await world.flush_owner(player)
