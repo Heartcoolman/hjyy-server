@@ -251,7 +251,7 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         self.assertIs(p.air._stage, stage)
         self.move(1.91, (x+3, y+1, z))
         before = p.travel.updated, p.travel.remaining, stage.spent_xz, stage.spent_y
-        for bad in ((x+4, y+1, z), (x+3, y+12, z), (x+3, y-10, z)):
+        for bad in ((x+5, y+1, z), (x+3, y+12, z), (x+3, y-10, z)):
             with self.assertRaises(movement.MoveError):
                 self.move(1.911, bad)
         self.assertEqual(before, (p.travel.updated, p.travel.remaining, stage.spent_xz, stage.spent_y))
@@ -516,44 +516,37 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         p.state['mounts_data'].update(dress_mount=87, has_mounts={87:-1}, dress_mounts={1:87})
         self.home.position = terrain.P7179
 
-    def test_unavailable_geometry_and_invalid_mounts_never_authorize_lift(self):
+    def test_ground_adjustments_never_authorize_flight_or_expired_mounts(self):
         self.ride()
-        t = self.p.travel
-        with patch.object(movement._resources(), 'query', return_value=ground_motion.UNAVAILABLE):
+        with patch.object(ground_motion.shared(), 'query', side_effect=AssertionError):
             self.move(1., terrain.P7182)
-            x, y, z = origin = self.home.position
-            for pos in ((x, y+.05, z), (x, y+1., z), terrain.forward(1., -226.3574)):
-                with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
-                    self.move(1.2, pos)
-                self.assertEqual(self.home.position, origin)
+            x, y, z = self.home.position
+            self.move(1.2, (x, y+.05, z))
+            before = self.home.position
+            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+                self.move(1.2, (x, y+1., z))
+            self.assertEqual(self.home.position, before)
+            self.move(1.3, terrain.forward(1., -226.3574))
             self.p.state['mount']['is_flying'] = True
             with self.assertRaisesRegex(movement.MoveError, 'flight_limit'):
-                self.move(1.2, origin)
+                self.move(1.4, before)
             self.p.state['mounts_data']['has_mounts'][87] = 1
             with self.assertRaisesRegex(movement.MoveError, 'invalid_mount'):
-                self.move(1.2, origin)
+                self.move(1.4, before)
 
-    def test_mounted_small_steps_and_bridge_deck_cannot_leave_the_lower_sheet(self):
+    def test_small_steps_share_one_vertical_anchor_across_mount_changes(self):
         self.ride()
         t = self.p.travel
-        g = ground_motion
         x, y, z = self.home.position
-        body = g.Body('', '', g.STATIC, (), (), True)
-        # Two abstract overlapping walkable sheets. Neither ends on the move.
-        faces = [g.Face(body, ((x-1,h,z-1), (x-1,h,z+3), (x+4,h,z-1)))
-                 for h in (y, y+.5)]
-
-        def query(scene, old, new, *, steps=False):
-            return g.trace(faces, old, new, .7, .1)
-
-        with patch.object(movement._resources(), 'query', side_effect=query):
-            self.move(1., (x+.2, y+.05, z))
-            self.move(1.1, (x+.4, y+.09, z))
-            accepted = self.home.position, t.updated, t.remaining
-            for q in ((x+.6, y+.14, z), (x+1., y+.5, z)):
-                with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
-                    self.move(1.3, q)
-                self.assertEqual(accepted, (self.home.position, t.updated, t.remaining))
+        for i, rise in enumerate((.05, .09, .14, .5)):
+            self.move(1.+i*.1, (x+.2*(i+1), y+rise, z))
+        t.mount_changed(self.p, True)
+        accepted = self.home.position, t.updated, t.remaining
+        # Each chord fits, but not the cumulative rise from the ground anchor.
+        for q in ((x+.8, y+1.39, z), (x+1., y+2., z)):
+            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+                self.move(1.4, q)
+            self.assertEqual(accepted, (self.home.position, t.updated, t.remaining))
 
     @unittest.skipUnless(terrain._has_archive(), 'requires local TW archive')
     def test_shoreline_rock_heightfield_and_overlapping_step(self):
@@ -561,7 +554,7 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         # radial bearings are reconstructed fits to the archived surface
         # and logged dy, not captured XZ. Unsampled turns are separate runs.
         self.ride()
-        engine = movement._resources()
+        engine = ground_motion.shared()
         end = (189.678558,-222.944473,574.802917)
         self.assertTrue(engine.prepare(5, terrain.P7179, end))
         p = self.p
@@ -570,8 +563,10 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         self.move(1., terrain.P7182)
         p.state['jump']['InWater'] = 0
         x, y, z = terrain.P7182
-        for lift in (.05, .1, 1., 14.):
-            with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
+        for lift in (.05, .1):
+            self.move(1.1, (x,y+lift,z))
+        for lift in (1., 14.):
+            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
                 self.move(1.1, (x,y+lift,z))
         for time, q in ((1.200747, terrain.forward(1., -226.3574)),
                         (1.406079, terrain.P7190), (1.607241, terrain.P7192)):
@@ -618,9 +613,13 @@ class Motion(unittest.IsolatedAsyncioTestCase):
             self.move(1.6, (x+2, y+2.5, z))
         with self.assertRaises(movement.MoveError):
             self.move(3., (x+2, y+2.5, z))
+        # The frame arrived before expiry, although dispatch waited for the lock.
+        p.travel.check(p.actor.body.position, p.actor.body.position, 0., 0., p.air.deadline,
+                       received_at=1.65, player=p)
+        self.assertEqual(p.travel.updated, 1.65)
         with self.assertRaises(movement.MoveError):
             p.travel.check(p.actor.body.position, origin, 0., 0., p.air.deadline,
-                           received_at=1.65, player=p)
+                           received_at=p.air.deadline, player=p)
         self.assertTrue(await p.air.tick(p, p.air.deadline))
         self.assertEqual(self.home.position, origin)
 

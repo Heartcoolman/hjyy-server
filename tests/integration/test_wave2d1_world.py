@@ -10,6 +10,7 @@ from hjyy.services import b3_scene_interact as scene, day_play, dyeing, mall
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from tests.integration import test_dungeon_coop as coop
 from tests.integration.lv129_support import Loopback
+from tests.integration import test_engine_e2_combat as live
 
 
 class World(Loopback):
@@ -29,7 +30,10 @@ class World(Loopback):
     async def walk(self, client, player, point):
         # Real PositionInfo from the authored map entrance. Do not assign a
         # pose, create an AOI member or modify the travel clock in the fixture.
-        speed = self.tw.get('move_speed', 1)['crash']
+        if not client.props['move_data']['run_mode']:
+            await client.call('rpc_run_set_mode', 1)
+            await client.wait_for(lambda: client.props['move_data']['run_mode'] == 1)
+        speed = client.props['move_data']['speed']
         start = player.actor.body.position
         length = math.dist(start, point)
         steps = math.ceil(length / (player.travel.limits.burst / 2))
@@ -74,8 +78,11 @@ class World(Loopback):
         catch = 'rpc_interactcom_try_catch'
         # Spend actual stamina before any reservation. The second player
         # cannot finish eight answers within the remaining JP time budget.
+        roll = self.tw.get('jump_cost', f'{peer.actor.body.school}_roll_1')['id']
         for _ in range(3):
+            await live.Realtime.cast(self, other, peer, roll)
             await self.rpc(other, 'rpc_server_jump_cost_by_roll', back='rpc_client_jump_on_syn_info')
+            await live.Realtime.end(self, other, peer, roll)
         budget = other.props['jump']['JP'] * row['qili_rate']
         self.assertLess(budget, (row['take_times_right']-1) * row['question_refresh_times'])
         self.assertNotEqual((await self.rpc(other, catch, wire, back=catch+'_back'))[0], 0)

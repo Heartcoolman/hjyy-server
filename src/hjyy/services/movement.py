@@ -280,13 +280,6 @@ def _support_delta():
 
 
 @cache
-def _resources():
-    """Legacy non-player callers only. Never load collision for Travel."""
-    from .ground_motion import GroundMotion
-    return GroundMotion()
-
-
-@cache
 def _prime_motion():
     from . import airborne, cutscene_motion, dungeon_cues, ground_motion
     airwalls._index()
@@ -343,6 +336,8 @@ class _Action:
     heading: float | None
     kind: str
     paid: bool
+    rise: float = 0.
+    buffered: float = 0.
     used: float = 0.
     ended_at: float | None = None
     frozen: float | None = None
@@ -475,11 +470,11 @@ class _Action:
         if self.frozen is not None:
             return self.frozen
         # TW MOTION_DATA reaches the endpoint far before event 105.
-        # SERVER_DRAFT_POLICY: allow one coalesced burst, never the entire
-        # translation on the first physics tick.
+        # SERVER_DRAFT_POLICY: admit one coalesced sender interval
+        # only with a preceding sampled pose in this scene.
         window = self.window(limits)
         burst = min(limits.burst, self.distance / 2)
-        return min(self.distance, burst + self.distance * (now - self.start) / window)
+        return min(self.distance, burst + self.distance * (now - self.start + self.buffered) / window)
 
     def window(self, limits):
         # The longest measured dodge translation in MOTION_DATA is 266 ms.
@@ -505,7 +500,7 @@ class _Action:
                         or math.cos(yaw - self.heading) <= 0):
                     return False
             # A stationary report is not a translation keyframe.
-            span = elapsed if self.used else now - self.start
+            span = elapsed if self.used else now - self.start + self.buffered
             return (self.used + length <= cap + 1e-4
                     and length <= limits.burst + self.distance * span / self.window(limits) + 1e-4)
         sx, sz = math.sin(self.heading), math.cos(self.heading)
@@ -563,6 +558,7 @@ class _Action:
                   and math.cos(self.heading - self.back_heading) > 0):
                 self.heading = self.back_heading
         if self.kind == 'roll':
+            self.buffered = 0.
             self.used = min(self.distance, self.used + math.hypot(dx, dz))
         elif dx * math.sin(self.heading) + dz * math.cos(self.heading) > 0:
             self.used += math.hypot(dx, dz)
@@ -643,11 +639,6 @@ class Travel:
     guide_stop: tuple | None = None
     air_skill: _AirSkill | None = None
     guide_landing: object | None = None
-
-    @property
-    def deck_end(self):
-        # Older player_avatar reads this until the navigation change lands.
-        return None
 
     @property
     def roll(self):
@@ -978,7 +969,9 @@ class Travel:
                 stride = issue('stride', root['end'][1], cast.yaw)
                 stride.deadline, stride.until = deadline, min(deadline, stride.until)
                 stride.last, stride.selected = cast, player.combat.target
-                stride.local = local if self.in_local_move(start) else None
+                # The timeout limits correction deferral only. A long chain
+                # still needs its original START, matching STOP and cast deadline.
+                stride.local = local if local and local.started <= start else None
                 self._action = stride
             elif (not cast.target and ordinary and prior and prior.valid(player, start)
                   and prior.chain(player, model, start, cast, clip, jitter)):
@@ -1004,8 +997,17 @@ class Travel:
             return
         motion = issue('roll' if roll else 'skill', distance, heading)
         motion.adjusted = adjusted
+        if row.get('is_fly_skill'):
+            motion.rise = max((offset[1] for _, _, offset in clip['trans']), default=0.)
         if roll:
             motion.until = start + min(duration, 2 * jitter)
+            # P7539, P9109. SyncMainPlayer can resume after SkillBegin,
+            # with the first paid pose already at the end of MOTION_DATA.
+            # Bound the gap by the last verified sample. Never carry it
+            # across a relocation, earlier action grant, or an unsampled login.
+            if (self._last_pose == body.position and self._ground_anchor is not None
+                    and not self.relocation and not self._previous and not flight):
+                motion.buffered = min(motion.window(self.limits), max(0., start - self.updated))
         if cast.target:
             if not target or target.entity.wire_id != cast.target:
                 return
@@ -1054,6 +1056,9 @@ class Travel:
     def _freeze_action(self, motion, now):
         # No accrual after SkillEnd. A final buffered pose may still use
         # the amount already earned by the last valid frame of this cast.
+        # A pre-cast gap can explain only the first live sample. An early
+        # end without that sample cannot bank the gap for a later pose.
+        motion.buffered = 0.
         motion.frozen = motion.allowance(now, self.limits)
         motion.ended_at = now
         jitter = self.limits.burst / self.limits.max_speed
@@ -1262,7 +1267,7 @@ class Travel:
         return ()
 
     def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None,
-              vertical_return=0.0, player=None, has_position=True, received_at=None):
+              vertical_return=0.0, player=None, has_position=True, received_at=None, takeoff=False):
         sample = now if received_at is None else min(received_at, now)
         self.limits.destination(xyz, yaw)
         if player:
@@ -1277,6 +1282,8 @@ class Travel:
         riding = flying = False
         air = player.air if player else None
         airborne = bool(air and air.active)
+        guide = air.scripted if air else None
+        guided = bool(guide and guide.guide and guide.motion and guide.last == xyz)
         if player and arrival_yaw is None and not airborne:
             from .mounts import motion_limit
             from .p10_scene import root
@@ -1284,7 +1291,7 @@ class Travel:
             riding = mount.get('is_riding', False)
             flying = riding and mount.get('is_flying')
             limit = motion_limit(player, sample, xyz, mount=mount)
-            if limit is not None:
+            if limit is not None and (riding or not guided):
                 maximum = limit
         # Float32 on the wire. Reported speed never mints distance.
         if speed is None:
@@ -1309,9 +1316,7 @@ class Travel:
         axes = air.axis_credit(player, sample, maximum, burst) if airborne else None
         if axes:
             air.check_arc(xyz, sample, maximum, burst)
-        guide = air.scripted if player else None
-        guided = bool(guide and guide.guide and guide.motion and guide.last == xyz
-                      and distance <= available and not riding)
+        guided = guided and distance <= available and not riding
         if (self.guide_landing and player and has_position and not riding and arrival_yaw is None
                 and self.guide_landing.covers(player, xyz, sample, available)):
             guided = True
@@ -1335,12 +1340,26 @@ class Travel:
         run = math.dist(anchor[::2], xyz[::2])
         height = GROUND_CLEARANCE + GROUND_GRADE * run
         vertical = (abs(xyz[1]-anchor[1]) > height or abs(dy) > GROUND_CLEARANCE + GROUND_GRADE * distance)
-        if airborne:
+        if takeoff:
+            # NavigationFlight.starts_at has matched the authored directed
+            # edge. The private first pose can rise within one map burst.
+            vertical = abs(dy) > self.limits.burst
+        elif airborne:
             # Retain the paid stage and bounded descent checks separately
             # from the ordinary horizontal balance.
             vertical = abs(dy) > available
         elif flying or guided or arrival_yaw is not None:
             vertical = False
+        elif vertical and not riding and distance <= available:
+            # A checked, off-ground skill may rise only within the signed
+            # Y translation of its own skill_cues clip. It grants no XZ.
+            if (motion and motion.rise > 0 and not air.on_land and not motion.ended
+                    and 0 < xyz[1] - motion.origin[1] <= motion.rise + ARRIVAL_RADIUS):
+                vertical = False
+            elif (air and dy < 0 and (air.checked_fall(player, xyz, sample)
+                    or self.guide_landing and self.guide_landing.falling(player, xyz, sample))):
+                guided = True
+                vertical = False
         if vertical or distance > available and not authorized:
             returning = (airborne and distance == 0 and dy < 0
                          and -dy <= available + min(vertical_return, self.limits.burst))
@@ -1379,7 +1398,7 @@ class Travel:
             motion.debit(old, xyz, yaw, previous_yaw=player.actor.body.yaw)
         if distance and (not segments or segments[-1][0] is motion):
             self._previous = None
-        if has_position:
+        if has_position and not takeoff:
             if (airborne or flying or guided or arrival_yaw is not None or run >= self.limits.burst / 2
                     or vertical):
                 self._ground_anchor = xyz

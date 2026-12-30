@@ -586,7 +586,7 @@ class Contracts(unittest.TestCase):
             point = DECK[n][1]
             self.assertLess(abs(row['special_monsters_pos'][0][0][1]-point[1]), movement._support_delta())
             if not ground_motion._disabled():
-                engine = movement._resources()
+                engine = ground_motion.shared()
                 self.assertTrue(engine.prepare(row['special_monsters_world'], point, point))
                 support = engine.query(row['special_monsters_world'], point, point)
                 self.assertAlmostEqual(support.height, point[1], delta=.00001)
@@ -606,9 +606,9 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # into the air. Replay the resulting falls from those old anchors
         # separately. A server that did not send that correction must never
         # accept the same high frame as a new rise from its actual landing.
-        for source, floor, first, last in ((7040, 7123, 7128, 7143),
-                                           (18486, 18538, 18544, 18554),
-                                           (18554, 18573, 18578, 18604)):
+        for source, floor, first, last, invalid in ((7040, 7123, 7128, 7143, 7131),
+                                                    (18486, 18538, 18544, 18554, None),
+                                                    (18554, 18573, 18578, 18604, 18583)):
             with self.subTest(first=first):
                 self.setUp()
                 self.home.spaceno = 74
@@ -621,8 +621,15 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                 self.home.position = DECK[source][1]
                 for n, (stamp, point) in DECK.items():
                     if first <= n <= last and isinstance(point, tuple):
+                        # No matching jump or cast survived the old correction.
+                        # Once the fall exceeds the ground envelope it must stop.
+                        if n == invalid:
+                            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+                                self.move(stamp, point)
+                            break
                         self.move(stamp, point)
-                self.assertEqual(self.home.position, DECK[last][1])
+                else:
+                    self.assertEqual(self.home.position, DECK[last][1])
 
     def test_guide_landing_needs_matching_end_contact_floor_and_epoch(self):
         self.lesson(15248, (6973, *DECK[6973]))
@@ -801,10 +808,10 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         row = self.tw.get('skill', '420_1')
         p.combat.cast = Cast(row, None, 420, 1, p.view.epoch, b'', HARBOR[11666][0]+5, yaw=h.yaw)
         p.travel.begin_skill(self.tw, p, HARBOR[11666][0])
-        for n in range(11670, 11678):
+        for n in range(11670, 11677):
             self.move(*HARBOR[n])
         self.assertIsNone(p.travel.skill)
-        for n in (11678, 11681, 11682):
+        for n in (11677, 11678, 11681, 11682):
             with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
                 self.move(*HARBOR[n])
         self.setUp()

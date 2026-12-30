@@ -294,8 +294,6 @@ class Android(unittest.IsolatedAsyncioTestCase):
             p = self.p
             for n, when, point in frames:
                 with self.subTest(line=n):
-                    if not ground_motion._disabled():
-                        movement._resources().prepare(scene, self.home.position, point)
                     if frames is SHORE:
                         p.state['jump']['InWater'] = int(n < 17345 or 17352 < n < 17367)
                         if n == 17339:
@@ -303,25 +301,25 @@ class Android(unittest.IsolatedAsyncioTestCase):
                     self.move(when, point)
                     self.assertEqual(p.travel.correct_after, 0.)
 
-    def test_shore_without_ride_or_while_stationary_cannot_lift(self):
+    def test_shore_settling_and_remount_do_not_reset_vertical_anchor(self):
         self.ride(5, SHORE[0][2])
         x, y, z = self.home.position
         self.p.state['jump']['InWater'] = 1
-        with self.assertRaises(movement.MoveError):
-            self.move(1., SHORE[1][2])
+        self.move(1., SHORE[1][2])
         self.p.travel.mount_changed(self.p, True)
-        for point in ((x, y+.1, z), (x+.02, y+1, z)):
-            with self.assertRaises(movement.MoveError):
-                self.move(1., point)
+        self.move(1., (x, y+.1, z))
+        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+            self.move(1., (x+.02, y+1, z))
 
     def test_unavailable_geometry_cannot_accumulate_lift(self):
         self.ride(7, STRAIGHT[0][2])
         x, y, z = self.home.position
-        with patch.object(movement._resources(), 'query', return_value=ground_motion.UNAVAILABLE):
+        with patch.object(ground_motion.shared(), 'query', side_effect=AssertionError):
             self.move(1., (x+.2, y+.05, z))
             self.move(1.1, (x+.4, y+.09, z))
-            for point in ((x+.6, y+.14, z), (x+2., y+1.6, z)):
-                with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
+            self.move(1.2, (x+.6, y+.14, z))
+            for point in ((x+.6, y+1.4, z), (x+2., y+2.2, z)):
+                with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
                     self.move(1.3, point)
 
     def test_multi_step_cannot_cross_a_wall_or_enter_a_suspended_layer(self):
@@ -373,7 +371,7 @@ class Android(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(movement.MoveError, 'stale_airborne_position'):
                 self.move(when, (x, wrong, z))
         self.move(when, (x, y, z))
-        self.assertAlmostEqual(self.p.travel.remaining, 4-math.dist(FALL[-2][2], FALL[-1][2]))
+        self.assertAlmostEqual(self.p.travel.remaining, 4-math.dist(FALL[-2][2][::2], FALL[-1][2][::2]))
 
     def test_mounted_capacity_cannot_change_rate_or_bank_idle_time(self):
         self.ride(7, STRAIGHT[0][2])
@@ -524,8 +522,7 @@ class Android(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(battle_fields.create(self.world, p, data, 1.), 'duplicate_magic_field')
 
 
-    @unittest.skipUnless(os.getenv('HJYY_EW6_LOGS') and not ground_motion._disabled(),
-                         'optional local EW6 ledger and TW terrain')
+    @unittest.skipUnless(os.getenv('HJYY_EW6_LOGS'), 'optional local EW6 ledger')
     def test_all_recorded_mounted_rejection_runs(self):
         """Replay every riding rejection in its session, preserving inter-frame times.
 
@@ -536,8 +533,7 @@ class Android(unittest.IsolatedAsyncioTestCase):
         """
         ledger = Path(os.environ['HJYY_EW6_LOGS']) / 'main-protocol.jsonl'
         stats, routes, scenes, riders = Counter(), {}, {}, {}
-        engine = movement._resources()
-        self.enterContext(patch.object(engine, 'archive', ground_motion._archive()))
+        self.enterContext(patch.object(ground_motion.shared(), 'query', side_effect=AssertionError))
         with ledger.open() as stream:
             for line, raw in enumerate(stream, 1):
                 row = json.loads(raw)
@@ -555,8 +551,13 @@ class Android(unittest.IsolatedAsyncioTestCase):
                     # restart the budget at the old server correction here.
                     run = routes[sid]
                     self.p, self.home = run.player, run.player.actor.body
-                    self.p.state['mount']['is_riding'] = False
-                    self.move(row['timestamp'] - 1798560000., tuple(row['position']))
+                    state = self.p.state
+                    if state['mount']['is_riding']:
+                        state['mount']['is_riding'] = False
+                        state['move_data']['run_mode'] = 1
+                        mounts.apply_speed(state, mounts.speed_patch(self.tw, state, scenes[sid]))
+                    with self.subTest(line=line):
+                        self.move(row['timestamp'] - 1798560000., tuple(row['position']))
                     stats['dismounted'] += 1
                     continue
                 if event != 'rejected_move' or row.get('mode') != 'riding':
@@ -605,20 +606,13 @@ class Android(unittest.IsolatedAsyncioTestCase):
                         self.move(when, xyz)
                     # Start the independent retry from the recorded correction.
                     self.home.position = origin
-                    t.updated, t.remaining = when, t.limits.burst
+                    self.p.travel = movement.Travel.start(t.limits, when)
                     stats['reset'] += 1
                     stats['harbor_reset'] += harbor
-                    continue
-                self.assertTrue(engine.prepare(scene, self.home.position, xyz), line)
-                if (xyz[::2] == origin[::2] and xyz[1] > origin[1]
-                        or line in (13427, 13430, 15076)):
-                    with self.assertRaises(movement.MoveError, msg=line):
-                        self.move(when, xyz)
-                    stats['guards'] += 1
                     continue
                 with self.subTest(line=line):
                     self.move(when, xyz)
                 stats['paid'] += 1
                 stats['harbor_paid'] += harbor
         self.assertEqual(stats, Counter(riding=2749, harbor=526, flight=14, coach=1, reset=50, dismounted=35,
-                                        harbor_reset=22, guards=15, paid=2711, harbor_paid=490))
+                                        harbor_reset=22, paid=2726, harbor_paid=490))

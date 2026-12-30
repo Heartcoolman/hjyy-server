@@ -19,9 +19,10 @@ import time
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
+from hjyy.gateway import session as gateway_session
 from hjyy.entities.avatar_members import imp_bot_leader, imp_combat
 from hjyy.protocol.entity_id import IdCodec
-from hjyy.services import (battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
+from hjyy.services import (actions, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
                            dungeon_mechanics, equip_repair, equipment,
                            level_cap, mail, p10_scene_actions, qinggong, recovery,
                            runtime, story_navigation, visibility, visits, world_traps,
@@ -102,7 +103,7 @@ class DungeonPlayer(OfflineTest):
         for manager in (self.world.dungeons, self.world.p11_team):
             self.enterContext(patch.object(manager, 'clock', self.clock.time))
         self.enterContext(patch.object(self.world.dungeons, 'monotonic', self.clock.monotonic))
-        for module in (player_avatar, imp_bot_leader, imp_combat, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow,
+        for module in (gateway_session, actions, player_avatar, imp_bot_leader, imp_combat, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow,
                        dungeon_interactions, dungeon_mechanics, p10_scene_actions, qinggong, recovery, runtime,
                        story_navigation, visibility, visits, world_traps, xianyu_roof):
             if getattr(module, 'time', None) is time:

@@ -482,7 +482,7 @@ class NavigationFlight:
                     self.goal.trace(player, 'wrong_origin', candidate=xyz)
                     self.cancel(player)
                     return False
-                player.travel.check(origin, xyz, yaw, speed, now)
+                player.travel.check(origin, xyz, yaw, speed, now, takeoff=True)
                 player.travel.landing = None
                 self.guided_jump = self.goal.guide_pause(player)
                 self.anchor, self.last, self.started = origin, xyz, now

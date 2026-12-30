@@ -6,9 +6,8 @@ or along the last checked yaw, and use the reported heights.
 """
 import math
 from types import SimpleNamespace
-from unittest.mock import patch
 
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.services import airwalls
 from tests.integration import test_ew3b_mobility_v2 as previous
 from tests.integration.lv129_support import Loopback
@@ -216,7 +215,7 @@ class Wire(Loopback):
         self.ms += 32
         await self.pose(far)
         self.ms += 66
-        with patch.object(player_avatar, 'time', SimpleNamespace(monotonic=lambda: self.now()+.000527)):
+        with movement_clock(SimpleNamespace(monotonic=lambda: self.now()+.000527)):
             await self.pose(far)
         self.assertEqual(self.role.actor.body.position, origin)
         self.assertEqual(original, (travel.updated, travel.remaining, travel.correct_after))

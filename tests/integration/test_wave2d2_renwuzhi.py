@@ -7,7 +7,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.services import (b3_collect_look as look, chapter, chapter_rules as rules, combat,
                            p8_renwuzhi as rw, story_monsters)
 from tests.integration.dungeon_character import HUASHAN, prepare_character
@@ -57,9 +57,9 @@ class Persona(Loopback):
         steps = math.ceil(delta / min(1.8, role.travel.limits.burst * .8))
         yaw = math.atan2(target[0] - start[0], target[2] - start[2])
         rejected = self.server.counters['rejected_moves']
-        interval = role.travel.limits.burst / role.travel.limits.max_speed
+        interval = role.travel.limits.burst / peer.props['move_data']['speed']
         clock = count(max(role.travel.updated, time.monotonic()) + interval, interval)
-        with patch.object(player_avatar, 'time', SimpleNamespace(monotonic=clock.__next__)):
+        with movement_clock(SimpleNamespace(monotonic=clock.__next__)):
             for i in range(1, steps + 1):
                 pos = [a + (b - a) * i / steps for a, b in zip(start, target)]
                 await peer.raw.send(peer.raw.movement(*pos, yaw=yaw, speed=0 if i == steps else 4))
@@ -165,7 +165,7 @@ class Persona(Loopback):
         self.enterContext(patch.object(story_monsters, 'time', SimpleNamespace(
             time=lambda: max(time.time(), self.combat_time))))
         ticks = count(time.monotonic() + 1, .5)
-        self.enterContext(patch.object(player_avatar, 'time', SimpleNamespace(
+        self.enterContext(movement_clock(SimpleNamespace(
             monotonic=lambda: next(ticks), time=time.time)))
         await self.purchase(peer, role, 10)
         # Seed 1 buys a normal ten-roll containing 10022. No card/history edits.

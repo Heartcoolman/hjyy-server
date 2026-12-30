@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from hjyy.services import adventure, chapter, fuyuan, item_routing, life_skills as life
 from hjyy.services import p9_jianghu_adventure, story_monsters, task_materials
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.services import xingdang_specials as special, xingshang_yabiao as trade
 from hjyy.services.task_items import item_entries
 from hjyy.sync.schema import View
@@ -46,9 +46,9 @@ class Roles(Loopback):
                     limits = member.travel.limits
                     steps = max(1, math.ceil(math.dist(start, xyz) / (0.95 * limits.burst)))
                     moved = member.session.move_count
-                    interval = limits.burst / limits.max_speed
+                    interval = limits.burst / client.props['move_data']['speed']
                     clock = itertools.count(max(member.travel.updated, time.monotonic()) + interval, interval)
-                    with patch.object(player_avatar, 'time', SimpleNamespace(monotonic=clock.__next__)):
+                    with movement_clock(SimpleNamespace(monotonic=clock.__next__)):
                         for i in range(1, steps + 1):
                             position = [a + (b - a) * i / steps for a, b in zip(start, xyz)]
                             await client.raw.send(client.raw.movement(*position))

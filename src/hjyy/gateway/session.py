@@ -123,13 +123,17 @@ class Session:
                         self.frame_received_at = None
                         self.frame_backlog = 0
         finally:
+            # A failed dispatch may have committed without replying. Stop
+            # the world watcher before joining the reader yields the lock.
+            self.transition('CLOSED')
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
 
     async def cleanup(self):
         self.lab_console = None
         self.rpc_shape.clear()
-        self.transition('CLOSED')
+        if self.state != 'CLOSED':
+            self.transition('CLOSED')
         try:
             if self.app.world and self.unknown_counts:
                 self.log('protocol', event='unhandled_totals',

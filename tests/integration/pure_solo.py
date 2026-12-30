@@ -71,7 +71,8 @@ class ShaolinJourney(OfflineTest):
         # Travel budgets, arrival deadlines and gathering bars use monotonic seconds.
         # Never replace time.monotonic in asyncio or the TCP transport.
         clock = SimpleNamespace(time=time.time, monotonic=time.time)
-        for module in ('entities.player_avatar', 'services.runtime', 'services.visits',
+        for module in ('gateway.session', 'entities.player_avatar', 'services.actions',
+                       'services.runtime', 'services.visits',
                        'services.task_collection', 'services.visibility', 'services.chapter',
                        'entities.avatar_members.imp_movement', 'services.story_navigation'):
             self.enterContext(patch(f'hjyy.{module}.time', clock))

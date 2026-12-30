@@ -147,8 +147,7 @@ def _ready(player):
 
 def in_flight(player):
     """Use the same navigation owner when entering and pressing a prompt."""
-    navigation = getattr(xianyu_roof, 'navigation', None)
-    flight = navigation(player) if navigation else getattr(player.air, 'scripted', None) or player.roof
+    flight = xianyu_roof.navigation(player)
     return player.air.active or flight is not None
 
 

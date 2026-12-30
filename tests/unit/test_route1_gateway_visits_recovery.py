@@ -158,7 +158,7 @@ class Transfers(combat.Arena):
         self.assertEqual(p.actor.body.spaceno, visits.home)
         stale.assert_not_awaited()
 
-    async def test_movement_uses_receipt_clock_for_sampling_and_separate_replay_clock(self):
+    async def test_movement_uses_receipt_clock_for_sampling_and_fallback_without_frame(self):
         p = self.a
         p.session.move_count = 0
         msg = pb.ForwardPosInfo(entityid=p.session.entity.wire_id, pos=p.actor.transform())
@@ -173,6 +173,7 @@ class Transfers(combat.Arena):
             self.assertEqual(p.travel.received_at, received)
             mode.assert_called_with(p, received)
             observe.assert_called_with(p, received)
+        p.session.frame_received_at = None
         await player_avatar.move(p.session, msg)
         self.assertEqual(p.travel.received_at, clock.monotonic())
         observe.assert_called_with(p, clock.monotonic())

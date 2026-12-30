@@ -155,13 +155,14 @@ class Safety(unittest.IsolatedAsyncioTestCase):
         self.move(3.433, (-970.400513, 1.718578, 271.548157))
         budget = p.travel.updated, p.travel.remaining
         for pos in ((-970.377614, 5.235779, 271.517457),
-                    (-970.377614, origin[1] - movement.ARRIVAL_RADIUS, 271.517457),
+                    (-970.377614, origin[1] - p.travel.limits.max_speed, 271.517457),
                     (-970.377614 + p.travel.limits.burst, -1.2624, 271.517457)):
             with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
                 self.move(3.553, pos)
             self.assertEqual(budget, (p.travel.updated, p.travel.remaining))
         self.move(3.553, (-970.377614, -1.2624, 271.517457))
-        self.assertEqual(p.travel.remaining, 0)
+        horizontal = math.hypot(-970.377614 + 970.400513, 271.517457 - 271.548157)
+        self.assertAlmostEqual(p.travel.remaining, p.travel.limits.burst - horizontal)
         self.assertTrue(await p.air.tick(p, p.air.deadline))
         self.assertEqual(self.home.position, origin)
 

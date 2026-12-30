@@ -43,6 +43,7 @@ class ActionFlow(WorldCase):
             player, _ = await self.pair(a, b)
             x, y, z = a.xyz
             await a.send(signal(a, 305) * 2)
+            await a.call('jump_change_land_state', 0)
             await self.both(a, b, 'jump', 'start', 1)
             await a.send(a.movement(x, y + 1, z, speed=0))
             high, = (await b.expect(8, pb.AoiInfo)).pos
@@ -51,6 +52,7 @@ class ActionFlow(WorldCase):
             await a.send(signal(a, 1073) * 2)
             await self.both(a, b, 'jump', 'fall', 2)
             move = a.movement(x + .25, y, z, speed=0)
+            await a.call('jump_change_land_state', 1)
             await a.send(signal(a, 2081) + move + a.movement(x + .25, y, z, speed=0))
             landed, = (await b.expect(8, pb.AoiInfo)).pos
             self.assertAlmostEqual(landed.pos.y, y, places=4)

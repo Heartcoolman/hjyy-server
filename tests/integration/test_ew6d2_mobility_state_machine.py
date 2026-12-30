@@ -4,11 +4,13 @@ Times in ms are relative to each recorded skill_begin. Rejected XZ and
 stop_local_move arguments were absent. Project those along the checked yaw.
 """
 import math
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
-from hjyy.services import combat, cutscene_motion, movement, story_navigation
+from hjyy.gateway import session as gateway_session
+from hjyy.services import actions, combat, cutscene_motion, movement, story_navigation
 from tests.integration import test_ew5b_airwalls_mobility as previous
 from tests.integration.lv129_support import Loopback
 from tests.unit.test_ew6d2_mobility_state_machine import forward
@@ -48,8 +50,8 @@ class Wire(Loopback):
         base = self.now()
         self.now = lambda: base + self.exact / 1000
         self.at(0)
-        clock = SimpleNamespace(monotonic=self.now)
-        for mod in (player_avatar, story_navigation):
+        clock = SimpleNamespace(monotonic=self.now, time=time.time)
+        for mod in (gateway_session, actions, player_avatar, story_navigation):
             self.enterContext(patch.object(mod, 'time', clock))
         for rpc in ('rpc_start_cutscene', 'start_local_move'):
             self.enterContext(patch.dict(self.routes.by_name[rpc].handler.__globals__, time=clock))

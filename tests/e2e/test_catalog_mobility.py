@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.services import mounts, qinggong, runtime
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
@@ -63,6 +63,17 @@ class CatalogMobility(WorldCase):
             await self.event(b, a, event, {'jump_state': code})
         return a.properties['jump']
 
+    async def begin_roll(self, client, player):
+        body = player.actor.body
+        roll = self.world.tw.get('jump_cost', f'{body.school}_roll_1')['id']
+        tid = player.combat.last_tid + 1
+        data = [body.yaw, list(body.position), b'', 0, b'', b'', 0, 1, roll, tid, [], b'', []]
+        await client.call(self.server.rpc_catalog.get('combat_skill_begin').index, data)
+        await self.rpc(client, 'rpc_combat_skill_begin_succ', {'skill_tid': tid})
+        # Combat publishes the skill state before the stamina delta.
+        await self.update(client)
+        return roll
+
     async def test_fast_jump_glide_empty_fall_and_roll_never_echo(self):
         await self.start()
         async with self.client() as a, self.client() as b:
@@ -94,17 +105,36 @@ class CatalogMobility(WorldCase):
             await b.time_sync()
             self.assertFalse(player.air.active)
             self.assertEqual(self.server.gaps.counts['action', 'rpc_server_jump_cost_by_roll',
-                                                     'not_enough_jp'], 1)
+                                                     'unmatched_roll'], 1)
 
     async def test_roll_persistence_no_implicit_offline_recovery(self):
         await self.start()
         async with self.client() as a, self.client() as b:
-            player, _ = await self.pair(a, b)
+            player = await self.enter(a)
+            await self.enter(b, 2)
+            await self.appears(a, b)
+            observer = await self.appears(b, a)
+            await self.begin_roll(a, player)
             await a.call(ROLL)
             jump = (await self.update(a))['jump']
             self.assertEqual(jump['JP'], 270)
             await self.rpc(a, 'rpc_client_jump_on_syn_info')
-            await b.time_sync()
+            await b.call('time_sync', 1)
+            # Skill and public combat properties may arrive before the
+            # observer's barrier. Check every delta for a stamina leak.
+            while True:
+                kind, packet = await b.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+                if kind == 10:
+                    self.assertEqual(packet.guid, a.entity.guid)
+                    delta = apply_area_updates(observer, packet.props)
+                    self.assertLessEqual(delta.keys(), player.actor.properties.snapshot(View.OBSERVER).keys())
+                    self.assertEqual(observer['jump'].keys(), {'InWater', 'InDeepWater'})
+                elif packet.method.md5 == b'client_sync':
+                    event, data = read_prop(packet.param)
+                    self.assertEqual((event, data['s']), (900001, 1))
+                    break
+                else:
+                    self.assertEqual(packet.method.md5, b'sync_by_id')
             self.assertNotIn('JP', player.actor.properties.snapshot(View.OBSERVER)['jump'])
             self.assertEqual(player.actor.properties.snapshot(View.STORE)['jump']['JP'], 270)
         await self.wait_empty()
@@ -198,7 +228,7 @@ class CatalogMobility(WorldCase):
 
             # TW 63.1.1.79 Android scene 74. Replay the observed intervals and
             # relative heights, with no optional speed, on a fresh local spawn.
-            with patch.object(player_avatar, 'time', clock), patch.object(qinggong, 'time', clock):
+            with movement_clock(clock, qinggong):
                 ms = 0
                 await self.jump(a, None, 305, 18)
                 ms = 10
@@ -275,9 +305,12 @@ class CatalogMobility(WorldCase):
             clock = SimpleNamespace(time=lambda: start, monotonic=time.monotonic)
             with patch.object(qinggong, 'time', clock):
                 if recovering:
+                    roll = await self.begin_roll(a, player)
                     await a.call(ROLL)
                     self.assertEqual((await self.update(a))['jump']['JP'], 270)
                     await self.rpc(a, 'rpc_client_jump_on_syn_info')
+                    await a.call(self.server.rpc_catalog.get('rpc_combat_skill_end').index,
+                                 [roll, 0, player.combat.last_tid + 1])
                 await a.call(RIDE)
                 await self.update(a)
                 await self.event(a, a, 41, {'model_id': 10058, 'e_c': 0})
@@ -531,7 +564,7 @@ class CatalogMobility(WorldCase):
             for code in (401, 402, 403, 404, 660):
                 jump = await self.jump(a, None, code, 18 if code == 401 else 19)
             x, y, z = a.xyz
-            await a.send(a.movement(x, y + 1., z, speed=20))
+            await a.send(a.movement(x + .25, y, z, speed=20))
             await a.time_sync()
             self.assertNotEqual(player.actor.body.position, home)
             self.assertEqual(player.session.char.position, home)

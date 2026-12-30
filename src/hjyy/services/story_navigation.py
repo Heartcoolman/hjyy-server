@@ -83,6 +83,25 @@ class GuideLanding:
         self.stop = now, tuple(point)
         return True
 
+    def falling(self, player, xyz, now):
+        # StateGuiderJump.leave followed by StateSkill.leave. Gravity can
+        # continue after STOP, before contact. STOP itself never supplies Y.
+        if not self.stop or not self.current(player, now):
+            return False
+        if self.contact is not None:
+            # Contact may lead the final physics frame. Require a sampled
+            # descent and the authored encounter floor on the same tick.
+            prior = player.travel.previous_ground
+            if (not prior or prior[0][1] <= player.actor.body.position[1]
+                    or not 0 <= now - self.contact <= xianyu_roof.JITTER
+                    or not self.on_floor(player, xyz)):
+                return False
+        age = now - self.stop[0]
+        dt = min(age, now - player.travel.updated)
+        drop = player.actor.body.position[1] - xyz[1]
+        return (0 < dt <= age and 0 < drop <= min(player.travel.limits.burst,
+                xianyu_roof.GRAVITY * dt * (age - dt / 2) + ARRIVAL_RADIUS))
+
     def covers(self, player, xyz, now, available):
         body, travel = player.actor.body, player.travel
         cast = self.cast
@@ -109,6 +128,13 @@ class GuideLanding:
                 return False
         # The active task supplies the floor even when no physics tiles
         # are available. Consume only a matched, checked terminal sample.
+        if not self.on_floor(player, xyz):
+            return False
+        self.consumed = True
+        return True
+
+    def on_floor(self, player, xyz):
+        body, travel = player.actor.body, player.travel
         row = player.session.app.world.tw.get('tasks', self.jump.guide.number)
         route = self.jump.path
         if (row.get('special_monsters_world') != body.spaceno
@@ -117,7 +143,6 @@ class GuideLanding:
                            and abs(pos[1]-xyz[1]) <= ARRIVAL_RADIUS
                            for group in row.get('special_monsters_pos', ()) for pos in group)):
             return False
-        self.consumed = True
         return True
 
 
@@ -373,16 +398,6 @@ def _trace(player, number, action, **fields):
                        template=number, **fields)
 
 
-def deck_catchup(player, xyz, elapsed):
-    """Compatibility for older Travel callers. No task grants skill distance."""
-    return False
-
-
-def deck_height(player, xyz, now):
-    """Older pose handlers may still call this. Never override a reported Y."""
-    return xyz
-
-
 def sample_locked(world, player, xyz, yaw, speed, now):
     return player.roof.sample(player, xyz, yaw, speed, now)
 
@@ -476,6 +491,4 @@ async def local_move(session, name, args):
         await xianyu_roof.local_locked(world, player, False, args, now)
         # The owner accepts corrections again after SyncMainPlayer:51–69 STOP.
         from hjyy.entities import player_avatar
-        flush = getattr(player_avatar, 'flush_pending_correction', None)
-        if flush:
-            await flush(player, now)
+        await player_avatar.flush_pending_correction(player, now)

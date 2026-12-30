@@ -246,6 +246,8 @@ async def _mount(world, player, name, args):
         require(mount['is_riding'] and mounts._valid(data, current, now) and row.get('acc_cd')
                 and scene.mobile(player) and start >= local.get('next_accel', 0),
                 'acceleration_unavailable', 'rpc_mount_speed_up', mounts.ERR_STATE_FORBIDDEN, {})
+        if player.travel:
+            player.travel.reconcile_rate(player, start)
         await _patch(world, player, **mounts.live_speed(world, player, mount=mount, data=data,
                                                        boost=True))
         local.update(next_accel=start + row['acc_cd'], boost_mount=current,

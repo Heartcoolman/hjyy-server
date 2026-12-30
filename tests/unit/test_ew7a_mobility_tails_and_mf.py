@@ -239,7 +239,7 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         self.p.travel.mount_changed(self.p, True)
 
     def test_nine_runs_79_rejections_44_corrections(self):
-        engine = movement._resources()
+        engine = ground_motion.shared()
         self.assertEqual(sum(len(run)-1 for run in BRIDGE), 79)
         corrections = 0
         for run, credit in zip(BRIDGE, (2.1912, 4.14) + (4.5,)*7, strict=True):
@@ -270,24 +270,26 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self.p.travel.correct_after, 0.)
         self.assertEqual(corrections, 44)
 
-    def test_bridge_still_rejects_speed_and_lower_floor_switch(self):
+    def test_bridge_still_rejects_speed_and_large_floor_switch(self):
         _, start, origin = BRIDGE[0][0]
         self.ride(8, 1, origin)
         self.move(start, origin)
         with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
             self.move(*BRIDGE[0][3][1:])
         if not ground_motion._disabled():
-            engine = movement._resources()
+            engine = ground_motion.shared()
             dest = BRIDGE[0][1][2]
             self.assertTrue(engine.prepare(8, origin, dest))
             lower = origin[0], -118.93313, origin[2]
             self.assertTrue(engine.query(8, lower, lower).path)
             self.home.position = lower
-            with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
-                self.move(start+1, dest)
+            self.p.travel.relocate(start)
+            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+                self.move(start+1, (dest[0], dest[1]+self.p.travel.limits.burst, dest[2]))
+            self.move(start+1, dest)
 
-    def test_rock_requires_a_continuous_rim_and_one_mount_change(self):
-        engine = movement._resources()
+    def test_rock_uses_the_buffed_rate_without_collision_tiles(self):
+        self.enterContext(patch.object(ground_motion.shared(), 'query', side_effect=AssertionError))
         _, start, origin = ROCK[0]
         self.home.spaceno, self.home.position = 5, origin
         self.move(start, origin)
@@ -296,27 +298,15 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                              5, duration=pill['buff_time'])
         self.ride(5, 3, origin)
         self.assertAlmostEqual(mounts.motion_limit(self.p, start, origin), 11.34)
-        _, when, point = ROCK[1]
-        if ground_motion._disabled():
-            with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
-                self.move(when, point)
-            return
-        self.assertTrue(engine.prepare(5, origin, point))
-        self.assertFalse(engine.query(5, origin, origin).path)
-        self.assertFalse(engine.query(5, origin, point, radius=.3).path)
         for line, stamp, xyz in ROCK[1:]:
             with self.subTest(line=line):
                 if line in (2161, 2177):
-                    x, y, z = old = self.home.position
-                    for fake in ((x, y+.05, z), (xyz[0], xyz[1]+.2, xyz[2])):
-                        with self.assertRaisesRegex(movement.MoveError, 'ground_mount_lift'):
+                    x, y, z = self.home.position
+                    for fake in ((x, y+1., z), (xyz[0], xyz[1]+self.p.travel.limits.burst, xyz[2])):
+                        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
                             self.move(stamp, fake)
-                    rim = engine.query(5, old, xyz, radius=.3, mounting=line == 2161)
-                    self.assertEqual(rim.path[0][2].face.body.name, 'shitou_fengbianshi_112')
-                    self.assertAlmostEqual(rim.height, xyz[1], delta=.012)
                 self.move(stamp, xyz)
                 self.assertEqual(self.home.position, xyz)
-                self.assertIsNone(self.p.travel.mount_origin)
         self.assertEqual(self.p.travel.correct_after, 0.)
 
     def lesson(self, number, frame):

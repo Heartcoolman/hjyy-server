@@ -4,7 +4,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.services import battle_range, movement, world_traps, xianyu_roof
+from hjyy.services import battle_range, ground_motion, movement, world_traps, xianyu_roof
 from tests.integration import test_ew7a_mobility_tails_and_mf as prior
 from tests.integration.lv129_support import Loopback
 from tests.unit.test_ew8b_portal51_deck_nav48 import CAMP, COACH, DECK, GUIDE, PORTAL
@@ -264,7 +264,8 @@ class Replay(Loopback):
         await self.ended(7120, 3203)
         await self.local(7122, DECK[7123][1])
         await self.frames(7123, 7123)
-        self.assertEqual(self.role.travel.remaining, 0)
+        distance = math.dist(DECK[7040][1][::2], DECK[7123][1][::2])
+        self.assertAlmostEqual(self.role.travel.remaining, self.role.travel.limits.burst - distance)
         self.assertIsNone(self.role.travel.guide_landing)
         self.clean(combat=True)
 
@@ -275,7 +276,7 @@ class Replay(Loopback):
         mob, = (m for m in p.view.private_monsters.values() if m.template == 81023)
         body = mob.body
         floor = body.position[1]
-        movement._resources().prepare(74, body.position, DECK[18474][1])
+        ground_motion.shared().prepare(74, body.position, DECK[18474][1])
         await self.frames(18451, 18460)
         # W7706–7738. Unpatched pursuit rose by >13 m during the guide
         # pause. Replay watcher ticks while the client's clip is paused.
@@ -348,6 +349,9 @@ class Replay(Loopback):
         trace = dict(CAMP)
         trace[2649] = CAMP[2649][0], first
         await self.prepare(6, 15257, trace, 2649, yaw=yaw)
+        # The recorded run after the cast covers 0.9 m per 120 ms.
+        await self.peer.call('rpc_run_set_mode', 1)
+        await self.peer.wait_for(lambda: self.peer.props['move_data']['run_mode'] == 1)
         count = 0
         for n, (_, (event, value)) in CAMP.items():
             self.stamp(n)

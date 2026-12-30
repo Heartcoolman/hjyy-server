@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import guild_sit, guild_tasks, story_engine
 from hjyy.services.task_items import NORMAL_BAG, item_entries
@@ -39,7 +39,7 @@ class GuildLife(Loopback):
         self.map = self.tw.get('loop_task', 5)['npc_space']
         # Move one real packet at a time, with a controlled interval only on the movement clock.
         ticks = count(time.monotonic() + 1, .5)
-        self.enterContext(patch.object(player_avatar, 'time', SimpleNamespace(
+        self.enterContext(movement_clock(SimpleNamespace(
             monotonic=lambda: next(ticks), time=time.time)))
 
     def state(self):

@@ -19,12 +19,13 @@ class Festival(Loopback):
         await peer.drain(.1)
         self.assertNotIn(actor.guid, peer.scene_objects)
         limits = player.travel.limits
+        speed = peer.props['move_data']['speed']
         gap = radius + .25
         while gap > chapter_rules.NPC_RADIUS / 2:
-            step = min(gap, limits.burst / 2, limits.max_speed / 4)
-            await asyncio.sleep(step / limits.max_speed + .02)
+            step = min(gap, limits.burst / 2, speed / 4)
+            await asyncio.sleep(step / speed + .02)
             gap -= step
-            await peer.raw.send(peer.raw.movement(x + gap, y, z, speed=limits.max_speed))
+            await peer.raw.send(peer.raw.movement(x + gap, y, z, speed=speed))
             await peer.wait_for(lambda: math.dist(player.actor.body.position, (x + gap, y, z)) < .01,
                                 desc='accepted position')
         # Peer._handle records only method 12 (AreaCreateEntityMsg) here.

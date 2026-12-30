@@ -95,6 +95,9 @@ class Camp(Loopback):
         peer, role = self.peer, self.role
         await self.arrive(peer, role, 74)
         await self.pause_ticks(role)
+        # The recorded run after the cast covers 0.9 m per 120 ms.
+        await self.peer.call('rpc_run_set_mode', 1)
+        await self.peer.wait_for(lambda: self.peer.props['move_data']['run_mode'] == 1)
         await self.move_to(role, CAMP[0][2])
         self.assertEqual(self.server.counters['rejected_moves'], 0)
         yaw = -1.5538246631622314

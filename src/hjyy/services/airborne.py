@@ -74,6 +74,7 @@ class _JumpStage:
     peak: float
     arc: _Arc | None = None
     falling: bool = False
+    sustained: bool = False
     descent_y: float | None = None
     spent_xz: float = 0.
     spent_y: float = 0.
@@ -393,7 +394,7 @@ class Airborne:
             return 'pending_fall'
         return 'flight'
 
-    def paid_stage(self, travel, now, speed, arc=None):
+    def paid_stage(self, travel, now, speed, arc=None, *, sustained=False):
         # Only qinggong._change may open a stage after its charge succeeds.
         if not self.active or now >= self.deadline or self._ended:
             return
@@ -406,7 +407,7 @@ class Airborne:
             horizontal = min(capacity, previous.horizontal + rate * max(0., now - previous.updated))
         height = self._flight.position[1]
         self._stage = _JumpStage(now, height, speed, horizontal, travel.limits.burst,
-                                 now, height, arc)
+                                 now, height, arc, sustained=sustained)
         travel.sequence += 1
         travel.horizontal_used = travel.vertical_used = 0.
 
@@ -433,6 +434,11 @@ class Airborne:
                 or now - stage.start > stage.arc.duration + burst / rate):
             limit = min(limit, (old[1] if stage.descent_y is None else stage.descent_y)
                         + STABLE_HEIGHT)
+        # Phase four switches to sustained flight (jump_cost.fast_4).
+        # No new clip or stationary rise. Bound the observed upslope by
+        # actual XZ and the original stage height, before FALL or glide.
+        if stage.sustained and not stage.falling and not self.glide_until and stage.descent_y is None:
+            limit = max(limit, min(stage.height + burst, old[1] + math.dist(old[::2], xyz[::2])))
         # After descent and both cues, checked motion may climb the landing slope.
         if self._touched_down and self.on_land:
             limit = max(limit, min(stage.peak, old[1] + xianyu_roof.END_NAV_DIST))
@@ -510,6 +516,17 @@ class Airborne:
         self._free_fall = False
         self._drop_return = self.active and self._lifted and self._ended
 
+    def checked_fall(self, player, xyz, now):
+        # P20691–20711. Two descending samples after confirmed LAND,
+        # bounded by gravity and the original recovery window.
+        if not self._confirmed or self.on_land or now >= self._guard_until:
+            return False
+        old, prior = player.actor.body.position, player.travel.previous_ground
+        age = now - (self._guard_until - RECOVERY_GRACE)
+        dt = now - player.travel.updated
+        return (prior and prior[0][1] > old[1] + STABLE_HEIGHT and 0 < dt <= age
+                and 0 < old[1]-xyz[1] <= xianyu_roof.GRAVITY * dt * (age - dt/2))
+
     def check(self, player, xyz, now):
         """Reject stale heights and bound any return to the saved ground."""
         if self.active and player.actor.body is self._flight:
@@ -526,23 +543,12 @@ class Airborne:
             old = player.actor.body.position
             # After an observed LAND the next step may already be uphill.
             # Keep the strict stale-height guard for rollback and vertical
-            # jumps. A slope still spends its full 3-D Travel distance.
+            # jumps. A slope still spends its horizontal distance.
             # Q2963–2969: contact toggles during continuous downhill steps.
             # A late airborne packet cannot gain any height in that interval.
             step = (self._confirmed and (self.on_land or xyz[1] < old[1])
                     and slope_step(old, xyz, xianyu_roof.START_NAV_DIST))
-            # P20691–20711: a confirmed landing followed by loss of contact
-            # and an accelerating descent. Gravity bounds the next drop.
-            # Travel still charges its full 3-D distance; no rollback credit.
-            falling = False
-            if self._confirmed and not self.on_land and xyz[1] < old[1]:
-                prior = player.travel.previous_ground
-                age = now - (self._guard_until - RECOVERY_GRACE)
-                dt = now - player.travel.updated
-                falling = (prior and prior[0][1] > old[1] + STABLE_HEIGHT
-                           and 0 < dt <= age
-                           and old[1]-xyz[1] <= xianyu_roof.GRAVITY * dt * (age - dt/2))
-            if not step and not falling and not _same_floor(old, xyz):
+            if not step and not self.checked_fall(player, xyz, now) and not _same_floor(old, xyz):
                 raise MoveError('stale_airborne_position')
         return 0.0
 

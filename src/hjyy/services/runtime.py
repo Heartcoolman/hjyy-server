@@ -1039,6 +1039,8 @@ class World:
                 await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
                 async with player.lock, asyncio.timeout(5):
+                    if session.state != 'IN_GAME':
+                        return
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)

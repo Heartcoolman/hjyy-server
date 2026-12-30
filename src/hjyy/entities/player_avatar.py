@@ -74,18 +74,12 @@ async def enter(session, char):
 async def correct(player, reason, now, *, xyz=None, force=False):
     """SyncMainPlayer.on_sync_server_position:21 ignores updates during local movement."""
     travel = player.travel
-    if not force:
-        record = getattr(travel, 'record_rejection', None)
-        if record:
-            if record(player, reason, xyz, now) != 'correct':
-                return False
-        elif not travel.should_correct(now):
-            return False
+    if not force and travel.record_rejection(player, reason, xyz, now) != 'correct':
+        return False
     session, char = player.session, player.actor.body
     async with movement_delivery(session):
         await session.reply('on_transform_updated', list(char.position), char.yaw)
-    if mark := getattr(travel, 'mark_correction_sent', None):
-        mark(now)
+    travel.mark_correction_sent(now)
     session.app.counters['position_corrections'] += 1
     session.log('protocol', event='position_correction', reason=reason,
                 scene=char.spaceno, position=char.position, yaw=char.yaw)
@@ -94,26 +88,9 @@ async def correct(player, reason, now, *, xyz=None, force=False):
 
 async def flush_pending_correction(player, now) -> bool:
     """Under the player lock, STOP and the watchdog consume the same pending reason."""
-    take = getattr(player.travel, 'take_pending_correction', None)
-    if take and (reason := take(player, now)):
+    if player.travel and (reason := player.travel.take_pending_correction(player, now)):
         return await correct(player, reason, now, force=True)
     return False
-
-
-def _late_packet(player, info, xyz, yaw, now):
-    travel = player.travel
-    if discard := getattr(travel, 'discard_late_packet', None):
-        return discard(player, info, xyz, now)
-    if travel.air_skill and info.pos.HasField('y'):
-        travel.limits.destination(xyz, yaw)
-        if not info.speed and travel.discard_air_skill_tail(player, xyz, now):
-            return 'air_skill_tail'
-    if travel.movie_tail:
-        travel.limits.destination(xyz, yaw)
-        if travel.discard_movie_tail(player, info, now, known_only=True):
-            return 'movie_tail'
-    if info.HasField('pos') and travel.stale_relocation(player, xyz, now):
-        return 'relocation'
 
 
 def _log_late_packet(player, kind):
@@ -127,22 +104,15 @@ def _log_late_packet(player, kind):
 
 
 async def move(session, msg):
-    from hjyy.gateway import session as session_mod
-
-    # A replay may advance only the movement clock. Never mix its epoch
-    # with the gateway's receipt clock when computing movement credit.
     frame_time = getattr(session, 'frame_received_at', None)
-    received_at = (frame_time if time is session_mod.time else None) or time.monotonic()
+    received_at = time.monotonic() if frame_time is None else frame_time
     world, char, info = session.app.world, session.char, msg.pos
     player = world.players.get(session.entity.guid) if world else None
     async with player.lock if player else nullcontext():
         now = time.monotonic()
         xyz = None
         prior_receipt = None
-        flight = None
-        if player:
-            navigation = getattr(xianyu_roof, 'navigation', None)
-            flight = navigation(player) if navigation else player.air.scripted or player.roof
+        flight = xianyu_roof.navigation(player) if player else None
         on_land = player.air.on_land if player else None
         try:
             if (session.state != 'IN_GAME' or char is None
@@ -180,7 +150,7 @@ async def move(session, msg):
                 return
             if player and player.travel:
                 travel = player.travel
-                if late := _late_packet(player, info, xyz, yaw, received_at):
+                if late := travel.discard_late_packet(player, info, xyz, received_at):
                     if late == 'relocation':
                         await travel.remind_relocation(player, now)
                     _log_late_packet(player, late)
@@ -214,8 +184,9 @@ async def move(session, msg):
                 if player.air.qfly_landing and info.pos.HasField('y'):
                     xyz = player.air.qfly_landing.settle(player, xyz, received_at)
         except MoveError as exc:
-            if (str(exc) == 'distance_limit' and player and player.travel
-                    and not getattr(player.travel, 'discard_late_packet', None)
+            # Unidentified, speedless STOP samples may only be ignored
+            # after failing the ordinary budget. Never consume a valid pose.
+            if (str(exc) == 'distance_limit' and player and player.travel and player.travel.movie_stop
                     and player.travel.discard_movie_tail(player, info, received_at)):
                 _log_late_packet(player, 'movie_tail')
                 return

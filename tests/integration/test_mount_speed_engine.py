@@ -5,13 +5,12 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.entities import player_avatar
-from hjyy.gateway import session
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import b3_scene_interact, battle_effects as buffs, coach, combat, mounts, p10_scene
 from tests.integration import test_dungeon_coop as coop
 from tests.integration import test_engine_e2_combat as live, test_wave6a_mounts_safety as safety
 from tests.integration.lv129_support import Loopback
+from tests.movement_clock import movement_clock
 
 
 class SpeedWire(Loopback):
@@ -49,7 +48,7 @@ class SpeedWire(Loopback):
         before = self.server.counters['moves']
         when = max(player.travel.updated, time.monotonic())
         clock = SimpleNamespace(monotonic=lambda: when, time=time.time)
-        with patch.object(player_avatar, 'time', clock), patch.object(session, 'time', clock):
+        with movement_clock(clock):
             for step in range(1, count + 1):
                 when += .1
                 # Turn back before the entrance's loaded walls and AOI edge.

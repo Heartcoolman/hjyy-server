@@ -300,7 +300,8 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
         if code & RUN and not end:
             air.run_phase(tick, falling=bool(code & FALL))
         elif code & START:
-            air.paid_stage(player.travel, tick, speed_limit or attrs['FLY_SPD'], arc)
+            air.paid_stage(player.travel, tick, speed_limit or attrs['FLY_SPD'], arc,
+                           sustained=code == (FAST | JUMP | START | (GLIDE & STAGE)))
         elif code & FALL:
             air.falling(player.travel)
         # JumpEnd can precede the first drop cast. Freeze the paid arc

@@ -127,6 +127,9 @@ async def notice(session, name, args):
             return await handle_locked(world, player, name, args, received_at=received_at)
         if name == ROLL_COST:
             session.app.gaps.record('action', name, 'cost_not_applied', session=session)
+        if name == GROUND and fields['code'] in (0, 1):
+            if player.air.contact(player, bool(fields['code']), received_at):
+                settled(player)
         if name != JUMP:
             return
         now = received_at

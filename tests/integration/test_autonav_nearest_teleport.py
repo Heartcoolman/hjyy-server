@@ -8,7 +8,7 @@ from unittest.mock import patch
 from hjyy.entities import player_avatar
 from hjyy.gateway import session as gateway_session
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import coach, qinggong, runtime, story_navigation, xianyu_roof
+from hjyy.services import actions, coach, qinggong, runtime, story_navigation, xianyu_roof
 from tests.e2e.world_case import WorldCase
 from tests.integration import test_engine_e2_combat as combat
 from tests.integration.lv129_support import Loopback
@@ -101,7 +101,7 @@ class Navigation(Loopback):
         self.elapsed = 0.
         base = time.monotonic() + 1.
         clock = SimpleNamespace(monotonic=lambda: base + self.elapsed, time=time.time)
-        for module in (gateway_session, player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
+        for module in (gateway_session, actions, player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
             self.enterContext(patch.object(module, 'time', clock))
 
     async def pose(self, point):
