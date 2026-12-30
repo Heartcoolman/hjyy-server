@@ -9,6 +9,7 @@ from hjyy.entities import player_avatar
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import coach, qinggong, runtime, story_navigation, xianyu_roof
 from tests.e2e.world_case import WorldCase
+from tests.integration import test_engine_e2_combat as combat
 from tests.integration.lv129_support import Loopback
 
 
@@ -279,9 +280,17 @@ class Navigation(Loopback):
             self.assertEqual(role.actor.body.position, anchor)
         await self.start_move(self.world.app.codec.wire(new_id()))
         await self.stop_move(target)
+        self.assertEqual(role.actor.body.position, anchor)
+        # A background Combat.tick would clear the synthetic battle flag
+        # before the server handles START. Keep the real gateway and clock.
+        await combat.Realtime.pause_ticks(self, role)
         with patch.object(role.combat, 'in_battle', True):
             await self.start_move()
+            await self.barrier()
+            self.assertTrue(role.combat.in_battle)
+            self.assertIsNone(role.air.scripted)
             await self.stop_move(target)
+            self.assertEqual(role.actor.body.position, anchor)
         await self.start_move()
         await self.barrier()
         self.assertIsNotNone(role.air.scripted)

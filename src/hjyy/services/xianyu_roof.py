@@ -20,6 +20,7 @@ START_NAV_DIST = 2.0
 END_NAV_DIST = 1.5
 FLY_DISTANCE = 1.5  # StateNavigating:64,1277–1280
 GRAVITY = 10.0  # Physics.init_gravity:260, downward along Y.
+DEFAULT_TRANSPORT_YAW = 1.5  # StateNavigating.start_navigate:1581–90, radians.
 
 
 def _projection(a, b, point):
@@ -534,6 +535,43 @@ class NavigationFlight:
                 and not blocked_segment(player, self.anchor, self.ground))
 
 
+def _story_transport(world, player):
+    """Local transport nodes in a school quest's parallel universe.
+
+    StateNavigating.start_navigate:1566–1609 uses nav_points, not the NPC
+    model yaw. In this TW build the school task graphs have every directed
+    pair of active transport nodes and use the default node yaw (1.5).
+    The archive test verifies that join for the entire eligible population.
+    """
+    from . import chapter, chapter_rules, p10_scene
+
+    body = player.actor.body
+    scene, tw = body.spaceno, world.tw
+    info = tw.rows['scene_info'].get(scene, {})
+    rows = tw.rows.get(f'spaces.s{scene}.transportation_npc')
+    if (not rows or len(rows) < 2 or info.get('space_type') != 10 or info.get('forbid_auto_wagon')
+            or not world.app.config.auto_chapter or not player.air.on_land or player.travel.relocation
+            or player.travel._last_pose != body.position):
+        return
+    tasks = p10_scene.root(player, chapter.TASKS)
+    tid = tasks.get(chapter.CURRENT)
+    item = tasks.get(tid, {})
+    number = item.get('No')
+    quest = tw.rows['tasks'].get(number, {})
+    if (not tid or item.get('state') != chapter.DOING or item.get(chapter.ENTERED)
+            or item.get(chapter_rules.DESTINATION) or quest.get('parallel_universes') != scene
+            or quest.get('target_space') != scene or body.school not in quest.get('school_no', ())
+            or not position(quest.get('target_position'))):
+        return
+    points = tw.rows.get(f'spaces.s{scene}.navipoint', {})
+    active = tuple(row for row in rows.values()
+                   if row.get('is_actived') == row.get('is_loaded') == 1
+                   and row.get('link_navipoint') and all(n in points for n in row['link_navipoint']))
+    origin = min(active, key=lambda r: math.dist(body.position, r['position']), default=None)
+    if origin and math.dist(body.position, origin['position']) <= origin['radius'] + ARRIVAL_RADIUS:
+        return (tid, number), origin, active
+
+
 @dataclass(frozen=True, slots=True)
 class CoachWarp:
     """Single-use local move between two active NPCs, scoped like a qfly.
@@ -546,6 +584,7 @@ class CoachWarp:
     origin_coach: object
     anchor: tuple
     started: float
+    task: tuple | None = None
 
     @classmethod
     def begin(cls, world, player, space_id, now):
@@ -557,13 +596,19 @@ class CoachWarp:
         row = coach.departure(world.tw, current[0], anchor)
         if row and coach.available(world, player):
             return cls(current, row, anchor, now)
+        if not row and (trip := _story_transport(world, player)) and coach.available(world, player):
+            return cls(current, trip[1], anchor, now, trip[0])
 
     def valid(self, player, now):
         from . import coach
         world = player.session.app.world
-        return (0 <= now - self.started < 5.0 and player.actor.body.position == self.anchor
-                and scope(player) == self.scope and coach.available(world, player)
-                and coach.departure(world.tw, self.scope[0], self.anchor) == self.origin_coach)
+        if not (0 <= now - self.started < 5.0 and player.actor.body.position == self.anchor
+                and scope(player) == self.scope and coach.available(world, player)):
+            return False
+        if self.task:
+            trip = _story_transport(world, player)
+            return bool(trip and trip[:2] == (self.task, self.origin_coach))
+        return coach.departure(world.tw, self.scope[0], self.anchor) == self.origin_coach
 
     async def finish(self, world, player, args, now):
         from . import coach
@@ -571,8 +616,20 @@ class CoachWarp:
         # SyncMainPlayer:51,65 defaults change_pos to True (wire ivalue 1).
         if type(change) not in (bool, int) or change != 1 or not self.valid(player, now):
             return
-        target = coach.same_map_landing(world.tw, self.scope[0], self.anchor, pos,
-                                        origin_coach=self.origin_coach)
+        if self.task:
+            if not coach.valid_position(pos):
+                return
+            target = None
+            for row in _story_transport(world, player)[2]:
+                if row == self.origin_coach:
+                    continue
+                stand, yaw = coach.coach_stand_point(dict(row, orientation=DEFAULT_TRANSPORT_YAW))
+                if math.dist(pos, stand) <= 1e-4:
+                    target = stand, yaw
+                    break
+        else:
+            target = coach.same_map_landing(world.tw, self.scope[0], self.anchor, pos,
+                                            origin_coach=self.origin_coach)
         if target:
             # The owner already set physics.position. SyncMainPlayer:23–24
             # applies server poses with sync_server=False, and Physics:1435
@@ -742,7 +799,7 @@ async def local_locked(world, player, start, args, now, *, flight=None):
                 and type(args[0]) is list and position(tuple(args[0]))
                 and (math.dist(args[0], jump.last) <= ARRIVAL_RADIUS
                      or jump.motion.interrupted_at(args[0]))):
-            player.travel.guide_stop = jump.path.scope, now, jump.last
+            player.travel.guide_stop = jump, now
         jump.cancel(player)
         return
     accepted = jump.can_stop(player, args, now)

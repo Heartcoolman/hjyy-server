@@ -673,6 +673,12 @@ class Airborne:
             # release its movement ownership or feed a pending skill.
             return False
         self.on_land = on_land
+        if player.travel and player.travel.guide_landing:
+            landing = player.travel.guide_landing
+            if not on_land or not landing.current(player, now):
+                player.travel.guide_landing = None
+            elif landing.contact is None:
+                landing.contact = now
         if player.travel and player.travel.queued:
             player.travel.queued.contact(player.combat.cast, on_land)
         self._level_since = None
@@ -697,6 +703,7 @@ class Airborne:
         # 21 s. Only recover the ride gate after sustained, checked ground
         # motion. Never promote a flight or an animation this way.
         if (self.on_land or player.pending or self.jump_state or self.descent
+                or player.travel and player.travel.guide_landing
                 or self.mode(player, now) is not Motion.GROUND):
             self._level_since = None
             return
@@ -849,6 +856,10 @@ class Airborne:
         return True
 
     async def tick(self, player, now):
+        if player.travel and player.travel.guide_landing:
+            descent = player.travel.guide_landing
+            if now >= descent.started and not descent.current(player, now):
+                player.travel.guide_landing = None
         if self.scripted and not self.scripted.valid(player, max(now, self.scripted.started)):
             self.scripted.cancel(player)
         if player.travel and player.travel.relocation:
