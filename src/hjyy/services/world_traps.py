@@ -24,6 +24,7 @@ import math
 import time
 from uuid import uuid4
 
+from . import xianyu_roof
 from .scene_catalog import SceneCatalog
 from .tables import TableError, positive, position
 
@@ -144,6 +145,13 @@ def _ready(player):
             and not player.combat.dead)
 
 
+def in_flight(player):
+    """Use the same navigation owner when entering and pressing a prompt."""
+    navigation = getattr(xianyu_roof, 'navigation', None)
+    flight = navigation(player) if navigation else getattr(player.air, 'scripted', None) or player.roof
+    return player.air.active or flight is not None
+
+
 async def enter_interactive(world, player, serial, *, now=None):
     """Prompt one trap that the caller knows is armed. Caller holds player.lock.
 
@@ -209,7 +217,7 @@ async def press_interactive(world, player, trap_id):
     now = time.monotonic()
     if flow:
         now = max(now, flow.last_now)
-        if (player.air.active or player.roof is not None
+        if (in_flight(player)
                 or player.session.entity.wire_id not in inst.members_in_space
                 or serial not in flow._active_trap_serials()
                 or now < memory.ready_at.get(trap_id, 0)):

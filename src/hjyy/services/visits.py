@@ -6,7 +6,7 @@ import time
 from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
-from . import chapter, chapter_rules, mounts, qinggong, story_engine
+from . import chapter, chapter_rules, mounts, p9_jianghu_adventure, qinggong, story_engine, world_traps
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import TableError, _freeze
@@ -264,13 +264,32 @@ class Visits:
         body, limits = self._destination(player, dest, returning=dest == self.home and reason != 'console')
         return await self._transfer(player, body, limits, reason)
 
+    @staticmethod
+    def shares_position(tw, source, dest):
+        """WorldManager.__change_to_plane:754, scene_info keyed by scene number."""
+        rows = tw.rows['scene_info']
+        old, new = rows.get(source, {}), rows.get(dest, {})
+        return (old.get('map_no') is not None and old['map_no'] == new.get('map_no')
+                and any(row.get('no_move_transfer') in (1, 2) for row in (old, new)))
+
+    @staticmethod
+    def cancel_arrival(player):
+        player.arrival_actions.clear()
+        player.arrival_deadline = 0.0
+        player.return_unconfirmed = player.retained_transfer = False
+        player.arrival_scope = None
+
     async def _transfer(self, player, body, limits, reason, *, space_id=None):
         dest = body.spaceno
         limits.destination(body.position, body.yaw)
-        player.arrival_actions.clear()
         actor, session, world = player.actor, player.session, self.world
         source = actor.body.spaceno
         info = world.tw.get('scene_info', dest) if world.app.config.catalog_items else {}
+        # Only a confirmed, unchanged server pose is safe. A nearby return
+        # point, a pending transfer or a provisional flight pose is not.
+        retained = (bool(info) and not player.pending and not player.air.active
+                    and self.shares_position(world.tw, source, dest)
+                    and tuple(actor.body.position) == tuple(body.position))
         # scene_info.is_persona applies to every entry path, including chapter
         # transfers. Never publish a personal room in the public instance map.
         if space_id is None and info and (info.get('is_persona') or (
@@ -302,6 +321,7 @@ class Visits:
         async with movement_delivery(session):
             await player.view.depart(next(world.epochs))
             player.view.task_npcs = None
+            started = time.monotonic()
             await session.conn.send_batch(batch)
         if session.state != 'IN_GAME' or world.players.get(actor.guid) is not player:
             raise MoveError('expired_player')
@@ -319,25 +339,36 @@ class Visits:
         if world.app.config.catalog_items:
             player.combat.enter_scene(world.tw, dest)
         player.travel = Travel.start(limits, now)
-        player.return_unconfirmed = False
+        self.cancel_arrival(player)
+        player.transfer_started = started
         player.arrival_deadline = now + ARRIVAL_TIMEOUT
+        if retained:
+            player.arrival_scope = self._arrival_scope(player)
+            player.retained_transfer = player.arrival_scope is not None
         session.last_move_stamp = None
         session.log('protocol', event='map_change', source=source, dest=dest, cause=reason,
-                    epoch=player.view.epoch, position=body.position, yaw=body.yaw)
+                    epoch=player.view.epoch, position=body.position, yaw=body.yaw,
+                    retained_transfer=player.retained_transfer)
         return dict(source=source, destination=dest, waiting_for_position=True)
+
+    async def expire_locked(self, player):
+        """A queued pose or load can reach the lock before the next world tick."""
+        if not player.arrival_deadline or time.monotonic() < player.arrival_deadline:
+            return False
+        await self.failed(player, 'arrival_timeout')
+        return True
 
     async def failed(self, player, reason):
         """At most one automatic return. Never start a second trip in a loop."""
         if not player.travel or not player.arrival_deadline:
             return
-        player.arrival_actions.clear()
         if player.actor.body.spaceno != self.home:
             await self.change(player, self.home, reason=reason)
         else:
             # A duplicate failure may still refer to the away scene. One
             # home correction is enough. Only a good sample can make the
             # avatar visible again or permit another outbound trip.
-            player.arrival_deadline = 0.0
+            self.cancel_arrival(player)
             player.return_unconfirmed = True
             body = player.session.char
             async with movement_delivery(player.session):
@@ -369,7 +400,7 @@ class Visits:
         return True
 
     async def run_arrival_actions_locked(self, player):
-        """Called only after the movement validator accepts position and yaw."""
+        """Run once after a validated pose or confirmed retained transfer."""
         if player.pending or not player.arrival_actions:
             return
         scope = self._arrival_scope(player)
@@ -385,7 +416,59 @@ class Visits:
         if player.arrival_actions and player.arrival_deadline <= time.monotonic():
             player.arrival_actions.clear()
         player.arrival_deadline = 0.0
-        player.return_unconfirmed = False
+        player.return_unconfirmed = player.retained_transfer = False
+        player.arrival_scope = None
         body = player.actor.body
         player.session.log('protocol', event='map_arrival', scene=body.spaceno,
                            position=body.position, yaw=body.yaw, epoch=player.view.epoch)
+
+    async def confirm_arrival_locked(self, player, now):
+        body = player.actor.body
+        scope = self._arrival_scope(player)
+        if scope is None:
+            return False
+        self.landed(player)
+        await self.run_arrival_actions_locked(player)
+        if player.pending or player.actor.body is not body or self._arrival_scope(player) != scope:
+            return False  # An arrival action started another transfer.
+        player.actor.stop_run(now, landing=True)
+        if player.pending_finish:
+            receipt, tid, number = player.pending_finish
+            player.pending_finish = None
+            await chapter.notify_locked(self.world, player, receipt, tid, number, chapter.DELETE, client=True)
+        return not player.pending and player.actor.body is body and self._arrival_scope(player) == scope
+
+    async def confirm_loading_locked(self, player, now):
+        """WorldManager.__all_load_complete:1050 carries no authoritative pose."""
+        if (not player.retained_transfer or not player.arrival_scope
+                or now >= player.arrival_deadline or player.arrival_scope != self._arrival_scope(player)
+                or not await self.confirm_arrival_locked(player, now)):
+            return False
+        if player.view.collection:
+            player.view.collection.observe(player.actor)
+        if self.world.app.config.auto_chapter:
+            player.view.scene_loaded = True
+            await chapter.recover_locked(self.world, player)
+        await self.position_triggers_locked(player, now, arriving=True)
+        return not player.pending
+
+    async def position_triggers_locked(self, player, now, *, arriving):
+        """Sample a checked ground pose under the character lock, once per owner."""
+        world = self.world
+        if player.pending or player.air.active or not world.app.config.catalog_items:
+            return
+        if world.app.config.auto_chapter:
+            await chapter.begin_locked(world, player, initial_load=arriving)
+            if player.pending:
+                return
+        await chapter.check_trap_locked(world, player)
+        # DungeonFlow owns both initial and dynamic traps. A second scan
+        # would close and reopen prompts for event-armed traps on every pose.
+        inst = world.dungeons.instance_for_player(player) if world.dungeons else None
+        if inst and inst.flow:
+            await inst.flow.check_position_locked(world, inst, player, now)
+        else:
+            await world_traps.step_traps_locked(world, player)
+        await p9_jianghu_adventure.movement_locked(world, player)
+        if player.task_arrival:
+            await chapter.resolve_arrival_locked(world, player, now, moved=True)

@@ -7,6 +7,8 @@ from hjyy.entities import account
 from hjyy.gateway.dispatcher import dispatch
 from hjyy.gateway.handshake import handshake
 
+FRAME_QUEUE_LIMIT = 64
+
 TRANSITIONS = {
     'WAIT_SEED': 'WAIT_SESSION_KEY', 'WAIT_SESSION_KEY': 'WAIT_CONNECT',
     'WAIT_CONNECT': 'ACCOUNT_READY', 'ACCOUNT_READY': 'WAIT_VERSION',
@@ -20,6 +22,9 @@ class Session:
         self.app, self.conn = app, conn
         self.session_id = uuid4().hex
         self.frame_number = 0
+        self.frame_received_at: float | None = None
+        self.frame_seq = 0
+        self.frame_backlog = 0
         self.last_trade_frame = 0
         self.trade_probe = None
         self.state = 'WAIT_SEED'
@@ -81,22 +86,49 @@ class Session:
                      positional_count=len(args), keyword_count=len(kwargs or {}),
                      payload_size=length, occurrence_count=count, **evidence)
 
+    async def _read_frames(self, frames):
+        """Only decode the stream here. All role and protocol state belongs to run()."""
+        try:
+            while True:
+                method, payload = await self.conn.read_frame()
+                await frames.put((time.monotonic(), method, payload))
+        finally:
+            # Drain good frames before propagating EOF or a malformed next frame.
+            frames.shutdown()
+
     async def run(self):
         self.log('sessions', event='connected')
         async with asyncio.timeout(self.app.config.handshake_timeout):
             await handshake(self)
             await account.activate(self)
-        while True:
-            async with asyncio.timeout(self.app.config.idle_timeout):
-                method, payload = await self.conn.read_frame()
-                # A second dispatch of this frame must keep the same operation key.
-                self.frame_number += 1
-                self.last_activity = time.monotonic()
-                await dispatch(self, method, payload)
-                self.rpc_shape.clear()
+        frames = asyncio.Queue(maxsize=FRAME_QUEUE_LIMIT)
+        reader = asyncio.create_task(self._read_frames(frames), name='gate-reader')
+        try:
+            while True:
+                async with asyncio.timeout(self.app.config.idle_timeout):
+                    try:
+                        received, method, payload = await frames.get()
+                    except asyncio.QueueShutDown:
+                        await reader
+                        return
+                    # Retries of a dispatch must keep the same trade operation key.
+                    self.frame_number += 1
+                    self.frame_seq = self.frame_number
+                    self.frame_backlog = frames.qsize()
+                    self.frame_received_at = self.last_activity = received
+                    try:
+                        await dispatch(self, method, payload)
+                        self.rpc_shape.clear()  # Keep failed RPC diagnostics for Server._serve.
+                    finally:
+                        self.frame_received_at = None
+                        self.frame_backlog = 0
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
 
     async def cleanup(self):
         self.lab_console = None
+        self.rpc_shape.clear()
         self.transition('CLOSED')
         try:
             if self.app.world and self.unknown_counts:

@@ -273,6 +273,9 @@ class Player:
     travel: Travel | None = None
     arrival_deadline: float = 0.0
     return_unconfirmed: bool = False
+    retained_transfer: bool = False
+    arrival_scope: tuple[str, bytes, int] | None = None
+    transfer_started: float = 0.0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     task: asyncio.Task | None = None
     air: Airborne = field(default_factory=Airborne)
@@ -858,7 +861,6 @@ class World:
         if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
             raise MoveError('expired_player')
         now = time.monotonic()
-        player.roof = None
         player.air.cancel(player, now)
         if self.app.config.catalog_items:
             await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
@@ -1009,6 +1011,8 @@ class World:
                     await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
     async def _watch(self, player, login_revision):
+        from hjyy.entities.player_avatar import flush_pending_correction
+
         session = player.session
         try:
             if self.app.config.catalog_items:
@@ -1040,9 +1044,10 @@ class World:
                     player.actor.activity.tick(now)
                     if player.task_arrival:
                         await chapter.resolve_arrival_locked(self, player, now)
-                    if player.arrival_deadline and now >= player.arrival_deadline:
-                        await self.visits.failed(player, 'arrival_timeout')
+                    if player.arrival_deadline:
+                        await self.visits.expire_locked(player)
                     if not player.pending:
+                        await flush_pending_correction(player, now)
                         if self.app.config.catalog_items:
                             stamp = int(time.time())
                             today = day_play.game_day(self.tw, stamp)
@@ -1103,7 +1108,7 @@ class World:
         if player is None or player.session is not session:
             return
         del self.players[session.entity.guid]
-        player.arrival_actions.clear()
+        self.visits.cancel_arrival(player)
         failures = []
 
         @contextmanager

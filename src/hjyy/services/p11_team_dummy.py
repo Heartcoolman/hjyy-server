@@ -159,11 +159,13 @@ class Dummies:
             room.spawn(self.world)
             self.rooms[pid] = room
             try:
+                from .visits import Visits
+
                 # WorldManager.__change_to_plane:754 retains orientation for
                 # no_move_transfer. DummyStatService:40–50 builds four walls
                 # around the current pose (±15) before the landing correction.
                 # The generic scene entrance can be outside that enclosure.
-                if info.get('no_move_transfer'):
+                if Visits.shares_position(tw, body.spaceno, scene):
                     xyz, yaw = room.home[1:]
                 else:
                     xyz, yaw = tuple(info['entrance']), info['orientation']
@@ -178,8 +180,6 @@ class Dummies:
         player = room.player
         if self.instance_for_player(player) is not room:
             return
-        if player.pending:
-            player.arrival_actions.clear()
         room.stat = None
         await self.manager.commit(player, lambda data: data.update(dummy_stat_data=training()))
         scene, xyz, yaw = self.world.visits.return_point(player, room.home)

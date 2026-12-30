@@ -16,6 +16,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.protocol.prop_codec import encode
 from hjyy.sync.schema import View
+from . import airwalls
 from .movement import MoveError, movement_delivery
 
 # Event `No` values (hexm/common/consts/space_event_consts.py).
@@ -118,8 +119,8 @@ class EventEngine:
         self.scene = scene
         self.events = events or {}
         self.monsters = monsters or {}
-        self.dynamic_airwalls = dynamic_airwalls or {}
-        self.active_walls = {i for i, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
+        self.dynamic_airwalls = dynamic_airwalls if dynamic_airwalls is not None else {}
+        self.active_walls = {i for i, _ in airwalls.loaded(self.dynamic_airwalls)}
         self._seq = 0
         self.scheduled = []  # (due, insertion order, serial)
         self.fired = set()
@@ -374,7 +375,7 @@ class DungeonFlow(EventEngine):
             rows.get(f'spaces.s{inst.spaceno}.trap') or {},
             rows.get(f'spaces.s{inst.spaceno}.npc') or {},
             rows.get(f'spaces.s{inst.spaceno}.monster') or {},
-            rows.get(f'spaces.s{inst.spaceno}.dynamic_airwall') or {},
+            airwalls.scene(inst.spaceno),
             rows.get(f'spaces.s{inst.spaceno}.interactPointStuff') or {},
             inst.boss_numbers, inst.avg_level, bounds,
             guide.get('instance_name', ''),
@@ -1113,7 +1114,7 @@ class DungeonFlow(EventEngine):
             for key, serial in list(memory.prompts.values()):
                 if key == scope and serial not in inside:
                     await world_traps.leave_interactive(world, player, serial)
-            if player.air.active or player.roof is not None:
+            if world_traps.in_flight(player):
                 return []
             entered = inside - memory.active
             for serial in sorted(entered):
