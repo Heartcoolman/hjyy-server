@@ -606,9 +606,9 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # into the air. Replay the resulting falls from those old anchors
         # separately. A server that did not send that correction must never
         # accept the same high frame as a new rise from its actual landing.
-        for source, floor, first, last, invalid in ((7040, 7123, 7128, 7143, 7131),
-                                                    (18486, 18538, 18544, 18554, None),
-                                                    (18554, 18573, 18578, 18604, 18583)):
+        for source, floor, first, last in ((7040, 7123, 7128, 7143),
+                                           (18486, 18538, 18544, 18554),
+                                           (18554, 18573, 18578, 18604)):
             with self.subTest(first=first):
                 self.setUp()
                 self.home.spaceno = 74
@@ -621,15 +621,13 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                 self.home.position = DECK[source][1]
                 for n, (stamp, point) in DECK.items():
                     if first <= n <= last and isinstance(point, tuple):
-                        # No matching jump or cast survived the old correction.
-                        # Once the fall exceeds the ground envelope it must stop.
-                        if n == invalid:
-                            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                                self.move(stamp, point)
-                            break
+                        # Falling spends no upward credit. The old source
+                        # becomes unreachable once the fall has completed.
                         self.move(stamp, point)
-                else:
-                    self.assertEqual(self.home.position, DECK[last][1])
+                self.assertEqual(self.home.position, DECK[last][1])
+                if DECK[source][1][1] - DECK[last][1][1] > movement.GROUND_CLEARANCE:
+                    with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
+                        self.move(DECK[last][0] + .1, DECK[source][1])
 
     def test_guide_landing_needs_matching_end_contact_floor_and_epoch(self):
         self.lesson(15248, (6973, *DECK[6973]))

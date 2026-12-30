@@ -422,8 +422,10 @@ class World:
         normal_items = NormalItems.load(tw) if config.catalog_items else None
         diamond_items = DiamondItems.load(tw) if config.catalog_items else None
         if config.catalog_items:
+            from . import battle_hits
             verify_catalog(CATALOG, tw)
             growth.check_tables(tw)
+            battle_hits.prepare(tw)
             if config.auto_chapter:
                 for name in ('xinshou_info', 'npc_navigate', 'pre_task_dialogs',
                              'slide_task_dialogs', 'finish_task_dialogs', 'rewards'):

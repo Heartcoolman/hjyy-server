@@ -533,6 +533,19 @@ def _healing_hate(world, player, ally, skill, restored, now, source_guid):
             body.publish(mob)
 
 
+def prepare(tw):
+    """Build the read-only first-cast and first-hit inputs before installing a catalog."""
+    from . import battle_math
+
+    for table in ('skill_dmg', 'battle_params', 'lost_skill_teach_base'):
+        if not tw.rows.get(table):
+            raise TableError(table, reason='missing_catalog')
+    _hit_points(tw)
+    _timed_only(tw)
+    for kind in graphs():
+        battle_math._modifiers(kind)
+
+
 def _timed_only(tw):
     """Exclude buff-owned hits from the client's ordinary skill report path."""
     from . import dungeon_cues

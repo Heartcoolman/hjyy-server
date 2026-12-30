@@ -4,13 +4,14 @@ TaskNavigate:172–182 reads both endpoints. StateNavigating:1566–1609
 follows the directed nav_diagram. A coach trip cannot authorize a flight.
 """
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from operator import itemgetter
 import time
 
 from . import navigation_data
-from .movement import ARRIVAL_RADIUS, ARRIVAL_TURN, POSE_INTERVAL, MoveError, _model, blocked_segment
+from .movement import (ARRIVAL_RADIUS, ARRIVAL_TURN, MOVIE_TIMEOUT, POSE_INTERVAL,
+                       MoveError, _model, blocked_segment)
 from .tables import position
 from .tw_data import generation_index
 
@@ -251,7 +252,7 @@ class Qfly:
 
     def near_end(self, xyz):
         a, b = self.keys[0][1], self.keys[-1][1]
-        return math.dist(xyz, b) <= min(ARRIVAL_RADIUS, math.dist(a, b) / 4)
+        return math.dist(xyz, b) <= min(ARRIVAL_RADIUS, max(1e-4, math.dist(a, b) / 4))
 
     @property
     def max_stride(self):
@@ -334,6 +335,7 @@ class NavigationFlight:
     passed: bool = False
     last: tuple | None = None
     motion: Qfly | None = None
+    same_node: bool = False
     closed: bool = False
     guide: object | None = None
 
@@ -399,8 +401,22 @@ class NavigationFlight:
         if self.goal and math.dist(player.actor.body.position, self.goal.source) > player.travel.limits.burst:
             return None
         edge, payload = match_event(player, data, (r.edge for r in self.candidates))
+        repeat = None
+        if not edge and not self.goal and not self.guide:
+            # P11957/12016. Re-entering navigation at a shared node can
+            # replay the arrival animation. Only the incoming directed edge
+            # already completed here can identify this same-node JumpDes.
+            receipt = player.air.qfly_landing
+            if (receipt and receipt.path and 0 <= now - receipt.landed < MOVIE_TIMEOUT
+                    and receipt.path.valid(player)
+                    and receipt.path.edge in edges(player.session.app.world.tw, receipt.scope[0])
+                    and math.dist(player.actor.body.position, receipt.dest) <= ARRIVAL_RADIUS
+                    and any(r.edge.start == receipt.dest for r in self.candidates)):
+                edge, payload = match_event(player, data, (receipt.path.edge,))
+                if edge:
+                    repeat = replace(receipt.path, origin=player.actor.body.position, takeoff=None)
         if edge:
-            path = next(r for r in self.candidates if r.edge is edge)
+            path = repeat or next(r for r in self.candidates if r.edge is edge)
             body = player.actor.body
             model = _model(player.session.app.world.tw, body)
             choice = self.guide.choice if self.guide else payload['flag']
@@ -410,12 +426,15 @@ class NavigationFlight:
             # StateRiding.on_navi_start_fly:149 temporarily hides the mount.
             # No ground leave RPC is required for that animation (P19114).
             from .p10_scene import root
-            if not self.goal and (path.flow is None or root(player, 'mount').get('is_riding')):
+            if not self.goal and (repeat or path.flow is None or root(player, 'mount').get('is_riding')):
                 launch = path.takeoff or body.position
                 if launch != body.position and blocked_segment(player, launch, edge.dest):
                     return None
                 self.motion = Qfly.bind(model, clip, launch, edge.dest)
                 self.started = now
+            if repeat:
+                player.air.qfly_landing = None
+                self.same_node = True
             self.path = path
             self.announced = True
             player.travel.interrupt('navigation')
@@ -513,8 +532,14 @@ class NavigationFlight:
     def reached(self, tw, pos, limits, now):
         dest = self.air_end
         if self.motion:
+            # At a repeated node the last near-zero XZ step can precede
+            # STOP by a whole sampling window. Still require the apex,
+            # both exact end samples and the original animation duration.
+            phase = self.motion.phase
+            if self.same_node and self.motion.reach - phase <= MAX_GAP / 2:
+                phase = self.motion.reach
             return (self.passed and self.last is not None and self.motion.near_end(self.last)
-                    and self.motion.near_end(pos) and self.motion.phase >= self.motion.reach
+                    and self.motion.near_end(pos) and phase >= self.motion.reach
                     and now >= self.started + max(self.motion.reach, self.motion.end - JITTER))
         return (self.passed and self.last is not None and self.anchor is not None
                 and math.dist(self.last, dest) <= limits.burst
@@ -676,6 +701,7 @@ class QflyLanding:
     dest: tuple
     landed: float
     settled: bool = False
+    path: Route | None = None
 
     def duplicate(self, player, pos):
         return (type(pos) is list and position(tuple(pos)) and scope(player) == self.scope
@@ -821,8 +847,8 @@ async def local_locked(world, player, start, args, now, *, flight=None):
     if jump.goal:
         await jump.goal.complete(world, player)
     else:
-        if jump.motion:
-            air.qfly_landing = QflyLanding(jump.path.scope, jump.ground, now)
+        air.qfly_landing = QflyLanding(jump.path.scope, jump.ground, now,
+                                        settled=not jump.motion, path=None if jump.same_node else jump.path)
         air.descent = LandingDescent.at_landing(player, jump.path, now)
         inst = world.dungeons.instance_for_player(player) if world.dungeons else None
         if inst and inst.flow:
