@@ -269,16 +269,28 @@ class TaskGoal:
         return ((self.scope is None or self.scope == xianyu_roof.scope(player))
                 and _current(world, player) == (self.task, self.number, self.epoch))
 
+    def _guide_step(self, player):
+        progress = getattr(player, 'guide_progress', None)
+        if progress and progress.epoch == self.epoch and progress.active:
+            section, step = progress.active
+            row = player.session.app.world.tw.rows['guider_task'].get(step, {})
+            if (row.get('period') == section and row.get('special') == 'jump'
+                    and row.get('related_task_id') == self.number):
+                return row
+        return {}
+
+    def guide_choice(self, player):
+        # StateGuiderJump.__do_fly_next uses special_list[3] locally
+        # but sends JumpDes.flag=0. Only the active lesson may override
+        # the navipoint choice for this exact task endpoint.
+        spec = self._guide_step(player).get('special_list') or ()
+        if len(spec) == 4 and spec[:3] == self.air_end and float(spec[3]).is_integer():
+            return int(spec[3])
+
     def guide_pause(self, player):
         # Guider.pre_exec_task:727. Only an active, related stop at this endpoint.
-        guide = getattr(player, 'guide_progress', None)
-        if not guide or guide.epoch != self.epoch or not guide.active:
-            return False
-        section, step_id = guide.active
-        step = player.session.app.world.tw.rows['guider_task'].get(step_id, {})
-        return (step.get('period') == section and step.get('special') == 'jump'
-                and step.get('related_task_id') == self.number and step.get('is_stop') == 1
-                and step.get('special_list') == self.air_end)
+        step = self._guide_step(player)
+        return step.get('is_stop') == 1 and step.get('special_list') == self.air_end
 
     def reached(self, tw, pos, last):
         bottom, top = sorted((self.air_end[1], self.ground[1]))
