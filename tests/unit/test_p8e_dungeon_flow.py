@@ -137,9 +137,13 @@ class P8EDungeonFlowTest(OfflineTest):
             desc='confirmed arrival')
         inst = self.mgr.instance_for_player(player)
         self.assertIsNotNone(inst)
+        # A tick during transfer excludes pending players. The snapshot
+        # precedes confirmation, so it alone cannot establish a recipient
+        # for Flow.flush once we stop the dungeon clock.
         await peer.wait_for(
-            lambda: 'fuben_info' in peer.space_data and 'quest_no' in peer.space_data,
-            desc='initial space data snapshot')
+            lambda: player.session.entity.wire_id in inst.members_in_space
+            and 'fuben_info' in peer.space_data and 'quest_no' in peer.space_data,
+            desc='confirmed dungeon membership and initial space data snapshot')
         await self._cancel_loop()
         self.clock = time.monotonic()
         self.wall = time.time()
@@ -385,6 +389,9 @@ class P8EDungeonFlowTest(OfflineTest):
                 desc='entry snapshot')
         inst = self.mgr.instance_for_player(lp)
         self.assertIsNotNone(inst)
+        await leader.wait_for(
+            lambda: all(player.session.entity.wire_id in inst.members_in_space for _, player in peers),
+            desc='confirmed dungeon team membership')
         await self._cancel_loop()
         self.clock = time.monotonic()
         self.wall = time.time()
