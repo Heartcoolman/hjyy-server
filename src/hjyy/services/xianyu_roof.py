@@ -401,6 +401,14 @@ class NavigationFlight:
         if self.goal and math.dist(player.actor.body.position, self.goal.source) > player.travel.limits.burst:
             return None
         edge, payload = match_event(player, data, (r.edge for r in self.candidates))
+        guide_choice = None
+        if not edge and self.goal and type(data) is dict and data.get('flag') == 0:
+            guide_choice = self.goal.guide_choice(player)
+            if guide_choice is not None:
+                choices = {replace(r.edge, choice=0): r.edge for r in self.candidates
+                           if r.edge.dest == self.goal.air_end}
+                match, payload = match_event(player, data, choices)
+                edge = choices.get(match)
         repeat = None
         if not edge and not self.goal and not self.guide:
             # P11957/12016. Re-entering navigation at a shared node can
@@ -420,6 +428,8 @@ class NavigationFlight:
             body = player.actor.body
             model = _model(player.session.app.world.tw, body)
             choice = self.guide.choice if self.guide else payload['flag']
+            if guide_choice is not None:
+                choice = guide_choice
             clip = navigation_data.curve(body, model, payload['graph'], choice)
             if not clip or blocked_segment(player, body.position, edge.dest):
                 return None

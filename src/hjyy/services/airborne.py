@@ -297,6 +297,14 @@ class Airborne:
                     and 0 <= now - self._early_land <= limits.burst / limits.max_speed)
         if not self._touched_down:
             return False
+        if self._restarted and not self._routes:
+            return False
+        # A paid first stage may overtake the second stable contact pose.
+        # Keep the rollback body, and allow no further unsettled launch.
+        if (not self._routes and self._stage and self._run_contact
+                and self._at_ground(player, now)
+                and self._flight.position[1] < self._peak - STABLE_HEIGHT):
+            return True
         if self._previous is not None and _same_floor(self._ground.position, self._flight.position):
             return True
         if not self._routes and self._contact_step and self._at_ground(player, now):
@@ -372,7 +380,7 @@ class Airborne:
         if self.active:
             if not self.can_relaunch(player, now):
                 return False
-            self._restarted |= not self.on_land
+            self._restarted = True
         else:
             self._restarted = False
             self._ground = player.actor.body
@@ -610,6 +618,8 @@ class Airborne:
                 landing.contact = now
         if queue := getattr(player.travel, 'queued', None):
             queue.contact(player.combat.cast, on_land)
+        if roll := getattr(player.travel, 'roll', None):
+            roll.contact(player.combat.cast, on_land)
         self._level_since = None
         if self.descent and not self.descent.contact(player, on_land, now):
             self.descent = None
@@ -706,6 +716,15 @@ class Airborne:
                 self._contact_pos = None
             self._mark_contact()
         self._stable = prev is not None and abs(pos[1] - prev[1]) <= STABLE_HEIGHT
+        # StateJump.__cue_jump_land and SyncMainPlayer.change_on_land
+        # are independent. A platform can intersect the arc at its apex
+        # (P7449–7507). Require checked, level travel after both cues.
+        if (self._stage and self._land_cue and self.on_land and self._stable and prev
+                and self._run_contact and self._off_ground and self._lifted
+                and abs(pos[1] - self._run_contact[1]) <= STABLE_HEIGHT
+                and math.dist(self._run_contact[::2], prev[::2]) > ARRIVAL_RADIUS
+                and math.dist(self._run_contact[::2], pos[::2]) > ARRIVAL_RADIUS):
+            self._touched_down = True
         # Q2959–2969, Q3006–3013: RUN contact may arrive after two
         # consecutive downhill steps. Require horizontal support for both.
         if (self._run_fall and self._land_cue and prev and pos[1] < prev[1]

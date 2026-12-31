@@ -982,7 +982,9 @@ class Combat:
                         self.flight_ended = cast.epoch, now, row
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         if getattr(player, 'travel', None):
-            player.travel.end_skill(cast, received_at)
+            # expiry uses wall time. Movement frames use the gateway's
+            # monotonic clock, so pass the decision, not the timestamp.
+            player.travel.end_skill(cast, received_at, expired=now is not None and now >= cast.expiry)
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
         self.cast = None

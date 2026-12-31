@@ -261,7 +261,7 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
     # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
     # A transient contact can restart RUN before the first stable ground.
     downhill = (not old and code == (RUN | START) and air.can_resume_run(player, tick))
-    relaunch = bool(not old and code & START and (air.on_land or code & STAGE == 1)
+    relaunch = bool(not old and code & START and code & STAGE == 1 and not code & RUN
                     and air.can_relaunch(player, tick))
     if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):
         return _reject(player, actions.JUMP, 'unsettled_landing')
@@ -277,7 +277,7 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
     now = time.time()
     jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
     required = cost(tw, school, attrs, code)
-    if old & FAST and old & FALL and code & START and code & STAGE == 1 and required <= 0:
+    if required <= 0 and (relaunch or old & FAST and old & FALL and code & START and code & STAGE == 1):
         return _reject(player, actions.JUMP, 'invalid_transition')
     if jump['JP'] < required:
         _reject(player, actions.JUMP, 'not_enough_jp')

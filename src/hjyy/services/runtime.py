@@ -873,7 +873,7 @@ class World:
             player.view.collection.observe(actor)
         actor.stop_run(now, landing=True)
         if player.travel:
-            player.travel.relocate(now)
+            player.travel.relocate(now, settle=True)
         session.log('protocol', event='local_relocation', scene=scene_id,
                     position=xyz, yaw=yaw, source=source)
         return dict(map=scene_id, position=xyz, yaw=yaw)
