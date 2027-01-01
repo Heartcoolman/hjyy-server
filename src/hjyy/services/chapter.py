@@ -76,13 +76,9 @@ def _independent(tw, number):
 
 
 def _material_targets(tw, row, level):
-    if not (row.get('normal_stuffs_no') or row.get('need_stuffs_no')
-            or row.get('seller_stuff_no') or row.get('need_collection_stuff_no')):
+    if not task_materials.has_objective(row):
         return {}
-    try:
-        return task_materials.requirements(tw, row['no'], max(1, level or 1))
-    except TableError:
-        return {}
+    return task_materials.requirements(tw, row['no'], max(1, level or 1))
 
 
 def _refresh_material_progress(state, tw, tid):
@@ -90,9 +86,7 @@ def _refresh_material_progress(state, tw, tid):
     if not item or _legacy_segment(tw, item.get('No')):
         return ()
     row = tw.get('tasks', item['No'])
-    if not (row.get('normal_stuffs_no') or row.get('need_stuffs_no') or row.get('seller_stuff_no')):
-        return ()
-    if not _material_targets(tw, row, state['base'].get('level')):
+    if not task_materials.has_objective(row):
         return ()
     before = {k: item.get(k) for k in rules.DERIVED_MAPS}
     try:
@@ -462,7 +456,7 @@ def material_updates(props, delivery):
                 and cycled_tasks.school_instance(tid, item)):
             yield tid, {'task_no': item['No']}, INSERT, []
             continue
-        seller = 'seller_stuff_num' in item and 'cycle_number' not in item
+        seller = bool({'seller_stuff_num', 'need_stuffs_num'} & item.keys()) and 'cycle_number' not in item
         fields = (('normal_stuffs_num', 'seller_stuff_num', 'need_stuffs_num')
                   if seller or 'cycle_number' in item and tid != str(cycled_tasks.GUILD_LOOP)
                   else ('normal_stuffs_num',))
@@ -981,13 +975,31 @@ async def play_finish_animation(player, tid, row):
     await session.reply('task_play_finish_animation', {'task_no': row['no']})
 
 
+def gameplay_targets(tw, tasks, event, scene, *, param=None):
+    """Bind an authoritative gameplay event to pending, owned instances."""
+    game = rules.PLAY_EVENTS[event]
+    for tid, item in instances(tasks):
+        if item.get('state') != DOING or item.get('ID') != tid:
+            continue
+        row = tw.get('tasks', item['No'])
+        if (row.get('task_play_finish') == (game,)
+                and row.get('task_play_finish_param') == (None if param is None else (param,))
+                and row.get('parallel_universes', scene) == scene
+                and item.get(rules.GAMEPLAY, 0) < rules.play_quota(row)):
+            yield tid, row
+
+
 async def _mark(world, player, tid, number, field, *, value=None):
     generic = (story_engine.is_generic_main(world.tw, number) and not _legacy_segment(world.tw, number)
                or tid in cycled_tasks.school_ids(world.tw))
 
     def change(state):
         entry = state[TASKS][tid]
-        if value is not None:
+        if field == rules.GAMEPLAY:
+            row = world.tw.get('tasks', number)
+            if not rules.advance_play(entry, row, value):
+                raise FieldError((TASKS,), 'invalid_gameplay')
+        elif value is not None:
             entry[field] = value
         elif field in rules._INT_FIELDS:
             entry[field] = 1
@@ -1228,7 +1240,7 @@ def arm_interrupt(player, mode):
     return dict(armed=True, task=item['No'], mode=mode)
 
 
-def active_drama(world, player, *, tid=None, scene=None):
+def active_drama(world, player, *, tid=None, scene=None, resume=False):
     """TaskService:1684. Only a server-owned doing task can name a private room.
 
     Prefer the tracked task on login and coach navigation. Some fetch flows
@@ -1243,7 +1255,8 @@ def active_drama(world, player, *, tid=None, scene=None):
         if (tid is not None and key != tid or item.get('state') != DOING or item.get('ID') != key):
             continue
         row = tw.rows['tasks'].get(item['No'])
-        dest = row and story_engine.drama_destination(tw, row)
+        destination = story_engine.resume_destination if resume else story_engine.drama_destination
+        dest = row and destination(tw, row)
         if not dest or scene is not None and scene != dest:
             continue
         base = props.snapshot_root('base', View.OWNER)
@@ -1254,7 +1267,7 @@ def active_drama(world, player, *, tid=None, scene=None):
             continue
         if not late.story_access(tw, props, row, key):
             continue
-        route = story_engine.drama_entry(tw, row, done)
+        route = story_engine.drama_entry(tw, row, done, resume=resume)
         if key == bag.get(CURRENT):
             return route
         if route:
@@ -1265,7 +1278,8 @@ def active_drama(world, player, *, tid=None, scene=None):
 async def enter_drama_locked(world, player, reason, *, tid=None, scene=None, route=None, exiting=False):
     """Share the ordinary visit handshake and travel restrictions across all entry paths."""
     from . import coach, visits
-    route = route or active_drama(world, player, tid=tid, scene=scene)
+    route = route or active_drama(world, player, tid=tid, scene=scene,
+                                   resume=reason == 'chapter_resume')
     if not route:
         return False
     room = route.scene
@@ -1390,10 +1404,16 @@ def _near_receiver(tw, row, body):
     return True
 
 
-def valid_answer_percent(percent):
+def valid_answer_percent(percent, row=None):
     # TW normal_answer_panel.py:284 and normal_answer_panel_new.py:405 both
     # submit float(_right) / _sum. TaskService:1607 forwards the ratio unchanged.
-    return type(percent) in (int, float) and 0 <= percent <= 1
+    if type(percent) not in (int, float) or not 0 <= percent <= 1:
+        return False
+    if not row:
+        return True
+    correct = row['ques_num'] * percent
+    return (not row.get('ques_all_right') or percent == 1) and math.isclose(
+        correct, round(correct), abs_tol=1e-6)
 
 
 def _school_destination(tw, tid, row):
@@ -1431,7 +1451,10 @@ async def _school_objective(world, player, name, tid, item, row, stuffs, extra):
                 or not story_engine.debate_choice(tw, row['ques_argue_no'], stuffs, extra[1])[0]
                 or late._outcome(tw, row['no'], extra[0]) != ()):
             return 'debate_branch'
-    if key == rules.NORMAL_Q and not valid_answer_percent(stuffs):
+    if key == rules.GAMEPLAY and (type(stuffs) is not int or stuffs in rules.PLAY_EVENTS.values()
+                                  or row.get('task_play_finish') != (stuffs,)):
+        return 'task_conditions'
+    if key == rules.NORMAL_Q and not valid_answer_percent(stuffs, row):
         return 'task_conditions'
     if key == rules.CUTSCENE and len(pending) != 1:
         return 'premature_animation'
@@ -1441,7 +1464,8 @@ async def _school_objective(world, player, name, tid, item, row, stuffs, extra):
             or not rules.in_range(tw, row, key, body.spaceno, body.position)):
         return await _failure(player.session, name, tid, row['no'], rules.REQUIRED[key])
     try:
-        await _mark(world, player, tid, row['no'], key)
+        await _mark(world, player, tid, row['no'], key,
+                    value=stuffs if key == rules.GAMEPLAY else None)
     except FieldError as exc:
         if exc.reason not in ('event_materials', 'bag_full', 'over_limit'):
             raise
@@ -1778,7 +1802,12 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             level > 129 or base.get('rebirth_level', 0)
             or row.get('open_level', 1) > level_cap.realm_cap(tw, world.app.config)):
         return await _failure(session, name, tid, number, task_materials.LEVEL)
-    mat_targets = {} if strict_legacy else _material_targets(tw, row, level)
+    try:
+        mat_targets = {} if strict_legacy else _material_targets(tw, row, level)
+    except TableError as exc:
+        session.log('protocol', event='unsupported_task_materials', template=number,
+                    table=exc.table, field=exc.field, reason=exc.reason)
+        return await _failure(session, name, tid, number, task_materials.MISMATCH)
 
     if name in rules.REQUESTS:
         key = rules.REQUESTS[name]
@@ -1847,10 +1876,11 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                 return 'task_conditions'
             if key == rules.GAMEPLAY:
                 allowed = row.get('task_play_finish') or ()
-                if allowed and (type(stuffs) is not int or stuffs not in allowed):
+                if (type(stuffs) is not int or stuffs not in allowed
+                        or stuffs in rules.PLAY_EVENTS.values()):
                     return await _failure(session, name, tid, number, rules.REQUIRED[rules.GAMEPLAY])
             elif key == rules.NORMAL_Q:
-                if not valid_answer_percent(stuffs):
+                if not valid_answer_percent(stuffs, row):
                     return await _failure(session, name, tid, number, rules.REQUIRED[rules.NORMAL_Q])
             elif key in (rules.PINTU, rules.CUTSCENE):
                 pass
@@ -1869,7 +1899,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                         session.log('protocol', event='task_wait_for_position', template=number)
                     return None
                 return await _failure(session, name, tid, number, rules.REQUIRED.get(key, 26))
-        value_arg = 1 if key == rules.NORMAL_Q else (1 if key == rules.GAMEPLAY else None)
+        value_arg = stuffs if key == rules.GAMEPLAY else None
         return await _mark(world, player, tid, number, key, value=value_arg)
 
     if not fetching and name == side.HAND_IN:
@@ -1981,8 +2011,18 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             raise SettlementInterrupted()
         return b'finished'
 
+    post = None
+    if not fetching and row.get('finish_task_get_mail'):
+        from . import mail
+        try:
+            post = mail.task_letter(tw, props.entity_id, tid, row, int(time.time()))
+        except (TableError, mail.MailError) as exc:
+            session.log('protocol', event='task_mail_rejected', template=number,
+                        mail=row['finish_task_get_mail'], reason=str(exc))
+            return await _failure(session, name, tid, number, task_materials.REWARD)
     try:
-        receipt = await world.change_locked(player, 'chapter.' + name + '.' + tid, change)
+        receipt = await world.change_locked(player, 'chapter.' + name + '.' + tid, change,
+                                            extra_commit=post)
     except SettlementInterrupted:
         session.log('protocol', event='chapter_rollback', template=number, revision=props.revision)
         raise

@@ -130,7 +130,7 @@ _STUFF = Rule(dict, _OWN, children={
     'wrap_count': Rule(int, _OWN),
     'bind': Rule(int, _OWN),
     'stuff_add_ts': Rule(int, _OWN),
-    'ts_got': Rule(int, _OWN),
+    'ts_got': Rule(int, Flag.SERVER_ONLY),
 })
 
 _MENTOR_STUFFS = Rule(dict, _OWN, keys=(int, str, bytes), string_key=INSTANCE_ID,

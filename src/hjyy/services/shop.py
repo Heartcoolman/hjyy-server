@@ -110,7 +110,7 @@ def _buy_guide_face(state, bag, row, count, body, now):
     The five single-use offers take the previous quest's token as currency.
     goto_btn_config[183] leads to Xiao Hong, npcs[18001].button_1_params=(47,).
     """
-    from . import chapter, p9_jianghu_adventure as adventure, story_engine
+    from . import chapter, p9_jianghu_adventure as adventure, story_engine, task_materials
     from .item_routing import consume_material
 
     tw, no, item = bag.data, row['goods_no'], row['prop_equip_no']
@@ -122,16 +122,27 @@ def _buy_guide_face(state, bag, row, count, body, now):
         return LIMIT
     for tid, owned in chapter.instances(state.get(chapter.TASKS, {})):
         task = tw.get('tasks', owned['No'])
-        if (task.get('seller_stuff_no') != (item,) or owned.get('ID') != tid
-                or owned.get('state') != DOING or not adventure.active_goal(state, tw, owned['No'])):
+        offer = task_materials.permanent_offer(tw, task, item)
+        if (not offer or offer[0] != no or owned.get('ID') != tid or owned.get('state') != DOING
+                or task['no'] in state[chapter.FINISHED]):
             continue
-        vendor = tw.get('goto_btn_config', task['go_to_button'])
+        if offer[1] in state.get('character', {}).get('faces', {}):
+            return LIMIT
+        if adventure.goal_task(tw, owned['No']):
+            if not adventure.active_goal(state, tw, owned['No']):
+                continue
+            vendor = tw.get('goto_btn_config', task['go_to_button'])
+        elif task['no'] in adventure.direct_exchanges(tw):
+            vendor = {'npc_id': task['seller_id'], 'space_id': task['seller_space_id']}
+        else:
+            continue
         npc = tw.get('npcs', vendor['npc_id'])
         parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
         prior, = task['pre_task']
         if (not state[chapter.FINISHED].get(prior) or state['base']['level'] < task['open_level']
                 or tw.get('npcshop_stuffs', item)['items_no'] != (no,)
-                or tw.get('tasks', prior).get('reward_stuffs_no') != (row['currency_type'],)
+                or not task.get('seller_id') and tw.get('tasks', prior).get(
+                    'reward_stuffs_no') != (row['currency_type'],)
                 or npc.get('button_1_function') != 48 or npc.get('button_1_params') != (parent,)
                 or not story_engine.near_npc(tw, body, vendor['space_id'], vendor['npc_id'])):
             return FORBIDDEN
@@ -148,6 +159,7 @@ def _buy_guide_face(state, bag, row, count, body, now):
             raise
         state[NORMAL_BAG] = draft[NORMAL_BAG]
         record_purchase(state, no, count, now)
+        owned.update(task_materials.progress(state, tw, tid))
         return OK
     return FORBIDDEN
 
@@ -232,7 +244,7 @@ def buy(state, bag, no, count, now, *, body=None):
         return INVALID
     tw = bag.data
     row = tw.rows['npcshop_items'].get(no)
-    if (row and row.get('goods_no') == no and row.get('npcshop_np') == 59
+    if (row and row.get('goods_no') == no
             and tw.rows['stuff_items'].get(row.get('prop_equip_no'), {}).get('face_id')):
         return _buy_guide_face(state, bag, row, count, body, now)
     if row and row.get('goods_no') == no and row.get('currency_type') in TOKENS:

@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.services.tables import BUILD, TableError, unique
+from hjyy.services import tw_export
 from hjyy.services.tw_export import (EXPORT, M2DE, SUPPLEMENTS, WAVE9C_FISHPOINT,
                                     _checked, files, supplement_lock)
 
@@ -27,6 +28,55 @@ PROFILE = """
 (deny file-write* (subpath (param "RESEARCH")) (subpath (param "BACKUPS")))
 (deny file-read* (literal (param "APK")))
 """
+
+
+def wallet_catalog():
+    """Static declarations in money_consts.py, joined to the locked wealth table.
+
+    Resolve named wallets before applying the actual client fallback predicate.
+    Never execute client code or infer a route from an unregistered number.
+    """
+    sys.path.insert(0, str(ROOT))
+    try:
+        from scripts.inspect_tw_archive import reader, pyc_tool, standard
+    finally:
+        sys.path.pop(0)
+    from hjyy.services.tw_table_loader import load_table_with_meta
+
+    module = 'hexm/common/consts/money_consts.py'
+    with reader() as archive:
+        code = pyc_tool.convert_code_to_std27(archive.load_module_code(module))
+    ops = list(standard._instructions(code))
+    constants, attrs = {}, {}
+    for i, op in enumerate(ops):
+        if op.op == 90 and ops[i - 1].op == 100:
+            off = ops[i - 1].offset + 1
+            val = code.consts[int.from_bytes(code.code[off:off + 2], 'little')]
+            if type(val) is int:
+                constants[op.arg] = val
+        if op.op == 90 and op.arg in ('TOKEN_TAG_ATTR_NAME_DICT', 'MONEY2ATTR_NAME'):
+            start = next(j for j in range(i - 1, -1, -1) if ops[j].op == 105)
+            for j in range(start + 1, i, 3):
+                field, token, store = ops[j:j + 3]
+                if (field.op, token.op, store.op) != (100, 101, 54) or type(field.arg) is not str:
+                    raise TableError(module, reason='wallet_declaration')
+                attrs[constants[token.arg]] = field.arg
+    fn, = (c for c in code.consts if getattr(c, 'name', None) == b'is_festival_coin')
+    test = list(standard._instructions(fn))
+    # Python 2 COMPARE_OP 5. Refuse a changed predicate instead of guessing.
+    if ([(op.op, op.arg) for op in test[-4:]] != [
+            (124, 0), (116, 'TYPE_LIMIT_FESTIVAL_COIN'), (107, 5), (83, None)]
+            or len(attrs) != 30):
+        raise TableError(module, reason='currency_contract')
+    attrs[constants['TYPE_DIAMOND']] = 'diamond'
+    guild = {v for k, v in constants.items() if k.startswith(('TYPE_GUILD_', 'TYPE_TOKEN_GUILD_'))}
+    entry = files(EXPORT)['wealth_token_definition']
+    _checked(entry)
+    _, tokens = load_table_with_meta(entry.path)
+    coins = sorted(n for n in tokens if n not in attrs and n not in guild
+                   and n >= constants[test[-3].arg])
+    result = dict(build=BUILD, module=module, base=dict(sorted(attrs.items())), festival=coins)
+    return (json.dumps(result, separators=(',', ':')) + '\n').encode()
 
 
 def _sources():
@@ -71,7 +121,7 @@ def _verify(folder, expected):
 
 
 def _run_exporter(stage, tables):
-    env = dict(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(TOOLS),
+    env = dict(PYTHONDONTWRITEBYTECODE='1', PYTHONHASHSEED=os.getenv('PYTHONHASHSEED', '0'), PYTHONPATH=str(TOOLS),
                PYTHONPYCACHEPREFIX=str(stage / '.cache'), TMPDIR=str(stage))
     # Dedicated script-only groups must never replace a binary table.
     modes = {entry.get('source', 'bin_table').split(':')[0] for entry in tables.values()}
@@ -126,6 +176,9 @@ def _install(stage, target):
 def prepare(*, check=False, rebuild_check=False):
     if check and rebuild_check:
         raise ValueError('conflicting modes')
+    tw_export.wallet_catalog()
+    if rebuild_check and wallet_catalog() != tw_export.WALLETS.read_bytes():
+        raise TableError('wallets', reason='source_mismatch')
     groups = _sources()
     pending = []
     for folder in SUPPLEMENTS:

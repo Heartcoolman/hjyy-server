@@ -141,8 +141,8 @@ _DIG_TASK = _record(
 
 ANTIQUE = _record(
     dig_task=_DIG_TASK, target_antique=_str(),
-    **_ints('today_total_bury_num', 'today_total_dig_num'),
-    special_dig_num=_map(_int(), str),
+    **_ints('today_total_bury_num', 'today_total_dig_num', flags=_STORE),
+    special_dig_num=_map(_int(_STORE), str, _STORE),
     # server receipts
     buried=_ledger(), day=_int(_STORE), dunhuang_day=_int(_STORE),
     collected=_map(_int(_STORE), int, _STORE))
@@ -179,14 +179,15 @@ def _entries(children, item):
 _BOUNTY = _record(**_ints('No', 'num', 'cost', 'inst_no', 'start_ts', 'end_ts', 'fetch'), ID=_str(),
                   # server receipt of the tokens taken, for the refund
                   paid_low=_int(_STORE), paid_high=_int(_STORE))
-XUANSHANG = _entries({'num_map': _map(_int()), 'instance_num_map': _map(_int()),
-                      'finish_num_map': _map(_int()), 'check_banggong_buchang': _int(_STORE)},
-                     _BOUNTY)
+XUANSHANG = _entries({
+    **dict.fromkeys(('num_map', 'instance_num_map', 'finish_num_map'), _map(_int(_STORE), int, _STORE)),
+    'check_banggong_buchang': _int(_STORE),
+}, _BOUNTY)
 
 _FETCH_ITEM = _record(
-    **_ints('No', 'num', 'cost', 'inst_no', 'start_ts', 'is_finish', 'process', 'avatar_level',
-            'hostnum'),
-    ID=_str(), pid=_str(), inst_boss_nos=_list(_int()))
+    **_ints('No', 'num', 'cost', 'inst_no', 'start_ts', 'is_finish'),
+    **_ints('process', 'avatar_level', 'hostnum', flags=_STORE),
+    ID=_str(), pid=_str(_STORE), inst_boss_nos=_list(_int(_STORE), _STORE))
 _PROGRESS = _record(**_ints('is_finish', 'process', 'avatar_level', 'hostnum'), pid=_str(),
                     inst_boss_nos=_list(_int()))
 XUANSHANG_FETCH = _entries({'doing_list': _list(_PROGRESS), 'fetch_num': _int(),

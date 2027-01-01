@@ -468,7 +468,11 @@ class Visits:
         if inst and inst.flow:
             await inst.flow.check_position_locked(world, inst, player, now)
         else:
-            await world_traps.step_traps_locked(world, player)
+            for scene, point in await world_traps.step_traps_locked(world, player):
+                body = player.actor.body
+                if scene == body.spaceno:
+                    await world.transform_locked(player, point, body.yaw, source='world_trap')
+                    return  # No more objectives at the old position.
         await p9_jianghu_adventure.movement_locked(world, player)
         if player.task_arrival:
             await chapter.resolve_arrival_locked(world, player, now, moved=True)

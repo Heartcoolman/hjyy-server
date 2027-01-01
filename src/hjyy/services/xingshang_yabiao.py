@@ -45,7 +45,7 @@ SERVER_DRAFT_POLICY
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import math
 
 from hjyy.protocol.entity_id import IdCodec, new_id
@@ -296,10 +296,10 @@ def state_of(data, tw, now):
     state.setdefault('bought', {})
     state.setdefault('goods', {})
     day = day_play.game_day(tw, now)
-    if state.get('period') != day.toordinal():
+    if day.toordinal() > state.get('period', 0):
         state['period'] = day.toordinal()
         state['bought'] = {}
-    state['next_price_refresh_time'] = _next_boundary(tw, day)
+    state['next_price_refresh_time'] = _next_boundary(tw, date.fromordinal(state['period']))
     return state
 
 
@@ -312,7 +312,7 @@ def escort_of(data, tw, now):
     if running(data) and not {'dest', 'arrived', 'milestone'} <= state['run'].keys():
         raise day_play.Unsupported('incomplete_escort_receipt')
     today = day_play.game_day(tw, now).toordinal()
-    if state.get('day') != today:
+    if today > state.get('day', 0):
         state['day'] = today
         state['task_count'] = 0
         state['reward_count'] = 0

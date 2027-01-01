@@ -28,7 +28,7 @@ require = p10_inventory.require
 LOCAL = fields.LOCAL
 # money_consts:73,236 TOKEN_TAG_ATTR_NAME_DICT and avatar/player_base:206.
 # The reward decoder and the owner's delta notification share this binding.
-DISH_SCORE = ('caipinjifen', 65)
+DISH_SCORE = next((field, n) for n, field in mail.BASE_WALLETS.items() if field == 'caipinjifen')
 
 
 def _text(raw, *, limit=None):
@@ -84,24 +84,21 @@ def _pay(state, tw, currency, cost):
         require(mall._available(base, currency) >= cost, trade.LACK.get(currency, shop.LACK))
         mall._charge(base, currency, cost)
     else:
-        require(currency >= 1000 and currency in tw.rows['wealth_token_definition'], shop.FORBIDDEN)
-        wallet = base.get('festival_coins', {})
-        require(wallet.get(currency, 0) >= cost, shop.LACK)
-        wallet[currency] -= cost
+        try:
+            wallet, key = mail.wallet(base, tw, currency)
+        except mail.MailError:
+            raise Refused(shop.FORBIDDEN) from None
+        require(wallet.get(key, 0) >= cost, shop.LACK)
+        wallet[key] -= cost
 
 
 def _credit(state, tw, token, value):
-    # money_consts: TYPE_TOKEN_GUILD_DKP 7, TYPE_SCHOOL_PLAY_GONGXUN 20.
-    if token == 7:
-        dest, key = state['base'], 'guild_dkp'
-    elif token == 20:
+    # money_consts.OTHER_PROP2MONEY: school_play.gongxun lives outside base.
+    if token == 20:
         require(SCHOOL_PLAY in state, shop.FORBIDDEN)
         dest, key = state[SCHOOL_PLAY], 'gongxun'
     else:
-        key = mail._token_field(tw, token)
-        dest = state['base']
-        if key == 'festival_coins':
-            dest, key = dest.setdefault(key, {}), token
+        dest, key = mail.wallet(state['base'], tw, token, credit=True)
     require(positive(value) and dest.get(key, 0) + value <= mail.INT64_MAX, shop.LIMIT)
     dest[key] = dest.get(key, 0) + value
 

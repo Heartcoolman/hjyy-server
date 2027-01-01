@@ -672,14 +672,36 @@ class DramaRoute:
     previous: int | None
 
 
-def drama_entry(tw, row, done):
+def resume_destination(tw, row):
+    """Only the main story can restore an ordinary map, including indoor fetches.
+
+    Do not add these maps to the private-room or free travel catalogs.
+    """
+    if room := drama_destination(tw, row):
+        return room
+    if row.get('team_fb') or not is_generic_main(tw, row.get('no')):
+        return None
+    dest = row.get('parallel_universes') or row.get('fetch_space_no')
+    info = tw.rows['scene_info'].get(dest, {})
+    if (positive(dest) and info.get('space_type') == 0 and not info.get('is_persona')
+            and not info.get('is_dungeon') and not info.get('is_team_needed')
+            and not info.get('duration') and not info.get('main_scene')
+            and tw.rows['map_no_to_world_space'].get(info.get('map_no'), {}).get('space_no') == dest):
+        return dest
+
+
+def drama_entry(tw, row, done, *, resume=False):
     """Follow completed reciprocal edges back to the last authored entrance.
 
     A fork without a unique predecessor falls back to scene_info, never
     an objective or client-supplied position.
     """
-    scene = drama_destination(tw, row)
+    destination = resume_destination if resume else drama_destination
+    scene = destination(tw, row)
     if not scene:
+        return None
+    if (resume and not drama_scene(tw, scene) and row.get('pre_task')
+            and not any(done.get(no) is True for no in row['pre_task'])):
         return None
     seen, landing, previous = set(), None, None
     while row['no'] not in seen:
@@ -703,7 +725,7 @@ def drama_entry(tw, row, done):
                 previous = row.get('parallel_universes') or row.get('target_space') or row.get('task_npc_world')
                 landing = landing or finish_transfer_target(tw, row)
             break
-        if drama_destination(tw, row) != scene:
+        if destination(tw, row) != scene:
             break
     landing = landing or transfer_target(tw, {}, scene)
     return DramaRoute(*landing, previous) if landing else None

@@ -28,10 +28,10 @@ import time
 from uuid import uuid4
 
 from hjyy.storage import emails as store
-from hjyy.sync.live import FieldError
+from hjyy.sync.live import CATALOG, FieldError
 from hjyy.sync.schema import View
 from hjyy.sync.p10_inventory import FORMATION
-from . import diamonds as diamond_service, equipment, level_cap, money_exchange
+from . import diamonds as diamond_service, equipment, level_cap, money_exchange, tw_export
 from .diamonds import DiamondItems
 from .movement import movement_delivery
 from .task_items import NormalItems, TaskItems
@@ -70,6 +70,12 @@ ERR_BAG_NORMAL_FULL = 112051
 
 DEFAULT_SENDER = '系统管理员'
 DEFAULT_SENDER_NPC = 8007
+# money_consts.py:211–247. Explicit attribute declarations take precedence
+# over the client's generic festival predicate. Unsupported roots fail closed.
+_DECLARED, FESTIVAL_TOKENS = tw_export.wallet_catalog()
+BASE_WALLETS = {n: field for n, field in _DECLARED.items()
+                if field in CATALOG.children['base'].children
+                and CATALOG.children['base'].children[field].kind is int}
 TOKEN_FIELDS = {k: money_exchange.WALLETS[k] for k in (0, 2, 3, 101, 2000)}
 # Keep older operator requests readable. The persisted RewardPack uses numeric
 # keys, and "festival_coins" alone cannot identify a particular token.
@@ -79,6 +85,9 @@ INT64_MAX = (1 << 63) - 1
 # RewardPack:88 also declares e.g. richang_exp and special_stuffs. We have
 # no grant path for those. A partial inbox preview is never a claim contract.
 _REWARD_FIELDS = frozenset(('exp', 'tokens', 'stuffs'))
+# RewardPack.DICT_KEYS:91, add_direct_character_exp:505, add_reward:1041.
+_CHARACTER = 'dir_character_exps'
+_TASK_FIELDS = _REWARD_FIELDS | {_CHARACTER}
 # Rows written straight into character_emails (offline GM, external tools) never pass
 # send_mail_detail, so each loaded inbox is re-read for new rows on this interval.
 INBOX_WATCH_SECONDS = 5.0
@@ -271,11 +280,12 @@ def normalize_stored_reward(row):
         if reward.keys() != {'lots', 'stuffs'}:
             raise MailError('invalid guild return')
         del reward['lots']
-    if reward.keys() - _REWARD_FIELDS:
+    task = 'source' in row.keys() and row['source'] == 'task_finish'
+    if reward.keys() - (_TASK_FIELDS if task else _REWARD_FIELDS):
         raise MailError('unsupported stored reward component')
     if 'exp' in reward and not 0 < _integer(reward['exp'], 'exp') < 2**31:
         raise MailError('invalid stored experience')
-    for key in ('tokens', 'stuffs'):
+    for key in ('tokens', 'stuffs', _CHARACTER):
         if key not in reward:
             continue
         pairs = reward[key]
@@ -295,14 +305,10 @@ def reward_to_wire(reward):
     exp = reward.get('exp', 0)
     if type(exp) is int and exp > 0:
         wire['exp'] = exp
-    tokens_map = _merge_pairs(reward.get('tokens'), 'tokens')
-    stuffs_map = _merge_pairs(reward.get('stuffs'), 'stuffs')
-    tokens = [(k, tokens_map[k]) for k in sorted(tokens_map)]
-    stuffs = [(k, stuffs_map[k]) for k in sorted(stuffs_map)]
-    if tokens:
-        wire['tokens'] = tokens
-    if stuffs:
-        wire['stuffs'] = stuffs
+    for field in ('tokens', 'stuffs', _CHARACTER):
+        pairs = _merge_pairs(reward.get(field), field)
+        if pairs:
+            wire[field] = sorted(pairs.items())
     return wire or None
 
 
@@ -313,7 +319,7 @@ def reward_pack_data(reward):
     out = {}
     if reward.get('exp', 0) > 0:
         out['exp'] = int(reward['exp'])
-    for key in ('tokens', 'stuffs'):
+    for key in ('tokens', 'stuffs', _CHARACTER):
         pairs = reward.get(key) or []
         d = {int(k): int(v) for k, v in pairs if int(v) > 0}
         if d:
@@ -432,6 +438,7 @@ async def _push_mail(app, player, char_hex, row, etype):
 def _login_snapshot(db, char_hex, now):
     # A single SQLite read snapshot keeps a concurrent insert on just one
     # side of the boundary between initial badges and new-mail notifications.
+    store.deliver_due(db, char_hex, now, insert_prepared_in_transaction)
     rows = db.execute('''SELECT etype, MAX(rowid),
         SUM(deleted=0 AND is_read=0 AND (expire_at<=0 OR expire_at>?))
         FROM character_emails WHERE character_id=? GROUP BY etype''', (now, char_hex)).fetchall()
@@ -439,6 +446,7 @@ def _login_snapshot(db, char_hex, now):
 
 
 def _rows_after(db, char_hex, mark):
+    store.deliver_due(db, char_hex, int(time.time()), insert_prepared_in_transaction)
     rows = db.execute('''SELECT rowid AS seq, * FROM character_emails
         WHERE character_id=? AND rowid>? ORDER BY rowid LIMIT ?''',
         (char_hex, mark, PULL_EMAIL_NUM_LIMIT)).fetchall()
@@ -560,6 +568,56 @@ async def send_mail_detail(app, character_id, *, etype=SYS_EMAIL, title, content
     }
 
 
+def task_letter(tw, owner, tid, row, now):
+    """tasks.finish_task_get_mail -> npc_emails, using the existing system inbox.
+
+    As for favor mail, the NPC supplies the sender and original text. Delayed
+    letters must not be selectable, claimable or counted until their due time.
+    """
+    no = row['finish_task_get_mail']
+    template = tw.get('npc_emails', no)
+    sender = template['sender_npc']
+    delay = template.get('delay_time', 0)
+    if type(delay) is not int or delay < 0:
+        raise MailError('unsupported task mail delay')
+    fields = prepare_record(
+        tw, owner, template_no=no, sender_npc=sender, sender=tw.get('npcs', sender)['npc_name'],
+        title=template['title'], content=template['content'],
+        reward={'stuffs': template.get('reward_list', ())}, now=now + delay,
+        expire_days=template.get('remind_day', EMAIL_DEFAULT_REMIND_DAY), source='task_finish',
+        idempotency_key=f'task:{owner_key(owner)}:{tid}:{no}')
+
+    if template.get('reward_no_list'):
+        attrs = []
+        for key in template['reward_no_list']:
+            pack = tw.get('rewards', key)
+            if (pack.get('is_random') or pack.get('reward_level_limit') or pack.get('extra_reward_list')
+                    or pack.keys() - {'id', 'skip', 'is_random', 'reward_level_limit',
+                                      'extra_reward_list', 'zhijie_zengjia_guding_xingge'}):
+                raise MailError('unsupported task mail reward table')
+            attrs.extend(pack.get('zhijie_zengjia_guding_xingge', ()))
+        values = _merge_pairs(attrs, _CHARACTER)
+        if not values or any(n not in tw.rows['character_attr'] for n in values):
+            raise MailError('unsupported character reward')
+        reward = json.loads(fields['reward_json'] or '{}')
+        reward[_CHARACTER] = sorted(values.items())
+        fields['reward_json'] = json.dumps(reward, separators=(',', ':'))
+
+    def post(db, entity, saved):
+        if not db.in_transaction or owner_key(entity) != fields['character_id']:
+            raise MailError('invalid task mail owner or transaction')
+        if not delay:
+            return insert_prepared_in_transaction(db, fields)
+        key = fields['idempotency_key']
+        if db.execute('SELECT 1 FROM character_emails WHERE idempotency_key=?', (key,)).fetchone():
+            return
+        db.execute("""INSERT INTO scheduled_emails VALUES (?,?,?,?)
+                      ON CONFLICT(idempotency_key) DO NOTHING""",
+                   (key, fields['character_id'], fields['created_at'], json.dumps(fields)))
+
+    return post
+
+
 def insert_prepared_in_transaction(db, fields):
     """Store one replacement or overflow mail with the character checkpoint.
 
@@ -568,7 +626,8 @@ def insert_prepared_in_transaction(db, fields):
     Do not call storage.emails.insert_email here: it commits its own transaction.
     """
     key = fields.get('idempotency_key')
-    if not db.in_transaction or not key or not fields.get('reward_json'):
+    if (not db.in_transaction or not key or
+            not fields.get('reward_json') and fields.get('source') != 'task_finish'):
         raise MailError('missing transaction, key or attachment')
     previous = db.execute(
         'SELECT eid,character_id,etype,source,reward_json FROM character_emails '
@@ -587,16 +646,20 @@ def insert_prepared_in_transaction(db, fields):
 
 
 def _token_field(tw, token):
-    if token in TOKEN_FIELDS:
-        return TOKEN_FIELDS[token]
-    # money_consts.py and avatar/player_base.py (owner + persistent).
-    extra = {1: 'black_coin', 8: 'yueli', 25: 'token_hongfu',
-             55: 'fuben_low', 56: 'fuben_high', 57: 'fuben_share'}
-    if token in extra:
-        return extra[token]
-    if token >= 1000 and tw.rows['wealth_token_definition'].get(token, {}).get('token_id') == token:
-        return 'festival_coins'
+    if type(token) is int:
+        if token in BASE_WALLETS:
+            return BASE_WALLETS[token]
+        if (token in FESTIVAL_TOKENS and
+                tw.rows['wealth_token_definition'].get(token, {}).get('token_id') == token):
+            return 'festival_coins'
     raise MailError(f'unsupported token type {token}')
+
+
+def wallet(base, tw, token, *, credit=False):
+    field = _token_field(tw, token)
+    if field == 'festival_coins':
+        return (base.setdefault(field, {}) if credit else base.get(field, {})), token
+    return base, field
 
 
 def grant_item(state, tw, number, count):
@@ -630,7 +693,7 @@ def grant_item(state, tw, number, count):
 
 def apply_reward(world, state, reward):
     """Grant every token, experience and item together, or leave state untouched."""
-    if not isinstance(reward, Mapping) or reward.keys() - _REWARD_FIELDS:
+    if not isinstance(reward, Mapping) or reward.keys() - _TASK_FIELDS:
         raise MailError('unsupported reward component')
     tw = world.tw
     cap = level_cap.realm_cap(tw, getattr(getattr(world, 'app', None), 'config', None))
@@ -642,17 +705,23 @@ def apply_reward(world, state, reward):
     if exp:
         level_cap.grant_exp_capped(tw, base, exp, cap)
     for token, amount in _merge_pairs(reward.get('tokens'), 'tokens').items():
-        field = _token_field(tw, token)
-        wallet, key = ((base.setdefault(field, {}), token)
-                       if field == 'festival_coins' else (base, field))
-        total = wallet.get(key, 0) + amount
+        dest, key = wallet(base, tw, token, credit=True)
+        total = dest.get(key, 0) + amount
         if total > INT64_MAX:
             raise MailError('currency overflow')
-        wallet[key] = total
+        dest[key] = total
     equipment.initialize(tmp, tw)
     for number, count in _merge_pairs(reward.get('stuffs'), 'stuffs').items():
         grant_item(tmp, tw, number, count)
 
+    if _CHARACTER in reward:
+        from . import p8_mingge
+        values = p8_mingge._ensure_root(tmp)['character_values']
+        for number, amount in _merge_pairs(reward[_CHARACTER], _CHARACTER).items():
+            limits = tw.get('character_attr', number)
+            value = values.get(number, 0) + amount
+            values[number] = max(limits['down_limit'], min(value, limits.get('up_limit', value)))
+        state['character'] = tmp['character']
     state['base'].clear()
     state['base'].update(base)
     for root in (*GRANT_BAGS, equipment.BAG, equipment.WORN):
@@ -925,6 +994,7 @@ async def handle_pull(session, name, args):
             if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
                 return
             await _store_call(app, store.cleanup_expired, char_hex, now)
+            await _store_call(app, store.deliver_due, char_hex, now, insert_prepared_in_transaction)
             rows = (await _store_call(app, store.list_emails, char_hex, etype_v, now,
                                       offset=start_v, limit=limit)) if limit else []
             emails = [serialize_email(r, character_id=char_hex) for r in rows]
