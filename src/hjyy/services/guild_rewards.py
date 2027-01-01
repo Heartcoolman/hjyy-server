@@ -5,7 +5,7 @@ Evidence (63.1.1.79):
   rewards[230094/230102] are guild_sit_config[588].reward_id and
   sit_numeber_reward.
 * common/consts/money_consts.py: MONEY2ATTR_NAME 1=black_coin, 2=silver,
-  3=gold; TOKEN_TAG_ATTR_NAME_DICT 7=guild_dkp, 1255=guild_building_score.
+  3=gold. TOKEN_TAG_ATTR_NAME_DICT names guild_dkp and guild_building_score.
   9 (guild_consts.GUILD_FOUND_TYPE) and 1254 (guild prosperity) are the guild's.
 * property_define/avatar/guild.py: add_found keeps base.found within
   guild_level[level].fortune_storage_max, guild_add_token_by_type stores other
@@ -20,16 +20,16 @@ server never grants; per-member contribution statistics are not recorded.
 from random import SystemRandom
 
 from hjyy.storage import guild as store
+from . import mail
 from .day_play import Unsupported, grant as grant_items
 
 RANDOM = SystemRandom()
-PLAYER_TOKENS = {1: 'black_coin', 2: 'silver', 3: 'gold', 7: 'guild_dkp',
-                 1255: 'guild_building_score'}
+PLAYER_TOKENS = mail.BASE_WALLETS
 FUNDS, PROSPERITY = 9, 1254
 _PAID = ('fixed_stuff', 'random_stuff_list', 'extra_reward_list', 'reward_level_limit',
          'gamescore', 'gold', 'silver')
 # Metadata, the unarchived curve ids, and the event or buff pools listed above.
-_SKIPPED = ('id', 'source_no', 'skip', 'is_random', 'if_xiayuanjijin', 'paomadeng_no',
+_SKIPPED = ('id', 'source_no', 'skip', 'is_random', 'performance_type', 'if_xiayuanjijin', 'paomadeng_no',
             'paomadeng_stuff_no', 'gold_id', 'exp_id', 'silver_id', 'reward_limit_time',
             'reward_limit_time_reward', 'buff_reward',
             *(f'{name}_{n}' for name in ('extra_reward_list', 'reward_level_limit')

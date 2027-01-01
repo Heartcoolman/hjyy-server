@@ -16,7 +16,7 @@ from . import p9p11
 from .avatar import catalog_extensions
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
-from .schema import Flag, Rule, View
+from .schema import ItemBag, Flag, Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
 LIVE_VERSION = 2
@@ -403,7 +403,7 @@ CATALOG = replace(LIVE, children={
                                    item=Rule(int, PRIVATE | KEEP)),
     }),
     # avatar/chamber.py:19–24,80–104. get_by_no indexes decimal strings.
-    'chamber_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'),
+    'chamber_data': ItemBag(dict, PRIVATE | KEEP, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'),
                          children={'ts_refresh': Rule(int, PRIVATE | KEEP)},
                          item=Rule(dict, PRIVATE | KEEP, children={
                              k: Rule(int, PRIVATE | KEEP) for k in ('No', 'buy_count_day')

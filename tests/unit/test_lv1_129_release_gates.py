@@ -48,7 +48,13 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertEqual((len(lock), len(actual)), (131, 2635))
+        self.assertEqual((len(lock), len(actual)), (133, 2638))
+        bath = {**lock[tw_export.EW9C_BATH.name], **lock[tw_export.EW9C_WATER.name]}
+        self.assertEqual({name: row['sha256'] for name, row in bath.items()}, {
+            'bath_place': '7c79059532d41a3224e547dcc839a5aad66a47f82b5199f9510cc756cf0cd7da',
+            'bath_perfume': 'b87befd4da590ed087744dfca1edf789148933ba40f496aa3bd8549b9bc169bc',
+            'bath_water_8': 'dbc139f8d4ad44cc3090b074d09a92a3fc9887e698e4edf2adeeef36a3907f77',
+        })
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():
@@ -80,8 +86,8 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1638, 658, 49))
-        self.assertEqual(len(registry.by_index), 2296)
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1643, 658, 49))
+        self.assertEqual(len(registry.by_index), 2301)
         self.assertEqual(ACCOUNT_ONLY, {'fetch_used_names', 'get_chat_face_info', 'get_chat_nickname',
                                         'set_chat_nickname', 'account_reset_face_info'})
         self.assertEqual(ACCOUNT_CATALOG, ACCOUNT_ONLY | {'face_info_share', 'face_info_fetch_data'})

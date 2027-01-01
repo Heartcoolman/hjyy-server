@@ -20,12 +20,12 @@ from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
-from . import adventure, entrance_npcs, friends, kill_rewards, task_collection
+from . import adventure, bath, entrance_npcs, friends, kill_rewards, task_collection
 from . import dyeing, gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
-from . import life_skills, p8_achieve_book, replace_effects, xingshang_yabiao
+from . import life_skills, mail, p8_achieve_book, p8_jieyi, replace_effects, xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -62,23 +62,7 @@ from .visits import Visits
 from .wardrobe import Wardrobe
 
 
-# common/consts/money_consts.py TYPE_* and avatar/base player properties.
-# Only wallets that exist in the CATALOG base schema are mapped; 4/5/9/10/21/43
-# have no matching base property in this server (bank principal is a separate root).
-BASE_CURRENCY_TOKENS = (
-    ('diamond', 0),               # TYPE_DIAMOND 元宝
-    ('black_coin', 1),            # TYPE_BLACK_COIN 银票
-    ('silver', 2),                # TYPE_SILVER 银两
-    ('gold', 3),                  # TYPE_GOLD 铜钱
-    ('guild_dkp', 7),             # TYPE_TOKEN_GUILD_DKP 帮派贡献
-    ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
-    ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
-    ('token_hongfu', 25),         # money_consts:38/224 TYPE_TOKEN_HONGFu 鸿福点数
-    b1_bag_daily.DISH_SCORE,      # TYPE_TOKEN_CAIPINJIFEN 菜品积分
-    ('com_token', 101),           # TYPE_TOKEN_COMMON 赤金
-    ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
-    ('festival_coins', 2000),     # TYPE_BIND_DIMOND 绑定元宝
-)
+BASE_CURRENCY_TOKENS = tuple((field, no) for no, field in mail.BASE_WALLETS.items())
 
 
 def _new_equips(tw, prev_equip, curr_equip, prev_worn=(), *, include_life=True):
@@ -176,10 +160,12 @@ def reward_toast_payload(tw, prev_state, curr_state, prev_worn=()):
     curr_base = curr_state.get('base') or {}
     tokens = []
     for field, token_no in BASE_CURRENCY_TOKENS:
-        if field == 'festival_coins':
-            delta = _base_int(curr_base.get(field), token_no) - _base_int(prev_base.get(field), token_no)
-        else:
-            delta = _base_int(curr_base, field) - _base_int(prev_base, field)
+        delta = _base_int(curr_base, field) - _base_int(prev_base, field)
+        if delta > 0 and _reward_token_allowed(tw, token_no):
+            tokens.append([token_no, delta])
+    coins = curr_base.get('festival_coins') or {}
+    for token_no in sorted(mail.FESTIVAL_TOKENS.intersection(coins)):
+        delta = _base_int(coins, token_no) - _base_int(prev_base.get('festival_coins'), token_no)
         if delta > 0 and _reward_token_allowed(tw, token_no):
             tokens.append([token_no, delta])
 
@@ -281,6 +267,8 @@ class Player:
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
     watched_movies: set[int] = field(default_factory=set, repr=False)
+    bath_session: bath.Session | None = None
+    perfume_expiry: int = 0
     b3_story: dict = field(default_factory=dict, repr=False)
     b3_scene_runtime: dict = field(default_factory=dict, repr=False)
     b1_skill_runtime: dict = field(default_factory=dict, repr=False)
@@ -634,7 +622,9 @@ class World:
     async def prepare(self, session, char, avatar):
         # Normal logout drains this before releasing the character. Never
         # load a stale document if the previous session's write failed.
-        if pending := getattr(self, 'kill_writes', {}).get(char.id):
+        if hasattr(kill_rewards, 'await_login_ready'):
+            await kill_rewards.await_login_ready(self, char.id)
+        elif pending := getattr(self, 'kill_writes', {}).get(char.id):
             await asyncio.shield(pending.task)
         if self.limits:
             if char.spaceno != self.scene['id']:
@@ -765,6 +755,7 @@ class World:
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
                     if schema is CATALOG:
+                        task_receiver.refresh(data, tw)
                         # avatar/misc.py:25; prevents bag_main from sending 31 clear_up RPCs per open.
                         data.setdefault('misc', {'init_clear_up_bag': True})
 
@@ -887,6 +878,9 @@ class World:
         self.players[key] = player
         if self.app.config.catalog_items:
             self.teams.online(player)
+        if player.actor.properties.has_root('bath'):
+            player.perfume_expiry = player.actor.properties.snapshot_root(
+                'bath', View.OWNER).get('perfume_expire_ts', 0)
         login_revision = player.actor.properties.revision
         player.task = asyncio.create_task(self._watch(player, login_revision), name=f'world-view-{key}')
 
@@ -1062,11 +1056,16 @@ class World:
                             await b2_pvp_social.tick_locked(self, player, stamp)
                             await b2_xingdang_jail.tick_locked(self, player, stamp)
                             await self._load_world_monsters(player)
-                            await player.combat.tick(player)
+                            if hasattr(player.combat, 'tick_unlocked'):
+                                await player.combat.tick(player, cross_player=False)
+                            else:
+                                await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
                             await p10_scene.tick_locked(self, player, now)
                             await b3_scene_interact.tick_locked(self, player, now)
+                            if player.bath_session or (player.perfume_expiry and player.perfume_expiry <= stamp):
+                                await bath.tick_locked(self, player)
                             await recovery.tick(self, player)
                             if self.adventure_npc and player.actor.properties.has_root('adventure'):
                                 await adventure.expire_locked(self, player)
@@ -1078,6 +1077,10 @@ class World:
                             await b3_jianghu_story.tick_locked(self, player)
                             await b4_scenes_team_login.project_locked(self, player)
                         await self.flush_owner(player)
+                if (session.state == 'IN_GAME' and self.app.config.catalog_items
+                        and not player.pending and hasattr(player.combat, 'tick_unlocked')):
+                    async with asyncio.timeout(5):
+                        await player.combat.tick_unlocked(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
         except (ConnectionError, TimeoutError):
             await session.conn.close()
@@ -1280,6 +1283,7 @@ class World:
                     receipt = await self.app.db.commit_properties(state, operation, checked,
                                                                   extra_commit=extra_commit)
             except (TariffRejected, OutfitError, SettlementInterrupted, zongmen.Refused,
+                    p8_jieyi.InsufficientSilver,
                     guild.GuildError, p12_festival.rules.Refused, p12_festival.InvalidPlan):
                 raise
             except Exception as exc:

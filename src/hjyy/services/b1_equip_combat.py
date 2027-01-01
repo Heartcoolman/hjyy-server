@@ -540,10 +540,10 @@ def auto_upgrade(state, tw, raw):
 
 
 def _fate_day(state, tw, now):
-    from .shop import _day
+    from . import economy_core
 
     worn = state[WORN]
-    if _day(tw, worn.get('last_fate_ts', 0)) != _day(tw, now):
+    if economy_core.expired(tw, worn.get('last_fate_ts', 0), now, economy_core.DAY):
         worn.update(last_fate_ts=now, fate_help_cnt=0, fate_help_other_cnt=0)
     return worn
 

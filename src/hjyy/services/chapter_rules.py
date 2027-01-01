@@ -170,18 +170,44 @@ def _objectives(tw, row):
     yield from tasks.extra_requirements(row)
 
 
+# common/consts/task_const.py:431–492 maps these events to the single
+# task_play_finish column. The client reports other UI games directly.
+PLAY_EVENTS = {'E_BATH_TASK_FINISH': 25, 'E_EQUIP_CHARACTER_FACE': 20}
+
+
+def play_quota(row):
+    games, counts = row.get('task_play_finish'), row.get('task_play_finish_times', (1,))
+    if (type(games) is not tuple or len(games) != 1 or not positive(games[0])
+            or type(counts) is not tuple or len(counts) != 1 or not positive(counts[0])):
+        raise TableError('tasks', row['no'], 'task_play_finish_times', 'invalid_play_quota')
+    return counts[0]
+
+
+def advance_play(item, row, game):
+    if type(game) is not int or row.get('task_play_finish') != (game,):
+        return False
+    count = item.get(GAMEPLAY, 0)
+    if count >= play_quota(row):
+        return False
+    item[GAMEPLAY] = count + 1
+    return True
+
+
 def missing(tw, row, item):
     for key in requirements(tw, row):
         if key in _MAP_FIELDS:
             targets = quotas(row, key) if key in (KILLS, NORMAL) else _collect_targets(row)
             if any(item.get(key, {}).get(no, 0) < count for no, count in targets.items()):
                 yield key
+        elif key == GAMEPLAY:
+            if item.get(key, 0) < play_quota(row):
+                yield key
         elif key == PHOTO:
             if item.get(key, 0) != row['photo_num']:
                 yield key
         elif key == NORMAL_Q:
             # Task schema default is -1 (unanswered); >= 0 means answered percent.
-            if not item.get(key, -1) >= 0:
+            if item.get(key, -1) < int(bool(row.get('ques_all_right'))):
                 yield key
         elif not item.get(key):
             yield key
@@ -233,11 +259,11 @@ def validate(tw, item, row):
             or any(item[k] is not True for k in fields - _INT_FIELDS - _MAP_FIELDS)
             or EVENT in fields and item[EVENT] != 1):
         raise FieldError(('tasks_data',), 'invalid_objective')
-    if GAMEPLAY in fields and not positive(item[GAMEPLAY]):
+    if GAMEPLAY in fields and (not positive(item[GAMEPLAY]) or item[GAMEPLAY] > play_quota(row)):
         raise FieldError(('tasks_data',), 'invalid_objective')
     if PHOTO in fields and (not positive(item[PHOTO]) or item[PHOTO] > row['photo_num']):
         raise FieldError(('tasks_data',), 'invalid_objective')
-    if NORMAL_Q in fields and (type(item[NORMAL_Q]) is not int or item[NORMAL_Q] < 0):
+    if NORMAL_Q in fields and (type(item[NORMAL_Q]) is not int or item[NORMAL_Q] not in (0, 1)):
         raise FieldError(('tasks_data',), 'invalid_objective')
     # Legacy island rows and strict prologue keep prefix ordering; generic rows allow
     # independent objectives (e.g. hand-in + trap) in client-reported order.

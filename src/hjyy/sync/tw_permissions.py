@@ -1,10 +1,12 @@
 """Check the local allowlist against the TW property declarations at catalog startup."""
+from collections.abc import Mapping
+from dataclasses import replace
 from functools import cache
 
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.chat_contract import FRIENDS, JINGMAI_PLANS
 from hjyy.services.tables import TableError
-from .schema import View
+from .schema import Flag, View
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from . import p9p11
 from .avatar import catalog_extensions
@@ -13,6 +15,12 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'antique': ('avatar/antique.AntiqueProp',),
+    'xuanshang': ('avatar/xuanshang.XuanShangProp',),
+    'xuanshang_fetch': ('avatar/xuanshang.FetchXuanShangProp',),
+    'npc_recycle': ('avatar/npc_recycle.NpcRecycle',),
+    'tame_horse': ('avatar/tame_horse.TameHorse',),
+    'collection_book': ('avatar/collection_book.CollectionBookProp',),
     'valentine': ('avatar/valentine.ValentineProp',),
     'emotion': ('avatar/emotion.EmotionProp',),
     'chat': ('avatar/chat.Chat',),
@@ -76,18 +84,76 @@ for _module in catalog_extensions():
 _LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
 
+def _resolve(module, symbol):
+    """Resolve a literal local or imported type, without evaluating client code."""
+    if not isinstance(symbol, str):
+        return None
+    imports = property_schema()['modules'][_PREFIX + module + '.py']['imports']
+    alias, _, rest = symbol.partition('.')
+    if alias in imports:
+        path = imports[alias] + ('.' + rest if rest else '')
+        prefix = _PREFIX.replace('/', '.')
+        if not path.startswith(prefix):
+            return None
+        name, _, cls = path.removeprefix(prefix).rpartition('.')
+        return name.replace('.', '/') + '.' + cls
+    if not rest:
+        return module + '.' + symbol
+
+
+@cache
+def _declaration(ref):
+    module, name = ref.rsplit('.', 1)
+    classes = property_schema()['modules'].get(_PREFIX + module + '.py', {}).get('classes', ())
+    cls = next((c for c in classes if c['name'] == name), None)
+    fields, value = {}, None
+    if cls:
+        for base in cls['bases']:
+            if parent := _resolve(module, base):
+                inherited, entry = _declaration(parent)
+                fields.update(inherited)
+                value = entry or value
+        for prop in cls['properties']:
+            default = prop.get('default')
+            nested = _resolve(module, default.get('$ref')) if isinstance(default, Mapping) else None
+            fields[prop['name']] = prop, nested
+        value = _resolve(module, cls.get('value_type')) or value
+    return fields, value
+
+
 @cache
 def _members(group):
-    result = {}
-    for ref in _GROUPS[group]:
-        module, name = ref.rsplit('.', 1)
-        classes = property_schema()['modules'][_PREFIX + module + '.py']['classes']
-        cls = next(c for c in classes if c['name'] == name)
-        result.update({prop['name']: prop for prop in cls['properties']})
-    return result
+    return {key: prop for ref in _GROUPS[group]
+            for key, (prop, _) in _declaration(ref)[0].items()}
 
 
-def _check(prop, rule, root, field=None, *, derived=False):
+def _nested(rule, refs, root, path='', *, explicit=True):
+    fields, value = {}, None
+    for ref in refs:
+        inherited, entry = _declaration(ref)
+        fields.update(inherited)
+        value = entry or value
+    if value and rule.item and rule.item.allows(View.OWNER):
+        _nested(rule.item, (value,), root, path + '[]', explicit=explicit)
+    for field, child in rule.children.items():
+        if not child.allows(View.OWNER):
+            continue
+        name = f'{path}.{field}' if path else field
+        if not path and root == 'base' and field == 'GraphParameters' and child.kind is dict:
+            if child.children or child.item or child.allows(View.STORE):
+                raise TableError(root, field=field, reason='animation_map')
+            continue
+        prop, nested = fields.get(field, (None, None))
+        # CustomMapType and engine Item accessors have no Property declaration.
+        if prop is None and (path or not explicit):
+            continue
+        _check(prop, child, root, name, persistence=explicit, derived=not path and (
+            root == 'attr' or (root, field) == ('base', 'max_xiuwei')))
+        if nested:
+            _nested(child, (nested,), root, name, explicit=explicit)
+
+
+def _check(prop, rule, root, field=None, *, derived=False, persistence=True):
     mask = prop.get('flag_mask') if prop else None
     flags = property_schema()['property_flag_bits']
     if mask is None:
@@ -99,7 +165,7 @@ def _check(prop, rule, root, field=None, *, derived=False):
         # combat stats, only through explicit entries in the local schema.
         if not derived or not mask & flags['PERSISTENT'] or mask & flags['SERVER_ONLY']:
             raise TableError(root, field=field, reason='server_field')
-    if rule.allows(View.STORE) and not mask & flags['PERSISTENT']:
+    if persistence and rule.allows(View.STORE) and not mask & flags['PERSISTENT']:
         raise TableError(root, field=field, reason='transient_field')
 
 
@@ -122,11 +188,14 @@ def verify_permissions(schema):
         if key not in owner or rule.allows(View.OBSERVER) and key not in peer:
             raise TableError(key, reason='unknown_entity_root')
         # GameplayOpening is owner-only. Its has_open child carries PERSISTENT.
-        if key == 'replace_effect':
+        if key == 'bath':
+            # avatar/__init__:956 and other_avatar/__init__:258 declare
+            # different masks. The owner and observer use separate roots.
+            _check(owner[key], replace(rule, flags=Flag.OWN_CLIENT | Flag.PERSISTENT), key)
+            _check(peer[key], rule, key)
+        elif key == 'replace_effect':
             # The container has ALL_CLIENTS (4), its persisted members have
             # their own flags. Check both public declarations and each item.
-            from dataclasses import replace
-            from .schema import Flag
             visible = replace(rule, flags=rule.flags & ~Flag.PERSISTENT, children={})
             _check(owner[key], visible, key)
             _check(peer[key], visible, key)
@@ -140,16 +209,13 @@ def verify_permissions(schema):
                        'gameplay_opening', 'team', 'title', 'fall'):
             _check(owner[key], rule, key)
         if key in _GROUPS:
-            fields = _members(key)
-            for field, child in rule.children.items():
-                if key == 'base' and field == 'GraphParameters' and child.kind is dict:
-                    # Engine-initialized empty animation map. No persistent entries.
-                    if child.children or child.item or child.allows(View.STORE):
-                        raise TableError(key, field=field, reason='animation_map')
-                    continue
-                if child.allows(View.OWNER):
-                    _check(fields.get(field), child, key, field,
-                           derived=key == 'attr' or (key, field) == ('base', 'max_xiuwei'))
+            _nested(rule, _GROUPS[key], key)
+        else:
+            # Follow all resolvable wire declarations, even in roots not yet
+            # mapped to a reviewed checkpoint layout (e.g. local skill timers).
+            default = owner[key].get('default')
+            if isinstance(default, Mapping) and (ref := _resolve('avatar/__init__', default.get('$ref'))):
+                _nested(rule, (ref,), key, explicit=False)
 
 
 def verify_catalog(schema, tw):

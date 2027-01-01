@@ -16,6 +16,12 @@ HAND, SELLER, MISMATCH, SPACE, COLLECT, REWARD = 25, 34, 36, 41, 55, 119
 _BAGS = GRANT_BAGS
 _MATERIALS = {'normal_stuffs_num': NORMAL, 'need_stuffs_num': SPECIAL, 'seller_stuff_num': SELLER}
 _WORLD = 'need_collection_stuff_num'
+_OBJECTIVES = {name.removesuffix('_num') + suffix for name in (*_MATERIALS, _WORLD)
+               for suffix in ('_no', '_num')} | {'need_collection_stuff_no_cumulative'}
+
+
+def has_objective(row):
+    return not _OBJECTIVES.isdisjoint(row)
 
 
 def _list(row, name, level=None):
@@ -97,7 +103,38 @@ def requirements(tw, number, level):
     return result
 
 
-def _held(state, tw, targets):
+def permanent_offer(tw, row, no):
+    """A seller unlock feeds an equip objective, never a second item debit."""
+    if row.get('seller_stuff_no') != (no,) or row.get('seller_stuff_num') != (1,):
+        return None
+    stuff = tw.rows['stuff_items'].get(no, {})
+    face = stuff.get('face_id')
+    if not face or stuff.get('fast_use_flag') != 1 or len(row.get('post_task', ())) != 1:
+        return None
+    from .chapter_rules import PLAY_EVENTS
+    child = tw.get('tasks', row['post_task'][0])
+    if (child.get('task_play_finish') != (PLAY_EVENTS['E_EQUIP_CHARACTER_FACE'],)
+            or child.get('task_play_finish_param') != (face,)
+            or row['no'] not in child.get('pre_task', ())):
+        return None
+    offers = tw.rows['npcshop_stuffs'].get(no, {}).get('items_no', ())
+    if len(offers) != 1:
+        return None
+    goods = tw.get('npcshop_items', offers[0])
+    if (goods.get('prop_equip_no') == no and goods.get('limit_time') == 9999
+            and goods.get('limit_max') == 1):
+        return offers[0], face
+
+
+def wearing(state, tw, row):
+    from . import p8_mingge
+    face, = row['task_play_finish_param']
+    character = state.get('character', {})
+    return (face in character.get('faces', {})
+            and character.get('equip_faces', {}).get(p8_mingge.face_slot(tw, face)) == face)
+
+
+def _held(state, tw, targets, row):
     """task_checker.py:279–300 iterates keys, including required items held at zero."""
     result = {}
     validated = set()
@@ -112,7 +149,13 @@ def _held(state, tw, targets):
                     _catalog(tw, no).load(tw).validate(state)
                 validated.add(name)
             entries = item_entries(state.get(name, {}))
-            counts[no] = sum(item['wrap_count'] for _, item in entries if item['No'] == no)
+            count = sum(item['wrap_count'] for _, item in entries if item['No'] == no)
+            if key == 'seller_stuff_num' and (offer := permanent_offer(tw, row, no)):
+                goods, face = offer
+                bought = state.get('npcshop_data', {}).get(goods, {}).get('count') == 1
+                unlocked = face in state.get('character', {}).get('faces', {})
+                count = int(bought or unlocked or count > 0)
+            counts[no] = count
         if key == 'normal_stuffs_num':
             result['normal_stuffs_num_need'] = goal
     return result
@@ -121,7 +164,8 @@ def _held(state, tw, targets):
 def progress(state, tw, tid):
     """Refresh the owner's derived maps after acceptance, bag changes and level-up."""
     task = state['tasks_data'][tid]
-    return _held(state, tw, requirements(tw, task['No'], state['base']['level']))
+    targets = requirements(tw, task['No'], state['base']['level'])
+    return _held(state, tw, targets, tw.get('tasks', task['No']))
 
 
 def _eligible(state, tw, tid):
@@ -187,7 +231,7 @@ def _inspect(state, tw, tid, *, submitting=False):
                 return COLLECT, {}
         if handed:
             return OK, {}  # The hand-in already consumed those instances.
-        have = _held(state, tw, targets)
+        have = _held(state, tw, targets, row)
         for key, code in _MATERIALS.items():
             if any(have[key][no] < amount for no, amount in targets.get(key, {}).items()):
                 return code, {}
@@ -270,7 +314,7 @@ def hand_in(state, tw, tid, stuffs, *, scene, npc_no):
     draft = _draft(state)
     if not _consume(draft, tw, targets, stuffs if normal else None):
         return BAD_ITEMS
-    task.update(_held(draft, tw, targets), finish_hand_in_npc=True)
+    task.update(_held(draft, tw, targets, row), finish_hand_in_npc=True)
     if normal:
         task['finish_hand_normal_stuffs'] = True
     state.update({k: draft[k] for k in _BAGS if k in draft})
@@ -292,7 +336,8 @@ def settle(state, tw, tid):
                 and _list(child, 'normal_stuffs', state['base']['level']) == targets['need_stuffs_num']):
             targets = {k: v for k, v in targets.items() if k != 'need_stuffs_num'}
     # School purchases supply a following event (paper and brush) or a hand-in.
-    if row.get('task_type') == 3 and row.get('school_no') and row.get('post_task'):
+    if (row.get('task_type') == 3 and row.get('school_no') and row.get('post_task')
+            or any(permanent_offer(tw, row, no) for no in targets.get('seller_stuff_num', ()))):
         targets = {k: v for k, v in targets.items() if k != 'seller_stuff_num'}
     if not targets and not any(k in row for k in ('reward_stuffs_no', 'reward_task_stuffs_no',
                                                    'reward_stuffs_num', 'reward_task_stuffs_num')):

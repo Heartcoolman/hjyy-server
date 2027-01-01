@@ -81,12 +81,12 @@ def initial_state():
 
 def catalog_extensions():
     """Only the full TW avatar uses these extensions, never the M0/M1 fixtures."""
-    from . import panel_defaults
+    from . import bath, panel_defaults
     from . import p12_combat_dungeon, p12_festival, p12_growth_trade, p12_pvp_guild
     from . import b1_skills_wuxue, b1_equip_combat, b1_bag_daily
     from . import b2_guild_force, b2_xingdang_jail, b2_zongmen, b2_pvp_social
     from . import b3_collect_look, b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
-    return (panel_defaults, p12_festival, p12_growth_trade, p12_combat_dungeon, p12_pvp_guild,
+    return (bath, panel_defaults, p12_festival, p12_growth_trade, p12_combat_dungeon, p12_pvp_guild,
             b1_skills_wuxue, b1_equip_combat, b1_bag_daily,
             b2_guild_force, b2_xingdang_jail, b2_zongmen, b2_pvp_social,
             b3_collect_look, b3_jianghu_story, b3_scene_interact, b4_scenes_team_login)

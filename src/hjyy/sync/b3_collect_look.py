@@ -8,7 +8,7 @@ already a transient owner field restored from the private creation record.
 from dataclasses import replace
 
 from .avatar import KEEP, PRIVATE, PUBLIC, SERVER
-from .schema import Rule
+from .schema import ItemBag, Rule
 
 LOCAL = 'b3_collect_look'
 OWN = PRIVATE | KEEP
@@ -19,7 +19,7 @@ _LIST = Rule(list, OWN, item=_INT)
 _MAP = Rule(dict, OWN, keys=(int,), item=_INT)
 _OFFSET = Rule(list, HIDDEN, item=Rule(float, HIDDEN))
 _PER_ITEM = Rule(dict, OWN, children={'collected': _INT, 'viewed': _INT})
-_BOOK = Rule(dict, OWN, keys=(int,), item=_PER_ITEM, children={
+_BOOK = ItemBag(dict, OWN, keys=(int,), item=_PER_ITEM, children={
     'book_no': _INT, 'collection_count': _INT, 'fetched_index': _LIST,
     'closed': _INT, 'fetched': _INT,
 })

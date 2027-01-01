@@ -23189,6 +23189,38 @@
         "sha256": "cb292083df99eb066681a5ea0f8f6176dcaece5a5a9c9eab8c8d420bace3f421",
         "file_sha256": "174e59f2fc3812f7ed8cd25cc562b8db664b37fdbeb0df798536b71f900dc85c"
       }
+    },
+    "tw-typed-ew9c-bath": {
+      "bath_place": {
+        "source_ref": "HD/bin_table/index164#182",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 6,
+        "bytes": 690,
+        "sha256": "7c79059532d41a3224e547dcc839a5aad66a47f82b5199f9510cc756cf0cd7da",
+        "file_sha256": "d61b539d1c91b26d76c37ba0ee43b7563966323846fa45fd23549d43b0e585b0"
+      },
+      "bath_perfume": {
+        "source_ref": "HD/bin_table/index191#170",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 10,
+        "bytes": 10122,
+        "sha256": "b87befd4da590ed087744dfca1edf789148933ba40f496aa3bd8549b9bc169bc",
+        "file_sha256": "27a3d4eeac9041bda2d6dc5e2baed73a9680d85d938b6c803b756ab17dc810d1"
+      }
+    },
+    "tw-typed-ew9c-bath-pyc": {
+      "bath_water_8": {
+        "source_ref": "hexm/client/data/bath_water_8.py (71/7141328873e5a7f7dd536f49995474c1)",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 3,
+        "bytes": 38983,
+        "sha256": "dbc139f8d4ad44cc3090b074d09a92a3fc9887e698e4edf2adeeef36a3907f77",
+        "file_sha256": "5712172baa45dcce48b12d23f7ea78d6ab0274bb3b0605cd5448a7efc56d02c5",
+        "source": "pyc_static:tagged"
+      }
     }
   }
 }

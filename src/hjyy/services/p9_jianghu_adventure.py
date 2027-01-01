@@ -42,7 +42,7 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_jianghu import FAVOR, JOURNAL
 from hjyy.sync.schema import View
 from . import adventure as legacy, chapter, chapter_rules as rules, day_play, level_cap
-from . import p8_achieve_book, p8_mingge, story_engine, p9_jianghu_guide as guide
+from . import p8_achieve_book, p8_mingge, story_engine, task_materials, p9_jianghu_guide as guide
 from .movement import movement_delivery
 from .tables import TableError, positive, position
 from .item_routing import apply_stacks
@@ -118,7 +118,7 @@ def _goal_task(tw, task, target, first):
         if (len(goods) != 1 or task.get('seller_stuff_num') != (1,)
                 or tw.get('stuff_items', goods[0]).get('face_id') != target['face_character']):
             return False
-    if task.get('task_play_finish') and (task['task_play_finish'] != (20,)
+    if task.get('task_play_finish') and (task['task_play_finish'] != (rules.PLAY_EVENTS['E_EQUIP_CHARACTER_FACE'],)
             or task.get('task_play_finish_times') != (1,)
             or task.get('task_play_finish_param') != (target['face_character'],)):
         return False
@@ -293,29 +293,70 @@ def active_goal(data, tw, number):
             and idx not in owner.get('finally_finished', {}))
 
 
-def _wearing(data, tw, row):
-    face, = row['task_play_finish_param']
-    character = data['character']
-    return (face in character['faces']
-            and character['equip_faces'].get(p8_mingge.face_slot(tw, face)) == face)
+def direct_exchanges(tw):
+    """Older character tasks name the seller directly, without an adventure.
+
+    Recognise only the reciprocal exchange/equip pair on an existing save.
+    Never create a quest, grant its currency or invent a missing predecessor.
+    """
+    def build():
+        result = {}
+        for no, row in tw.rows['tasks'].items():
+            if (row.get('task_type') != 5 or not row.get('seller_id')
+                    or not row.get('seller_space_id') or len(row.get('pre_task', ())) != 1
+                    or len(row.get('seller_stuff_no', ())) != 1
+                    or not task_materials.permanent_offer(tw, row, row['seller_stuff_no'][0])):
+                continue
+            prior, = row['pre_task']
+            follow, = row['post_task']
+            end = tw.get('tasks', follow)
+            if (tw.get('tasks', prior).get('post_task') == (no,)
+                    and end.get('pre_task') == (no,) and not end.get('post_task')
+                    and no not in _catalog(tw)[1]):
+                result[no] = result[follow] = (prior, no, follow)
+        return result
+    return story_engine._cached(tw, 'direct_exchanges', None, build)
+
+
+def _exchange_view(data, tw):
+    history = data[DONE]
+    tasks = data[TASKS]
+    for prior, seller, equip in set(direct_exchanges(tw).values()):
+        chain = (prior, seller, equip)
+        done = set(chain).intersection(history)
+        active = [(k, v) for k, v in chapter.instances(tasks) if v['No'] in chain]
+        if not done and not active:
+            continue
+        if (not done or done != set(chain[:len(done)]) or any(history[n] is not True for n in done)
+                or len(active) != int(len(done) < len(chain))):
+            _invalid()
+        if active:
+            key, task = active[0]
+            row = tw.get('tasks', chain[len(done)])
+            if (task['No'] != row['no'] or task.get('ID') != key or not INSTANCE_ID.fullmatch(key)
+                    or task.get('state') != chapter.DOING or data['base']['level'] < row['open_level']):
+                _invalid()
+            rules.validate(tw, task, row)
+            tasks = {k: v for k, v in tasks.items() if k != key and not (k == CURRENT and v == key)}
+        history = {k: v for k, v in history.items() if k not in done}
+    return {**data, TASKS: tasks, DONE: history}
 
 
 def record_equipped(state, tw, face):
     # task_const:492 maps E_EQUIP_CHARACTER_FACE to face_id. Only mark
     # gameplay 20 on a committed character_equip_face for the requested ID.
-    for tid, item in chapter.instances(state.get(TASKS, {})):
-        number = item['No']
-        if item.get('state') != chapter.DOING or not goal_task(tw, number):
-            continue
-        row = tw.get('tasks', number)
-        if (row.get('task_play_finish_param') == (face,) and not item.get(rules.GAMEPLAY)
-                and active_goal(state, tw, number) and _wearing(state, tw, row)):
-            item[rules.GAMEPLAY] = row['task_play_finish_times'][0]
+    event = 'E_EQUIP_CHARACTER_FACE'
+    for tid, row in chapter.gameplay_targets(tw, state.get(TASKS, {}), event, None, param=face):
+        number = row['no']
+        if ((number in direct_exchanges(tw) or active_goal(state, tw, number))
+                and task_materials.wearing(state, tw, row)
+                and rules.advance_play(state[TASKS][tid], row, rules.PLAY_EVENTS[event])):
             yield tid, number
 
 
 def owns(tw, number):
-    return tw is not None and (number in guide.chain(tw) or number in _catalog(tw)[1])
+    return tw is not None and (number in guide.chain(tw) or number in _catalog(tw)[1]
+                               or number in direct_exchanges(tw))
 
 
 def _invalid():
@@ -448,7 +489,7 @@ def story_view(data, tw):
     """Validate each graph prefix before excluding it from main-story history."""
     if tw is None:
         return data
-    data = guide.story_view(data, tw)
+    data = _exchange_view(guide.story_view(data, tw), tw)
     state = data.get('adventure', {})
     graphs, reverse = _catalog(tw)
     tasks, done = data[TASKS], data[DONE]
@@ -758,20 +799,24 @@ def progress(state, tw, scene, xyz, name, tid, task_nos=None, *extra, cap=None):
     if number in guide.chain(tw):
         return guide.progress(state, tw, scene, xyz, name, tid, cap)
     row = tw.get('tasks', number)
-    idx = _catalog(tw)[1][number]
+    idx = _catalog(tw)[1].get(number)
     tree = state.get('adventure', {})
-    if (not tree.get('finished', {}).get(idx) or idx in tree.get('finally_finished', {})
-            or not _eligible(state, tw, idx, entry=False)
-            or state['base']['level'] < row.get('open_level', 1)
+    direct = number in direct_exchanges(tw)
+    if direct:
+        _exchange_view(state, tw)
+    elif (not tree.get('finished', {}).get(idx) or idx in tree.get('finally_finished', {})
+          or not _eligible(state, tw, idx, entry=False)):
+        return None
+    if (state['base']['level'] < row.get('open_level', 1)
             or state.get('attr', {}).get('HP', 1) <= 0):
         return None
-    mingge = goal_task(tw, number)
-    if mingge and (not active_goal(state, tw, number) or row['open_level'] > (cap or 129)):
+    mingge = direct or goal_task(tw, number)
+    if mingge and (not direct and not active_goal(state, tw, number) or row['open_level'] > (cap or 129)):
         return None
     goals = _goals(tw, row)
     pending = (list(rules.missing(tw, row, entry)) if mingge
                else [key for key in goals if not entry.get(key)])
-    targets = _catalog(tw)[0][idx][number]
+    targets = set(row.get('post_task', ())) if direct else _catalog(tw)[0][idx][number]
     if name != 'finish_task':
         key = rules.REQUESTS.get(name)
         if key not in pending or not _near(tw, row, key, scene, xyz):
@@ -788,33 +833,26 @@ def progress(state, tw, scene, xyz, name, tid, task_nos=None, *extra, cap=None):
                 return None
             entry[rules.AFTER_TASKS] = branch
         elif key == rules.NORMAL_Q:
-            if not chapter.valid_answer_percent(task_nos):
-                return None
-            correct = row['ques_num'] * task_nos
-            if not math.isclose(correct, round(correct), abs_tol=1e-6):
+            if not chapter.valid_answer_percent(task_nos, row):
                 return None
         elif key == rules.GAMEPLAY:
             if (not mingge or type(task_nos) is not int or (task_nos,) != row['task_play_finish']
-                    or not _wearing(state, tw, row)):
+                    or not task_materials.wearing(state, tw, row)):
                 return None
-        entry[key] = 1 if key in (rules.EVENT, rules.NORMAL_Q, rules.GAMEPLAY) else True
+        if key == rules.GAMEPLAY:
+            rules.advance_play(entry, row, task_nos)
+        else:
+            entry[key] = 1 if key in (rules.EVENT, rules.NORMAL_Q) else True
         return chapter.MODIFY, (key,), None
     if mingge and row.get('seller_stuff_no'):
         # The purchased item is for use, never a second hand-in. Fast use
         # can consume it before the panel sends finish_task.
-        no, = row['seller_stuff_no']
-        face = tw.get('stuff_items', no)['face_id']
-        goods, = tw.get('npcshop_stuffs', no)['items_no']
-        if state.get('npcshop_data', {}).get(goods, {}).get('count') != 1:
-            return None
-        if (face not in state['character']['faces']
-                and not any(isinstance(item, dict) and item.get('No') == no and item.get('wrap_count') == 1
-                            for item in state.get('normal_stuffs_data', {}).values())):
+        if task_materials.check(state, tw, tid) != task_materials.OK:
             return None
     elif (pending or not goals or not all(_near(tw, row, key, scene, xyz)
                                           for key in (goals[-1:] if mingge else goals))):
         return None
-    if mingge and rules.GAMEPLAY in goals and not _wearing(state, tw, row):
+    if mingge and rules.GAMEPLAY in goals and not task_materials.wearing(state, tw, row):
         return None
     chosen = entry.get(rules.AFTER_TASKS, [])
     if chosen:
@@ -838,13 +876,15 @@ def progress(state, tw, scene, xyz, name, tid, task_nos=None, *extra, cap=None):
     if target:
         new_id = chapter._start(tasks, target)
         follow = tw.get('tasks', target)
-        if mingge and follow.get('task_play_finish') and _wearing(state, tw, follow):
-            tasks[new_id][rules.GAMEPLAY] = follow['task_play_finish_times'][0]
+        if mingge and follow.get('task_play_finish') and task_materials.wearing(state, tw, follow):
+            rules.advance_play(tasks[new_id], follow, rules.PLAY_EVENTS['E_EQUIP_CHARACTER_FACE'])
         if old_track in tasks:
             tasks[CURRENT] = old_track
         return chapter.DELETE, (), None
     if old_track == tid:
         tasks.pop(CURRENT, None)
+    if direct:
+        return chapter.DELETE, (), None
     tree.setdefault('finally_finished', {})[idx] = 1
     if mingge:
         # Resume via the completed guide's parent after applying the goal rewards.

@@ -8,7 +8,7 @@ The avatar.interactcom container remains owner-only even for public children.
 from dataclasses import replace
 
 from .avatar import KEEP, PRIVATE, PUBLIC
-from .schema import Flag, Rule
+from .schema import ItemBag, Flag, Rule
 
 _OWN = PRIVATE | KEEP
 _MAP = PUBLIC | KEEP | Flag.SOUL_NEED | Flag.HOMEWORLD_NEED
@@ -19,7 +19,7 @@ PERMISSIONS_GROUPS = {
     'attach_action': ('other_avatar/attach_action.AttachAction',),
 }
 ROOTS = {
-    'tame_horse': Rule(dict, _OWN, keys=(str,), item=Rule(dict, _OWN, children={
+    'tame_horse': ItemBag(dict, _OWN, keys=(str,), item=Rule(dict, _OWN, children={
         'No': Rule(int, _OWN), 'status': Rule(int, _OWN), 'deadline_ts': Rule(int, _OWN),
     })),
     'hook': Rule(dict, _OWN | Flag.SOUL_NEED, children={
@@ -61,7 +61,10 @@ def extend(schema):
 
 
 def restore(data):
-    data.setdefault('tame_horse', {})
+    # A restored owner snapshot may already contain the derived container key.
+    for key, job in data.setdefault('tame_horse', {}).items():
+        if job.get('ID') == key:
+            job.pop('ID')
     hook = data.setdefault('hook', {})
     for key in ROOTS['hook'].children:
         hook.setdefault(key, 0)

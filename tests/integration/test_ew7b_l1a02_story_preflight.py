@@ -2,9 +2,10 @@
 import json
 import math
 
-from hjyy.services import chapter, chapter_rules as rules, dungeon_cues, story_engine as story, tasks
+from hjyy.protocol.rpc_index import calculate_rpc_index
+from hjyy.services import bath, chapter, chapter_rules as rules, dungeon_cues, story_engine as story, tasks
 from hjyy.sync.schema import View
-from tests.integration.pure_solo import ShaolinJourney
+from tests.integration.pure_solo import IDX_MAP, ShaolinJourney
 from tests.unit.test_generic_main_story import position_for_objective
 
 
@@ -101,6 +102,16 @@ class SchoolJourney(ShaolinJourney):
                                   tid.encode())
         if key == rules.GAMEPLAY and row['task_type'] == 1:
             play, = row['task_play_finish']
+            if play == rules.PLAY_EVENTS[bath.EVENT]:
+                body = self.role.actor.body
+                spot, = [no for no in self.tw.rows['bath_place']
+                         if bath.region(self.tw, no, body, False) == bath.OK]
+                IDX_MAP[calculate_rpc_index('bath_do_event')] = 'bath_do_event'
+                reply, = await self.rpc('bath_enter', spot, back='bath_do_event')
+                self.assertEqual(reply, dict(event=bath.ENTER, errcode=bath.OK))
+                await self.peer.wait_for(lambda: self.tasks[tid].get(key) == 1, timeout=8)
+                self.assertFalse(self.props['bath']['is_bathing'])
+                return
             return await self.rpc('finish_task_gameplay', tid.encode(), play)
         if key == rules.DIALOG and row['task_type'] == 1 and row.get('finish_npc_no'):
             scene = row.get('parallel_universes') or story.dialog_scene(self.tw, row)

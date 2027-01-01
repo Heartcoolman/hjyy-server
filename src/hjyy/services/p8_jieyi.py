@@ -46,8 +46,8 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
   transient. Old saves without a team directory do not fabricate recruit posts.
 - Locking: every handler takes the per-world jieyi lock first, then locks all
   involved online players in ascending guid order (AsyncExitStack), commits
-  through World.change_locked for each held player and flushes them. No other
-  module is called while a player lock is held, so no lock cycle can form.
+  through World.change_locked once, and saves peer mirrors and the directory
+  through that transaction's extra_commit before publishing any peer.
 - Single-server scope: create/vote check hostnum against
   world.app.config.server_id. Cross-server team previews stay in this world.
 - JieyiService.invite_pid:499–504 sends no arguments (CALL_FUNCTION 1,
@@ -106,7 +106,9 @@ from hjyy.sync import p8_social
 from hjyy.sync.schema import View
 from hjyy.sync.store import _dump, _unpack
 from hjyy.storage.guild import atomic
+from hjyy.storage.lunjian import save_opponent
 from hjyy.sync.live import FieldError
+from .p10_scene import finish_locked
 from . import day_play, item_routing, p8_achieve_book
 
 # ---------------------------------------------------------------------------
@@ -308,6 +310,15 @@ def _replace_directory(db, host, revision, document):
         raise RuntimeError('Concurrent jieyi update')
 
 
+def _restore_directory(state, payload):
+    saved = _unpack(json.loads(payload))
+    for name in _PERSISTED:
+        setattr(state, name, saved[name])
+    state.by_member = {raw: jid for jid, team in state.teams.items() for raw in team['members']}
+    state.post_keys = {post['key']: ('person', raw) for raw, post in state.person_posts.items()}
+    state.post_keys.update({jid: ('team', jid) for jid in state.team_posts})
+
+
 async def _load_directory(world):
     state = _state(world)
     async with state.lock:
@@ -320,12 +331,7 @@ async def _load_directory(world):
         state.invites.clear()
         if row is not None:
             state.revision, state.saved = row
-            saved = _unpack(json.loads(state.saved))
-            for name in _PERSISTED:
-                setattr(state, name, saved[name])
-            state.by_member = {raw: jid for jid, team in state.teams.items() for raw in team['members']}
-            state.post_keys = {post['key']: ('person', raw) for raw, post in state.person_posts.items()}
-            state.post_keys.update({jid: ('team', jid) for jid in state.team_posts})
+            _restore_directory(state, state.saved)
         else:
             for name in _PERSISTED:
                 setattr(state, name, {})
@@ -351,6 +357,8 @@ async def _persist(world, change=None):
             await world.app.db.chat(atomic, _replace_directory, host, previous, payload)
             receipt = None
     except BaseException:
+        if state.saved is not None:
+            _restore_directory(state, state.saved)
         state.saved = None  # reload the actual transaction outcome on next access
         raise
     state.saved = payload
@@ -703,38 +711,69 @@ def _team_view(world, team):
     }
 
 
+class InsufficientSilver(Exception):
+    pass
+
+
 async def _commit_mirror(world, held, team, reset=(), extra=None, op='mirror'):
-    """Persist the team view (or a reset default) into every held player root."""
+    """One checkpoint transaction for the payer, every mirror and the directory."""
+    operation = f'p8_jieyi:{op}:{uuid4().hex}'
     tag = ('p8_jieyi:' + op).encode()
     reset_set = set(reset)
-    if extra is not None and team:
-        held = sorted(held, key=lambda p: p.session.char.id != team['leader'])
-    for player in held:
+    view = _team_view(world, team) if team else None
+    members = team['members'] if team else {}
+    people = [p for p in held if p.session.char.id in members or p.session.char.id in reset_set]
+    if extra:
+        # Locks are already held in GUID order. Route the payer through the
+        # normal world validator, and change only social roots on other avatars.
+        people.sort(key=lambda p: p.session.char.id != team['leader'])
+    first, *others = people
+    primary = first.actor.properties
+    previous = primary.revision
+    peers = [(p, p.actor.properties.fork()) for p in others]
+    receipts = []
+
+    def mirror(player, doc):
         raw = player.session.char.id
-        if team is not None and raw in team['members']:
-            view = copy.deepcopy(_team_view(world, team))
+        p8_social.restore(doc)
+        if extra and player is first:
+            extra(raw, doc)
+        if raw in members:
+            doc['jieyi_data'] = copy.deepcopy(view)
+            p8_social.project_season(doc)
+        else:
+            doc['jieyi_data'] = p8_social.defaults()['jieyi_data']
+        return tag
 
-            def mutate(doc, raw=raw, view=view):
-                p8_social.restore(doc)
-                if extra is not None:
-                    extra(raw, doc)
-                doc['jieyi_data'] = view
-                p8_social.project_season(doc)
-                return tag
+    async def change(directory):
+        def save(db, entity, saved):
+            if directory:
+                directory(db, entity, saved)
+            for player, draft in peers:
+                if not draft.revision:
+                    db.execute('INSERT OR IGNORE INTO sync_state VALUES (?,?,?,?)',
+                               (draft.entity_id, draft.version, 0, _dump(draft.snapshot(View.STORE))))
+                receipts.append(save_opponent(db, draft, operation,
+                                              lambda doc, p=player: mirror(p, doc)))
 
-            await _save(world, player, op, mutate)
-        elif raw in reset_set:
-            default = copy.deepcopy(p8_social.defaults()['jieyi_data'])
+        if not all(_live(world, p) and p.lock.locked()
+                   and p.actor.properties.entity_id == p.session.char.id for p in people):
+            raise ValueError('Expired jieyi participant')
+        try:
+            return await world.change_locked(first, operation, lambda doc: mirror(first, doc),
+                                             extra_commit=save)
+        finally:
+            if primary.revision == previous + 1:
+                for player, draft in peers:
+                    player.actor.properties.publish(draft)
 
-            def mutate(doc, raw=raw, default=default):
-                p8_social.restore(doc)
-                if extra is not None:
-                    extra(raw, doc)
-                doc['jieyi_data'] = default
-                return tag
+    async def commit():
+        receipt = await _persist(world, change)
+        for result in (receipt, *receipts):
+            await world.app.db.delivered(result)
 
-            await _save(world, player, op, mutate)
-    await _flush(world, held)
+    await finish_locked(commit(), 'jieyi-commit')
+    await _flush(world, people)
 
 
 def _new_team(world, jid, raw, player, now):
@@ -1316,10 +1355,6 @@ async def _op_jieyi_modify_team_name(world, session, args):
             await _respond(session, ev, E_MSG_SENSITIVE, {})
             return
         fee = int(_config(world).get('change_name_fee', 0))
-        silver = int(_base(caller).get('silver', 0))
-        if silver < fee:
-            await _respond(session, ev, E_MODIFY_NAME_MONEY_NOT_ENOUGH, {})
-            return
         players = _online_members(world, team)
         async with _held(world, *players) as held:
             if held is None:
@@ -1330,9 +1365,15 @@ async def _op_jieyi_modify_team_name(world, session, args):
             def extra(player_raw, doc):
                 if player_raw == raw and fee:
                     base = doc.setdefault('base', {})
-                    base['silver'] = int(base.get('silver', 0)) - fee
+                    if base.get('silver', 0) < fee:
+                        raise InsufficientSilver()
+                    base['silver'] -= fee
 
-            await _commit_mirror(world, held, team, extra=extra, op='modify_name')
+            try:
+                await _commit_mirror(world, held, team, extra=extra, op='modify_name')
+            except InsufficientSilver:
+                await _respond(session, ev, E_MODIFY_NAME_MONEY_NOT_ENOUGH, {})
+                return
             data = {'jid': jid, 'team_name': name,
                     'name_modify_times': team['name_modify_times'], 'fee': fee}
             await _respond(session, ev, 0, data)
