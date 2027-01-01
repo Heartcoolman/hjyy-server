@@ -58,11 +58,12 @@ class Console:
     def __init__(self, world, *, test_inventory=False, test_actions=False, test_balances=False,
                  chat_controls=False, test_settlement=False):
         self.world = world
-        self.test_inventory = test_inventory
-        self.test_actions = test_actions
-        self.test_settlement = test_settlement
-        self.test_balances = test_balances
-        self.chat_controls = chat_controls
+        writable = world is not None and world.app.config.debug_writes
+        self.test_inventory = writable and test_inventory
+        self.test_actions = writable and test_actions
+        self.test_settlement = writable and test_settlement
+        self.test_balances = writable and test_balances
+        self.chat_controls = writable and chat_controls
         self.handlers = dict(training.HANDLERS)
 
     def _player(self, guid):
@@ -75,6 +76,8 @@ class Console:
     async def execute(self, line, *, guid=None, operation=None, context: CommandContext | None = None):
         """Report the actual primary actor before running any character command."""
         world = self.world
+        if world is None:
+            raise RuntimeError('未加载游戏世界，不能使用控制台')
         parts = line.strip().split()
         if len(parts) > 2 and parts[0] == '@as':
             inline = int(parts[1])
@@ -94,12 +97,17 @@ class Console:
             return player
 
         name, args = parts[0][1:], parts[1:]
+        read_only = (name in QUERIES or name in ('dump', 'status', 'outfit', 'gaps')
+                     or name == 'chapter' and not args
+                     or name == 'festival' and (not args or args[0] in ('status', 'matrix')))
         if context is not None:
             context.name = name
-            context.read_only = (name in QUERIES or name in ('dump', 'status', 'outfit', 'preview', 'gaps')
-                                 or name == 'chapter' and args in ([], ['replay']))
+            context.read_only = read_only or name == 'preview' or name == 'chapter' and args == ['replay']
+        if not read_only and not world.app.config.debug_writes:
+            raise PermissionError('纯净模式只允许查看，不能执行调试命令')
         if name == 'status' and not args:
-            return dict(players=[dict(guid=k, visible=sorted(p.view.members),
+            return dict(runtime_mode=world.app.config.runtime_mode, timers=world.app.timer_status(),
+                        players=[dict(guid=k, visible=sorted(p.view.members),
                                       map=p.actor.body.spaceno, pending=p.pending,
                                       position=p.actor.pose, speed=p.actor.motion(time.monotonic())[4],
                                       revision=p.actor.properties.revision)

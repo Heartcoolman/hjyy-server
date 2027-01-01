@@ -21,7 +21,8 @@ class Frames(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.object(gateway, 'handshake', AsyncMock()))
         self.enterContext(patch.object(gateway.account, 'activate', AsyncMock()))
-        self.app = SimpleNamespace(config=SimpleNamespace(handshake_timeout=1, idle_timeout=2),
+        self.app = SimpleNamespace(config=SimpleNamespace(handshake_timeout=1, idle_timeout=2,
+                                                           max_buffer=gateway.FRAME_BYTE_LIMIT),
                                    counters=Counter(), logs=Mock(), world=None)
 
     async def test_read_time_survives_slow_dispatch_and_eof_drains_fifo(self):
@@ -39,9 +40,10 @@ class Frames(unittest.IsolatedAsyncioTestCase):
                     if stamp is None:
                         raise EOFError
                     clock.monotonic.return_value = stamp
-                    return len(active), stamp
+                    return len(active), str(stamp).encode()
 
                 async def dispatch(session, method, payload):
+                    payload = float(payload)
                     self.assertFalse(active)
                     active.add(payload)
                     seen.append((session.frame_seq, session.frame_received_at, session.frame_backlog))

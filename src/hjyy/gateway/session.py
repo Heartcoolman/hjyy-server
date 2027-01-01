@@ -8,6 +8,51 @@ from hjyy.gateway.dispatcher import dispatch
 from hjyy.gateway.handshake import handshake
 
 FRAME_QUEUE_LIMIT = 64
+FRAME_BYTE_LIMIT = 16 * 1024 * 1024
+
+
+class FrameQueue(asyncio.Queue):
+    """One Gate reader, one dispatcher. Apply backpressure on both budgets."""
+    def __init__(self, byte_limit):
+        super().__init__(maxsize=FRAME_QUEUE_LIMIT)
+        self.byte_limit = min(byte_limit, FRAME_BYTE_LIMIT)
+        self.queued_bytes = 0
+        self._space = asyncio.Event()
+        self._stopped = False
+
+    def _size(self, frame):
+        size = len(frame[2]) + 6  # frame length and method, as in Connection.send_batch
+        if size > self.byte_limit:
+            raise ValueError('inbound frame exceeds queue budget')
+        return size
+
+    async def put(self, frame):
+        size = self._size(frame)
+        while not self._stopped and self.queued_bytes + size > self.byte_limit:
+            self._space.clear()
+            await self._space.wait()
+        await super().put(frame)
+
+    def put_nowait(self, frame):
+        size = self._size(frame)
+        if self.queued_bytes + size > self.byte_limit:
+            raise asyncio.QueueFull
+        super().put_nowait(frame)
+        self.queued_bytes += size
+
+    def get_nowait(self):
+        frame = super().get_nowait()
+        self.queued_bytes -= self._size(frame)
+        self._space.set()
+        return frame
+
+    def shutdown(self, immediate=False):
+        super().shutdown(immediate)
+        if immediate:
+            self.queued_bytes = 0
+        self._stopped = True
+        self._space.set()
+
 
 TRANSITIONS = {
     'WAIT_SEED': 'WAIT_SESSION_KEY', 'WAIT_SESSION_KEY': 'WAIT_CONNECT',
@@ -101,7 +146,7 @@ class Session:
         async with asyncio.timeout(self.app.config.handshake_timeout):
             await handshake(self)
             await account.activate(self)
-        frames = asyncio.Queue(maxsize=FRAME_QUEUE_LIMIT)
+        frames = FrameQueue(self.app.config.max_buffer)
         reader = asyncio.create_task(self._read_frames(frames), name='gate-reader')
         try:
             while True:

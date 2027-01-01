@@ -89,7 +89,7 @@ class Contracts(unittest.TestCase):
         seller.pending = True
         self.assertEqual(chef.browse_shops(world, None, no), (0, {'items': {}}))
 
-    def test_v3_upgrades_v2_without_wrapping_other_stall_operations(self):
+    def test_v6_preserves_only_verified_stall_cache_hit(self):
         config = ModuleType('config')
         config.client = ModuleType('config.client')
         common = ModuleType('hexm.common.util.uwsgi_helper')
@@ -114,13 +114,13 @@ class Contracts(unittest.TestCase):
         old_http = Old()
         old_http.path = '/storage/'
         old_http.post_to_uwsgi('find_one')
-        old.assert_called_once_with(old_http, 'find_one', None, None, False, True, False)
+        old.assert_not_called()
         helper, callback = Helper(), Mock()
         self.assertIsNone(helper.post_to_uwsgi('get_stall_info', {'fields': -1}, callback))
         self.assertIsNone(helper.post_to_uwsgi('get_stall_info', {}, None))
-        self.assertEqual(helper.post_to_uwsgi('get_history_by_pid', {}, callback), 'forwarded')
+        self.assertIsNone(helper.post_to_uwsgi('get_history_by_pid', {}, callback))
         helper.path = '/community/'
-        self.assertEqual(helper.post_to_uwsgi('get_stall_info', {}, callback), 'forwarded')
+        self.assertIsNone(helper.post_to_uwsgi('get_stall_info', {}, callback))
         callback.assert_called_once_with(0, {})
 
     def test_frozen_events_are_counted_without_affecting_visibility(self):

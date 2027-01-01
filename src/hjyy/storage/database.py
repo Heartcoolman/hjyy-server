@@ -1,6 +1,8 @@
 """One thread owns SQLite. Each submitted operation completes its transaction there."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 from pathlib import Path
 import sqlite3
@@ -12,7 +14,23 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.prop_codec import decode, encode
 from hjyy.storage import emails as email_store
 from hjyy.storage.models import Character
-from hjyy.sync.store import Checkpoints
+from hjyy.sync.store import Checkpoints, configure_connection
+
+_WAIT_ACCUM: ContextVar[list[float] | None] = ContextVar('hjyy_db_wait', default=None)
+
+
+@contextmanager
+def measure_wait():
+    """Seconds spent awaiting this task's SQLite worker, including nested scopes."""
+    parent = _WAIT_ACCUM.get()
+    box = [0.0]
+    token = _WAIT_ACCUM.set(box)
+    try:
+        yield box
+    finally:
+        _WAIT_ACCUM.reset(token)
+        if parent is not None:
+            parent[0] += box[0]
 
 
 class DuplicateName(Exception):
@@ -27,14 +45,21 @@ class Database:
         self.checkpoints = None
 
     async def _run(self, func, *args):
-        return await asyncio.get_running_loop().run_in_executor(self.worker, func, *args)
+        box = _WAIT_ACCUM.get()
+        if box is None:
+            return await asyncio.get_running_loop().run_in_executor(self.worker, func, *args)
+        start = time.monotonic()
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self.worker, func, *args)
+        finally:
+            box[0] += time.monotonic() - start
 
     async def open(self):
         def init():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(self.path)
             self.db.row_factory = sqlite3.Row
-            self.db.execute('PRAGMA foreign_keys=ON')
+            configure_connection(self.db)
             for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql',
                               '004_friends.sql', '005_friend_groups.sql', '006_wave_p4.sql',
                               '007_guild_assets.sql', '008_p6_trade.sql',
@@ -87,12 +112,17 @@ class Database:
         return await self._run(self.checkpoints.pending, entity)
 
     async def close(self):
-        if self.checkpoints is not None:
-            await self._run(self.checkpoints.__exit__, None, None, None)
-            self.checkpoints = None
-        if self.db is not None:
-            await self._run(self.db.close)
-        self.worker.shutdown(wait=True)
+        try:
+            if self.checkpoints is not None:
+                await self._run(self.checkpoints.__exit__, None, None, None)
+                self.checkpoints = None
+        finally:
+            try:
+                if self.db is not None:
+                    await self._run(self.db.close)
+                    self.db = None
+            finally:
+                self.worker.shutdown(wait=True)
 
     async def login(self, uid: str) -> bytes | None:
         def op():

@@ -88,8 +88,20 @@ async def dispatch(session, method, payload):
         del kwargs['callback_id']
     if (not member and kwargs) or (msg.method.md5 and msg.method.md5 != name.encode()):
         raise ValueError('Unexpected RPC signature')
-    rpc_router.validate_arity(name, args, members=members)
-    keys = member.match_keywords(len(args), kwargs) if member else ()
+    try:
+        rpc_router.validate_arity(name, args, members=members)
+        keys = member.match_keywords(len(args), kwargs) if member else ()
+    except ValueError:
+        # Only enabled, correctly addressed reads with a known negative
+        # reply may complete here. Never dispatch a malformed signature.
+        from hjyy.entities.avatar_members import imp_local_queries
+        from hjyy.services import chat_social
+        if name in imp_local_queries.QUERY_FAILURES:
+            return await imp_local_queries.reject_query(session, name)
+        if name in chat_social.PROFILE_KEYS:
+            return await chat_social.reject_profile(session, name, kwargs.get('callback_id'),
+                                                    'invalid_request')
+        raise
     session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
     if name == 'space_sync_not_download':
         # Missing resources can cancel a pending visit. Never start a download.

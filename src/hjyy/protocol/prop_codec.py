@@ -5,6 +5,10 @@ from generated import common_pb2 as pb
 LIST = 44
 DICT = 45
 MAX_DEPTH = 32
+# Per PropItem tree (one AreaMessage.param). A large snapshot may contain
+# tens of thousands of fields. Charge each list slot and dictionary entry
+# once, including nested containers, before allocating their Python values.
+MAX_ELEMENTS = 131_072
 
 
 class Float32(float):
@@ -95,7 +99,7 @@ def encode(value) -> pb.PropItem:
     return result
 
 
-def _read(item: pb.PropItem, depth: int):
+def _read(item: pb.PropItem, depth: int, remaining: list[int]):
     if depth > MAX_DEPTH:
         raise ValueError('property nesting limit exceeded')
     if item.HasField('msg') or item.HasField('dict_binary'):
@@ -106,8 +110,11 @@ def _read(item: pb.PropItem, depth: int):
         return _scalar(item.value)
     if item.HasField('value'):
         raise ValueError('mixed scalar and container property')
+    remaining[0] -= len(item.dict.item)
+    if remaining[0] < 0:
+        raise ValueError('property element limit exceeded')
     if item.oper == LIST:
-        return [_read(child, depth + 1) for child in item.dict.item]
+        return [_read(child, depth + 1, remaining) for child in item.dict.item]
     result = {}
     for child in item.dict.item:
         if not child.HasField('name'):
@@ -115,13 +122,13 @@ def _read(item: pb.PropItem, depth: int):
         key = _key(child.name)
         if key in result:
             raise ValueError('duplicate property key')
-        result[key] = _read(child, depth + 1)
+        result[key] = _read(child, depth + 1, remaining)
     return result
 
 
 def decode(item: pb.PropItem):
     """Only dictionary keys are interpreted as text. Values preserve raw bytes."""
-    return _read(item, 0)
+    return _read(item, 0, [MAX_ELEMENTS])
 
 
 def encode_args(args, kwargs=None) -> pb.PropItem:
