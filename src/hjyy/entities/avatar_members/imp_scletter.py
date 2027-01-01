@@ -2,5 +2,8 @@
 from hjyy.services.scletter import request
 from .registry import Method
 
-ROUTES = {name: Method(request, (arity,), 'catalog') for name, arity in (
-    ('rpc_scletter_post', 2), ('rpc_scletter_reply', 2), ('rpc_scletter_refresh', 1))}
+ROUTES = {
+    'rpc_scletter_post': Method(request, (2,), 'catalog'),
+    'rpc_scletter_reply': Method(request, (2,), 'catalog'),
+    'rpc_scletter_refresh': Method(request, (1,), 'catalog'),
+}

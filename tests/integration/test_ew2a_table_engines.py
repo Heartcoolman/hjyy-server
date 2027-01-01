@@ -131,6 +131,9 @@ class TableEngines(Loopback):
         scene = 7
         point = self.tw.get('spaces.s7.npc', 100)
         await self.arrive(peer, role, scene, point['position'])
+        # Landing precedes the first visibility tick. Do not index Residents
+        # here: that would load the scene on behalf of the server.
+        await peer.wait_for(lambda: scene in population.loaded, desc='lazy resident population')
         self.assertEqual(set(population.loaded), {scene})
         contact = self.tw.get('play_index', guild.JINLING_PLAY)['npc_id']
         portal = self.tw.get('tasks', guild.JINLING_TASK)['task_entrance_npc_no']
@@ -138,14 +141,14 @@ class TableEngines(Loopback):
             match, = (a for a in population[scene].values() if a.template == template)
             self.assertEqual(match.placement is None, template == portal)
         actor, = (a for a in population[scene].values() if a.placement == point['serial_id'])
-        await peer.wait_for(lambda: actor.guid in peer.scene_objects)
-        self.assertEqual(peer.scene_objects[actor.guid][2]['No'], point['npc_no'])
         info = self.world.visits.scene(scene)
+        expected = {g for g, a in population[scene].items()
+                    if distance(a.body.position, role.actor.body.position) <= info['enter']}
+        await peer.wait_for(lambda: expected <= peer.scene_objects.keys(), desc='resident creation frames')
+        self.assertEqual(peer.scene_objects[actor.guid][2]['No'], point['npc_no'])
         close = population.nearby(scene, role, info['leave'])
         self.assertLess(len(close), len(population[scene]))
-        self.assertEqual(population[scene].keys() & peer.scene_objects.keys(),
-                         {g for g, a in population[scene].items()
-                          if distance(a.body.position, role.actor.body.position) <= info['enter']})
+        self.assertEqual(population[scene].keys() & peer.scene_objects.keys(), expected)
         x, y, z = point['position']
         for delta, visible in ((info['leave'], True), (info['leave'] + 1, False),
                                (info['leave'], False), (info['enter'], True)):

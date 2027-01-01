@@ -200,8 +200,7 @@ async def sync(session, name, args):
     if event == sync_event('JumpDes'):
         return await _publish(session, event, fields['data'][0])
     from hjyy.services import bath
-    observer_sync = getattr(bath, 'observer_sync', None)
-    if observer_sync is not None and await observer_sync(session, event, fields['data'][0]):
+    if await bath.observer_sync(session, event, fields['data'][0]):
         return
     if event not in (sync_event('ChangePos'), sync_event('Run'), sync_event('RunStop')):
         session.log('protocol', event='observer_sync_rejected', reason='unsupported_event', sync=event)

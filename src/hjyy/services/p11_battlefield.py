@@ -612,9 +612,9 @@ def _check(world, key, group, peers, now, *, queued=False):
     if key in fair.MODES:
         require(group is None or key == fair.TEAM, fair.IN_TEAM)
         require(key == fair.SINGLE or group is not None, fair.NO_TEAM)
-        fair.check_entry(tw, key, bases, now, config=getattr(world.app, 'config', None))
+        fair.check_entry(tw, key, bases, now, config=world.app.config)
     else:
-        override = fair.ignore_schedule(getattr(world.app, 'config', None))
+        override = fair.ignore_schedule(world.app.config)
         # Admission also validates level, team and gameplay prerequisites. Run it
         # inside a real table window in debug so only its clock gate is bypassed.
         at = p11_schedule.next_open(tw, PLAY[key], now) if override else now

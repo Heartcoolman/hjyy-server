@@ -502,6 +502,7 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
 
         main = new_id()
         app = NS(codec=codec, entity=entity, db=NS(chat=chat, delivered=AsyncMock()),
+                 config=NS(runtime_mode='debug', ignore_pvp_schedule=False),
                  gaps=NS(error=lambda exc, *args: self.errors.append(exc)))
         visits = NS(instances={5: main}, return_point=lambda peer, origin: origin, story_transfer=move)
         peers = {}
@@ -1129,7 +1130,8 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
         world = self.world
         root = Path(self.enterContext(TemporaryDirectory()))
         path = root / 'p11-local.sqlite'
-        world.app.config = NS(catalog_items=False, exported_world=False, server_id=1)
+        world.app.config.catalog_items = world.app.config.exported_world = False
+        world.app.config.server_id = 1
         world.normal_items = world.task_items = None
         for key in ('_validate_inventory', '_commit_locked', 'change_locked'):
             setattr(world, key, MethodType(getattr(World, key), world))

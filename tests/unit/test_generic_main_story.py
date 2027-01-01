@@ -548,6 +548,24 @@ class GenericStoryLive(WorldCase):
         item = self.item_for(player, number)
         self.assertNotIn(key, chapter._missing(tw, row, item))
 
+    async def hand_in_ready(self, player, number):
+        row = self.world.tw.get('tasks', number)
+        if not (row.get('task_play_finish') and not row.get('finish_npc_no')
+                and not row.get('receiver_id')):
+            reason = await self.request(player, 'finish_task', number)
+            self.assertIsNone(reason, (number, reason))
+            return
+        # task_checker:10–15. The gameplay panel need not navigate to an NPC.
+        # Observe the automatic hand-in before advancing to the next task.
+        tid = self.active_tid_for(player, number)
+        self.assertIsNotNone(tid)
+        reply = await self.rpc_inbox(self._clients[player.actor.guid], 'finish_task_back',
+                                     pred=lambda args: args[2].get('task_no') == number)
+        self.assertEqual(reply, [1, chapter.OK, {'task_no': number}, tid.encode()])
+        state = self.props(player)
+        self.assertIn(number, state['done'])
+        self.assertNotIn(tid, state['tasks'])
+
     async def complete_objectives(self, player, number, *, branch_picker=None):
         """Complete every pending objective via real chapter handlers at real coordinates."""
         tw = self.world.tw
@@ -1025,8 +1043,7 @@ class GenericMainStoryServer(GenericStoryLive):
             if 15750 in st['done']:
                 self.fail('15750 completed while level_cap=39')
             await self.complete_objectives(player, current_no)
-            reason = await self.request(player, 'finish_task', current_no)
-            self.assertIsNone(reason, (current_no, reason))
+            await self.hand_in_ready(player, current_no)
             self.assertFalse(player.pending)
             if 15750 in self.props(player)['done']:
                 self.fail('15750 settled under level_cap=39')
@@ -1218,8 +1235,9 @@ class GenericMainStoryCoverage(GenericStoryLive):
         item = self.item_for(player, 2819)
         self.assertEqual(item[rules.GAMEPLAY], 1)
         self.assertIs(type(item[rules.GAMEPLAY]), int)
+        self.assertEqual(item[rules.PLAY_TIMES], {good_play: 1})
         rules.validate(tw, item, row)
-        self.assertIsNone(await self.request(player, 'finish_task', 2819))
+        await self.hand_in_ready(player, 2819)
 
         # --- LETTER without finish NPC (2871, letter_no=369): open_letter objective via wire RPC.
         done = ancestor_done(tw, 6, 2871) - {2871}

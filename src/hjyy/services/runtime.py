@@ -1047,8 +1047,11 @@ class World:
                     if session.state != 'IN_GAME':
                         return
                     now = time.monotonic()
-                    expire_movie = getattr(player.air, 'expire_pending_movie', None)
-                    if expire_movie and (expired := expire_movie(player, now)):
+                    # Both deadlines release the same story gate. Only the
+                    # chapter service can authorize a previously earned exit.
+                    expired = (player.air.expire_pending_movie(player, now)
+                               or player.air.expire_playback(player, now))
+                    if expired is not None:
                         await chapter.movie_expired_locked(self, player, expired)
                     recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)

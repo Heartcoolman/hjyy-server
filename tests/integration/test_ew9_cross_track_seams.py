@@ -156,9 +156,9 @@ class KillWire(CombatWire):
         self.assertEqual((await self.stored(player))['base']['gold'], self.base(player)['gold'])
 
     async def test_failed_kill_logout_then_login_retry_and_failed_shutdown(self):
-        # First recover an in-memory ticket on reconnect. A separate failed
-        # ticket at process shutdown must leave the prior document untouched.
-        for index in (0, 1):
+        # After three live attempts, login can recover the frozen write.
+        # Shutdown instead has two final attempts, never a second reward roll.
+        for index, recovery in enumerate(('login', 'shutdown', 'exhausted')):
             peer, player, mob = await self.encounter(index, 6)
             await self.pause_ticks(player)
             entity = player.session.char.id
@@ -169,7 +169,7 @@ class KillWire(CombatWire):
             async def fault(draft, operation, *args, **kwargs):
                 if operation.startswith('kill:'):
                     attempts.append(operation)
-                    if len(attempts) <= 3:
+                    if recovery == 'exhausted' or len(attempts) <= (3 if recovery == 'login' else 4):
                         raise OSError('checkpoint unavailable')
                 return await commit(draft, operation, *args, **kwargs)
 
@@ -188,7 +188,7 @@ class KillWire(CombatWire):
                 self.assertGreater(gold, before['base'].get('gold', 0))
                 await peer.close()
                 self.open_peers.remove(peer)
-                if index == 0:
+                if recovery == 'login':
                     with patch.object(kill_rewards, 'await_login_ready',
                                       wraps=kill_rewards.await_login_ready) as ready:
                         _, loaded = await self.resume(index)
@@ -198,7 +198,24 @@ class KillWire(CombatWire):
                     self.assertEqual(self.base(loaded)['gold'], gold)
                     self.assertEqual((await self.stored(loaded))['base']['gold'], gold)
                     await self.restart()
+                elif recovery == 'shutdown':
+                    await self.restart()
+                    self.assertEqual(attempts, [attempts[0]] * 5)
+                    self.assertEqual((await self.stored(player))['base']['gold'], gold)
+                    _, loaded = await self.resume(index)
+                    self.assertEqual(self.base(loaded)['gold'], gold)
+                    await self.restart()
                 else:
+                    app = self.server
+                    with self.assertRaises(ExceptionGroup) as group:
+                        await self.stack.aclose()
+                    error, = group.exception.exceptions
+                    self.assertIsInstance(error, OSError)
+                    self.assertEqual(str(error), 'checkpoint unavailable')
+                    self.assertEqual(attempts, [attempts[0]] * 5)
+                    self.assertIsNone(app.db.db)
+                    self.assertIsNone(app.db.checkpoints)
+                    self.assertTrue(all(h.stream is None for h in app.logs.handlers.values()))
                     await self.restart()
                     self.assertEqual(await self.stored(player), before)
 

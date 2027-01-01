@@ -546,10 +546,7 @@ async def _announce(player, tw, tid, number, event, keys=(), *, client=False, re
             movie = {GLIDER: GLIDER_SCENE, rules.END: rules.END}.get(number)
             if movie and tw.get('tasks', number).get('animation_no') == (movie,):
                 pending = StoryMovie(movie, tid, player.view.epoch)
-                if hasattr(player.air, 'arm_pending_movie'):
-                    player.air.arm_pending_movie(player, pending, time.monotonic())
-                else:
-                    player.story_movie = pending
+                player.air.arm_pending_movie(player, pending, time.monotonic())
     elif event == DELETE:
         await session.reply('finish_task_back', True, OK, data, tid)
 

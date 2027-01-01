@@ -84,10 +84,10 @@ def play(tw, key):
 
 
 def ignore_schedule(config):
-    return getattr(config, 'mode', None) == 'debug' and getattr(config, 'ignore_pvp_schedule', False)
+    return config.runtime_mode == 'debug' and config.ignore_pvp_schedule
 
 
-def check_entry(tw, key, bases, now, *, config=None):
+def check_entry(tw, key, bases, now, *, config):
     number = play(tw, key)
     row = tw.get('play_index', number)
     require(all(max(row['open_level'], row['require_level']) <= b['level'] <= 129

@@ -886,7 +886,6 @@ class Airborne:
             flight.cancel(player)
         if player.travel and player.travel.relocation:
             await player.travel.remind_relocation(player, now)
-        self.expire_playback(player, now)
         if self.descent and now > self.descent.ready + RECOVERY_GRACE + FLIGHT_TIMEOUT:
             self.descent = None
         if self.active and now >= self.deadline:

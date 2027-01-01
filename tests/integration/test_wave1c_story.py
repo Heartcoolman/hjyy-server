@@ -3,11 +3,12 @@ from dataclasses import replace
 import time
 from unittest.mock import patch
 
+from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (battle_hits, chapter, chapter_rules as rules, combat as combat_service,
                            story_engine, story_monsters, tasks)
 from hjyy.services.task_items import BAG, item_entries
 from hjyy.sync.schema import View
-from tests.integration.lv129_support import Loopback
+from tests.integration.lv129_support import Loopback, coop
 from tests.unit.test_generic_main_story import ancestor_done, position_for_objective
 
 
@@ -205,8 +206,14 @@ class Story(Loopback):
 
     async def test_wuqi_from_offer_to_end(self):
         peer, role = await self.checkpoint(1, None, 89)
+        # Landing clears pending before chapter_task_end_no[95287]'s offer
+        # commits. Wait for the owner's offer, not just the map confirmation.
+        event = 'task_event_from_server'
+        coop.IDX_MAP[calculate_rpc_index(event)] = event
         await self.arrive(peer, role, 21)
+        offer = await peer.wait_rpc(event, lambda a: a[1] == {'task_no': 95222})
         tid = self.active(role, 95222)
+        self.assertEqual(offer, [tid.encode(), {'task_no': 95222}, chapter.CAN_TAKE, []])
         self.assertEqual(await self.rpc(peer, 'fetch_task', tid, back='fetch_task_back'), [True, 0])
         await self.complete(peer, role, 95222)
         await peer.call('try_transfer_to_task_inst', self.active(role, 95223))

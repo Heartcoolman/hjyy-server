@@ -26,12 +26,12 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
     def test_schedule_override_is_debug_only_and_preserves_admission(self):
         for key in (fair.SINGLE, pvp.OLD, pvp.NEW):
             now = arena.opened(22, 4)
-            for config in (None, NS(mode='debug'), NS(mode='pure', ignore_pvp_schedule=True)):
-                self.world.app.config = config
+            for mode, enabled in (('debug', False), ('trial', True), ('pure', True)):
+                self.world.app.config = NS(runtime_mode=mode, ignore_pvp_schedule=enabled)
                 with self.assertRaises(fair.Reject) as rejected:
                     pvp._check(self.world, key, None, (self.a,), now)
                 self.assertEqual(rejected.exception.code, fair.CLOSED)
-            self.world.app.config = NS(mode='debug', ignore_pvp_schedule=True)
+            self.world.app.config = NS(runtime_mode='debug', ignore_pvp_schedule=True)
             self.assertIsNotNone(pvp._check(self.world, key, None, (self.a,), now))
             self.props(self.a)['base']['level'] = 1
             with self.assertRaises(fair.Reject) as rejected:
