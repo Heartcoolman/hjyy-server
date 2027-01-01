@@ -70,8 +70,8 @@ class LoginV4(unittest.TestCase):
         self.cls.query_players_info = self.batch = Mock()
         self.cls.query_players_info_hostnum_pid = self.multi = Mock()
 
-    def test_fresh_login_v6_and_repeated_install(self):
-        self.assertEqual(client_hotfix.RANK_HOTFIX['version'], 6)
+    def test_fresh_login_v7_and_repeated_install(self):
+        self.assertEqual(client_hotfix.RANK_HOTFIX['version'], 7)
         self.h.apply_patch()
         self.assertTrue(self.service._hjyy_player_lookup_v4 and self.service._hjyy_guild_lookup_v4
                         and self.service._hjyy_member_lookup_v4 and self.service._hjyy_team_lookup_v3)
@@ -84,9 +84,11 @@ class LoginV4(unittest.TestCase):
             callback = Mock()
             self.service.query_player_info(b'valid', callback, None, system)
             self.h.net.call_server.assert_called_with(
-                'query_player_info', pid=b'valid', callback=callback, hostnum=self.h.merged.hefu_dest.return_value)
+                'query_player_info', pid=b'valid', hostnum=self.h.merged.hefu_dest.return_value,
+                callback=self.h.checked_callback(callback))
             self.h.merged.hefu_dest.assert_called_with(0)
         self.h.original.assert_not_called()
+        callback.reset_mock()
         self.service.query_player_info(b'invalid', callback, system='arena_qiecuo')
         self.h.original.assert_not_called()
         callback.assert_called_once_with({})
@@ -101,11 +103,13 @@ class LoginV4(unittest.TestCase):
         self.service.query_player_info(b'valid', callback, system='float_menu')
         self.h.original.assert_not_called()
         self.h.net.call_server.assert_called_once_with(
-            'query_player_info', pid=b'valid', callback=callback, hostnum=self.h.merged.hefu_dest.return_value)
+            'query_player_info', pid=b'valid', hostnum=self.h.merged.hefu_dest.return_value,
+            callback=self.h.checked_callback(callback))
         self.h.net.call_server.reset_mock()
         self.service.query_player_info(b'valid', callback, system='common_pop_player_info')
         self.h.net.call_server.assert_called_once_with(
-            'query_player_info', pid=b'valid', callback=callback, hostnum=self.h.merged.hefu_dest.return_value)
+            'query_player_info', pid=b'valid', hostnum=self.h.merged.hefu_dest.return_value,
+            callback=self.h.checked_callback(callback))
 
     def test_applicant_single_and_batch_keep_the_cache_callback(self):
         class GuildApplicantHandler:
@@ -116,11 +120,13 @@ class LoginV4(unittest.TestCase):
         cache = partial(Mock(), None, GuildApplicantHandler()._refresh_scroll_view)
         self.service.query_player_info(b'valid', cache)
         self.h.net.call_server.assert_called_once_with(
-            'query_player_info', pid=b'valid', callback=cache, hostnum=self.h.merged.hefu_dest.return_value)
+            'query_player_info', pid=b'valid', hostnum=self.h.merged.hefu_dest.return_value,
+            callback=self.h.checked_callback(cache))
         for system in ('guild_applicant_panel', 'guild_pull_mem', ''):
             self.service.query_players_info([b'valid'], cache, system=system)
             self.h.net.call_server.assert_called_with(
-                'query_players_info', pids=[b'valid'], callback=cache, hostnum=self.h.merged.hefu_dest.return_value)
+                'query_players_info', pids=[b'valid'], hostnum=self.h.merged.hefu_dest.return_value,
+                callback=self.h.checked_callback(cache))
         self.batch.assert_not_called()
         other = partial(Mock(), None, self.setUp)
         self.service.query_players_info([], other)
@@ -128,7 +134,8 @@ class LoginV4(unittest.TestCase):
         other.func.assert_called_once_with(*other.args, {})
         self.service.query_player_info(b'valid', other)
         self.h.net.call_server.assert_called_with(
-            'query_player_info', pid=b'valid', callback=other, hostnum=self.h.merged.hefu_dest.return_value)
+            'query_player_info', pid=b'valid', hostnum=self.h.merged.hefu_dest.return_value,
+            callback=self.h.checked_callback(other))
         self.h.original.assert_not_called()
 
     def test_only_single_host_guild_member_lookups_are_routed(self):
@@ -138,9 +145,11 @@ class LoginV4(unittest.TestCase):
         for system in ('guild_member_handler', 'guild_member_detail_handler', ''):
             self.service.query_players_info_hostnum_pid(groups, None, callback, system=system)
             self.h.net.call_server.assert_called_with(
-                'query_players_info', pids=groups[1], hostnum=self.h.merged.hefu_dest.return_value, callback=callback)
+                'query_players_info', pids=groups[1], hostnum=self.h.merged.hefu_dest.return_value,
+                callback=self.h.checked_callback(callback))
             self.h.merged.hefu_dest.assert_called_with(1)
         self.multi.assert_not_called()
+        callback.reset_mock()
         for hosts, td, origin in ((groups, True, 'guild_member_handler'), (groups, True, ''),
                                   ({**groups, 2: []}, False, 'guild_member_handler')):
             self.service.query_players_info_hostnum_pid(hosts, None, callback, td, origin)

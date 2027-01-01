@@ -34,12 +34,14 @@ class Profiles(unittest.TestCase):
         self.h.merged.hefu_dest.assert_called_once_with(0)
         self.service.query_players_info_hostnum_pid({12: pids}, fields, self.callback)
         self.service.http_query_players_info(pids, self.callback, fields, 12)
+        self.callback.assert_not_called()
         for call in self.h.net.call_server.call_args_list:
             self.assertEqual(call.args, ('query_players_fields_info',))
-            self.assertEqual(call.kwargs, dict(hostnum=host, pids=pids, callback=self.callback, fields=fields))
+            self.assertEqual(call.kwargs, dict(hostnum=host, pids=pids, fields=fields,
+                                              callback=self.h.checked_callback(self.callback, call)))
         self.assertEqual(self.h.net.call_server.call_count, 3)
         self.h.merged.hefu_dest.assert_called_with(12)
-        self.callback.assert_not_called()
+        self.assertEqual(self.callback.call_count, 3)
         self.fields.assert_not_called()
         self.group.assert_not_called()
         self.direct.assert_not_called()
@@ -91,7 +93,7 @@ class Profiles(unittest.TestCase):
         self.fields.assert_not_called()
         self.service.query_players_info((b'valid',), self.callback)
         self.h.net.call_server.assert_called_once_with(
-            'query_players_info', callback=self.callback, pids=[b'valid'],
+            'query_players_info', callback=self.h.checked_callback(self.callback), pids=[b'valid'],
             hostnum=self.h.merged.hefu_dest.return_value)
 
 

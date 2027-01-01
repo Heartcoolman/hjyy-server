@@ -76,6 +76,8 @@ def _with_jinling_skip(cfg):
 
 def add_trial_options(parser):
     parser.add_argument('--pure', action='store_true', help='纯净开荒，禁用调试写入、跳章、试玩充值和草稿击杀补偿')
+    parser.add_argument('--ignore-pvp-schedule', action='store_true',
+                        help='仅 debug 模式本次启动忽略 PVP 开放时间')
     for flag, label in (('skip-intro', '从金陵开始并补历史任务奖励'),
                         ('trial-charge', '允许本地试玩充值'),
                         ('draft-kill-rewards', '启用无实表掉落的野怪击杀补偿')):
@@ -84,7 +86,7 @@ def add_trial_options(parser):
 
 def trial_options(args):
     return dict(pure=args.pure, skip_intro=args.skip_intro, trial_charge=args.trial_charge,
-                draft_kill_rewards=args.draft_kill_rewards)
+                draft_kill_rewards=args.draft_kill_rewards, ignore_pvp_schedule=args.ignore_pvp_schedule)
 
 
 def trial_settings(cfg):
@@ -140,7 +142,10 @@ def _lab_settings(cfg, explicit, *, resume, pure):
 
 def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False,
                catalog_fresh=False, catalog_resume=None, pure=False, skip_intro=None,
-               trial_charge=None, draft_kill_rewards=None):
+               trial_charge=None, draft_kill_rewards=None, ignore_pvp_schedule=False):
+    if type(ignore_pvp_schedule) is not bool or (ignore_pvp_schedule and (
+            pure or catalog_fresh or catalog_resume and catalog_resume.startswith('catalog-fresh-'))):
+        raise ValueError('--ignore-pvp-schedule 仅适用于 debug 模式')
     requested = dict(skip_intro=skip_intro, trial_charge=trial_charge, draft_kill_rewards=draft_kill_rewards)
     if any(v is not None and type(v) is not bool for v in requested.values()) or type(pure) is not bool:
         raise ValueError('实验开关必须为布尔值')
@@ -160,6 +165,8 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
     # Fail before seeding a database or creating a fresh session directory.
     require_runtime_data(server=True)
     template = Config.load(lab / 'emulator.toml', lab / 'server')
+    if ignore_pvp_schedule and template.runtime_mode != 'debug':
+        raise ValueError('--ignore-pvp-schedule 仅适用于 debug 模式')
     if (template.host, template.port, template.server_id, template.spaceno) != ('127.0.0.1', 19001, 1001, 74):
         raise ValueError('实验服配置不匹配')
     keys = template.runtime / 'keys'
@@ -216,6 +223,10 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
         cfg = configure(cfg)
     if isolated:
         cfg = _lab_settings(cfg, explicit, resume=catalog_resume is not None, pure=pure)
+    # Check the resolved mode too (a resumed copy may be pure). This switch
+    # applies to one launch only and never enters .lab-switches.json.
+    if ignore_pvp_schedule:
+        cfg = replace(cfg, ignore_pvp_schedule=True)
     return cfg, keys
 
 
@@ -232,6 +243,8 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
         print('本轮独立实验目录', cfg.runtime, flush=True)
         print('开服配置', cfg.runtime_mode, trial_settings(cfg), flush=True)
         catalog = True
+    if cfg.ignore_pvp_schedule:
+        print('debug 模式本次启动忽略 PVP 开放时间', flush=True)
     done = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, done.set)
@@ -284,5 +297,5 @@ if __name__ == '__main__':
         asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
                          catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
                          catalog_resume=options.catalog_resume, gm_port=options.gm_port, **trial_options(options)))
-    except MissingTwData as exc:
+    except (MissingTwData, ValueError) as exc:
         raise SystemExit(str(exc)) from None

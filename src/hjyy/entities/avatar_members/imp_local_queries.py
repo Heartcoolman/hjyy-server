@@ -5,7 +5,6 @@ feeds or active world events. Empty collections describe that realm only.
 """
 from .registry import Method
 from hjyy.services import attribute_panel, p10_scene
-from . import imp_p9_jianghu
 
 NOT_OPEN = 109097  # common/errcode.ERR_PLAY_NOT_OPEN
 # Each factory creates a private reply. No external services, rankings, rewards
@@ -54,6 +53,19 @@ async def reject_query(session, name):
     session.app.gaps.record('local_query', name, 'invalid_request', session=session)
 
 
+def _delegate(session, owner, symbol):
+    """Resolve server-owned helpers from the registry's compiled generation.
+
+    Registry.reload does not replace sys.modules. Each member's own registered
+    functions share its globals, including helpers without their own RPC.
+    """
+    methods = session.app.avatar_members.current.modules[owner]
+    for method in methods.values():
+        if method.handler.__module__ == __package__ + '.' + owner:
+            return method.handler.__globals__[symbol]
+    raise RuntimeError(f'No local handler for {owner}')
+
+
 async def local(session, name, args):
     if name == 'rpc_get_next_guild_competition_info':
         if len(args) != 1 or type(args[0]) is not bytes:
@@ -75,7 +87,7 @@ async def local(session, name, args):
         await session.reply('rpc_message_board_event',
                             dict(event=2, errcode=0 if valid else NOT_OPEN, data=data))
     elif name == 'npc_find_all_collections':
-        await imp_p9_jianghu.handle(session, name, args)
+        await _delegate(session, 'imp_p9_jianghu', 'handle')(session, name, args)
     elif name == 'world_event_query_curr_stage_progress':
         await session.reply('rpc_world_event_query_curr_stage_progress', 0, {})
     elif name == 'rpc_formation_get_all_benefit_event':
@@ -98,8 +110,7 @@ async def local(session, name, args):
         from hjyy.services import p8_mentor
         await p8_mentor.handle(session, name, args)
     elif name == 'rpc_cloakroom_event':
-        from . import imp_outfits
-        await imp_outfits.cloakroom_event(session, name, args)
+        await _delegate(session, 'imp_outfits', 'cloakroom_event')(session, name, args)
 
 
 async def notice(session, name, args):
@@ -112,7 +123,7 @@ async def notice(session, name, args):
             session.log('protocol', event='scene_notice_rejected', scene=scene)
             return
         session.log('protocol', event='scene_entered', scene=scene)
-        await imp_p9_jianghu.handle(session, name, args)
+        await _delegate(session, 'imp_p9_jianghu', 'handle')(session, name, args)
     else:
         # No argument logging, retention or relay of process lists or telemetry.
         if name == 'sa_logger_cg_action':
@@ -188,6 +199,10 @@ async def sync(session, name, args):
         return await _emotion(session, fields['data'][0])
     if event == sync_event('JumpDes'):
         return await _publish(session, event, fields['data'][0])
+    from hjyy.services import bath
+    observer_sync = getattr(bath, 'observer_sync', None)
+    if observer_sync is not None and await observer_sync(session, event, fields['data'][0]):
+        return
     if event not in (sync_event('ChangePos'), sync_event('Run'), sync_event('RunStop')):
         session.log('protocol', event='observer_sync_rejected', reason='unsupported_event', sync=event)
         return

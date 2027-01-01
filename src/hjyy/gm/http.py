@@ -1,5 +1,6 @@
 """Loopback-only asyncio HTTP/1.1 server for the Web GM panel."""
 import asyncio
+from functools import partial
 import json
 from pathlib import Path
 import socket
@@ -13,6 +14,14 @@ WEB_DIR = Path(__file__).resolve().parent / 'web'
 MAX_HEADER_BYTES = 16 * 1024
 MAX_BODY_BYTES = 256 * 1024
 REQUEST_TIMEOUT = 15.0
+CLOSE_TIMEOUT = 2.0
+READ_METHODS = ('GET', 'HEAD')
+API_METHODS = {
+    '/api/login': ('POST',),
+    '/api/action': ('POST',),
+    '/api/command': ('POST',),
+    '/api/festivals': (*READ_METHODS, 'POST'),
+}
 
 STATIC_FILES = {
     '/app.js': ('app.js', 'application/javascript; charset=utf-8'),
@@ -99,7 +108,11 @@ class GmServer:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-            await self._server.wait_closed()
+            try:
+                async with asyncio.timeout(CLOSE_TIMEOUT):
+                    await self._server.wait_closed()
+            except TimeoutError:
+                self._server.abort_clients()
             self._server = None
 
     async def __aenter__(self) -> 'GmServer':
@@ -118,7 +131,8 @@ class GmServer:
         task.add_done_callback(self._tasks.discard)
 
     async def _send(self, writer: asyncio.StreamWriter, status: int, body: bytes,
-                    content_type: str, extra_headers: list[tuple[str, str]] | None = None) -> None:
+                    content_type: str, extra_headers: list[tuple[str, str]] | None = None,
+                    *, head_only=False) -> None:
         reason = STATUS_TEXT.get(status, 'Error')
         lines = [
             f'HTTP/1.1 {status} {reason}',
@@ -132,16 +146,16 @@ class GmServer:
             for k, v in extra_headers:
                 lines.append(f'{k}: {v}')
         head = ('\r\n'.join(lines) + '\r\n\r\n').encode('latin1')
-        writer.write(head + body)
+        writer.write(head if head_only else head + body)
         await writer.drain()
 
     async def _send_json(self, writer, status: int, payload,
-                         extra_headers: list[tuple[str, str]] | None = None) -> None:
+                         extra_headers: list[tuple[str, str]] | None = None, *, head_only=False) -> None:
         headers = [('Cache-Control', 'no-store')]
         if extra_headers:
             headers.extend(extra_headers)
         await self._send(writer, status, _json_bytes(payload),
-                         'application/json; charset=utf-8', headers)
+                         'application/json; charset=utf-8', headers, head_only=head_only)
 
     async def _read_request(self, reader: asyncio.StreamReader):
         raw = await reader.readuntil(b'\r\n\r\n')
@@ -162,6 +176,8 @@ class GmServer:
             k, v = line.split(':', 1)
             key = k.strip().lower()
             headers[key] = v.strip()
+        if method == 'HEAD' or method not in API_METHODS.get(urlsplit(target).path, READ_METHODS):
+            return (method, target, headers, b''), None
         if 'transfer-encoding' in headers:
             return None, 'bad_request'
         body = b''
@@ -177,6 +193,7 @@ class GmServer:
         return (method, target, headers, body), None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        method = None
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 parsed, err = await self._read_request(reader)
@@ -193,44 +210,53 @@ class GmServer:
         except Exception:
             traceback.print_exc()
             try:
-                await self._send_json(writer, 500, {'ok': False, 'error': '服务端内部错误'})
+                async with asyncio.timeout(REQUEST_TIMEOUT):
+                    await self._send_json(writer, 500, {'ok': False, 'error': '服务端内部错误'},
+                                          head_only=method == 'HEAD')
             except Exception:
                 pass
         finally:
             try:
                 writer.close()
-                await writer.wait_closed()
-            except Exception:
-                pass
+                async with asyncio.timeout(CLOSE_TIMEOUT):
+                    await writer.wait_closed()
+            except (TimeoutError, ConnectionError):
+                writer.transport.abort()
+            except asyncio.CancelledError:
+                writer.transport.abort()
+                raise
 
     async def _dispatch(self, writer, method: str, target: str, headers: dict[str, str], body: bytes) -> None:
+        head_only = method == 'HEAD'
+        reply = partial(self._send_json, writer, head_only=head_only)
         if not self.auth.check_host(headers):
-            await self._send_json(writer, 403, {'ok': False, 'error': '仅允许 127.0.0.1 或 localhost 访问'})
-            return
-        if method not in ('GET', 'POST', 'HEAD'):
-            await self._send_json(writer, 405, {'ok': False, 'error': '不支持的方法'})
+            await reply(403, {'ok': False, 'error': '仅允许 127.0.0.1 或 localhost 访问'})
             return
         split = urlsplit(target)
         path = split.path
+        allowed = API_METHODS.get(path, READ_METHODS)
+        if method not in allowed:
+            await reply(405, {'ok': False, 'error': '不支持的方法'}, [('Allow', ', '.join(allowed))])
+            return
         params = parse_qs(split.query, keep_blank_values=False)
 
-        if path == '/favicon.svg' and method in ('GET', 'HEAD'):
-            await self._send(writer, 200, b'' if method == 'HEAD' else FAVICON_SVG,
-                             'image/svg+xml', [('Cache-Control', 'no-cache')])
+        if path == '/favicon.svg':
+            await self._send(writer, 200, FAVICON_SVG,
+                             'image/svg+xml', [('Cache-Control', 'no-cache')], head_only=head_only)
             return
 
-        if path in STATIC_FILES and method in ('GET', 'HEAD'):
+        if path in STATIC_FILES:
             filename, ctype = STATIC_FILES[path]
             content = (WEB_DIR / filename).read_bytes()
-            await self._send(writer, 200, b'' if method == 'HEAD' else content,
-                             ctype, [('Cache-Control', 'no-store')])
+            await self._send(writer, 200, content,
+                             ctype, [('Cache-Control', 'no-store')], head_only=head_only)
             return
 
-        if path == '/' and method in ('GET', 'HEAD'):
+        if path == '/':
             tok = _q(params, 'token')
-            if tok:
+            if tok and not head_only:
                 if not self.auth.check_launch_token(tok):
-                    await self._send_json(writer, 401, {'ok': False, 'error': '访问令牌无效，请使用服务端启动输出的链接打开'})
+                    await reply(401, {'ok': False, 'error': '访问令牌无效，请使用服务端启动输出的链接打开'})
                     return
                 session = self.auth.issue_session()
                 await self._send(writer, 302, b'', 'text/plain; charset=utf-8', [
@@ -240,49 +266,52 @@ class GmServer:
                 ])
                 return
             html = (WEB_DIR / 'index.html').read_bytes()
-            await self._send(writer, 200, b'' if method == 'HEAD' else html,
+            await self._send(writer, 200, html,
                              'text/html; charset=utf-8', [
                                  ('Content-Security-Policy', HTML_CSP),
                                  ('Cache-Control', 'no-store'),
-                             ])
+                             ], head_only=head_only)
             return
 
         if not path.startswith('/api/'):
-            await self._send_json(writer, 404, {'ok': False, 'error': '未找到路径'})
+            await reply(404, {'ok': False, 'error': '未找到路径'})
             return
 
         # API routes require auth. Token login exchange allows browser without URL token.
-        if path == '/api/login' and method == 'POST':
+        if path == '/api/login':
             if not self.auth.check_origin(headers):
-                await self._send_json(writer, 403, {'ok': False, 'error': '非法来源'})
+                await reply(403, {'ok': False, 'error': '非法来源'})
                 return
             try:
                 doc = json.loads(body.decode('utf8')) if body else {}
             except Exception:
-                await self._send_json(writer, 400, {'ok': False, 'error': 'JSON 格式错误'})
+                await reply(400, {'ok': False, 'error': 'JSON 格式错误'})
                 return
             tok = doc.get('token') if isinstance(doc, dict) else None
             if not self.auth.check_launch_token(tok):
-                await self._send_json(writer, 401, {'ok': False, 'error': '令牌无效'})
+                await reply(401, {'ok': False, 'error': '令牌无效'})
                 return
             session = self.auth.issue_session()
-            await self._send_json(writer, 200, {'ok': True, 'csrf': session.csrf_token},
-                                  [('Set-Cookie', self.auth.session_cookie_header(session))])
+            await reply(200, {'ok': True, 'csrf': session.csrf_token},
+                        [('Set-Cookie', self.auth.session_cookie_header(session))])
             return
 
         mutating = method == 'POST'
-        if mutating and not self.auth.check_origin(headers):
-            await self._send_json(writer, 403, {'ok': False, 'error': '非法 Origin'})
-            return
         ok, session = self.auth.authenticate(headers, mutating=mutating)
         if not ok:
+            if mutating and not self.auth.check_origin(headers):
+                await reply(403, {'ok': False, 'error': '非法 Origin'})
+                return
             status = 403 if mutating and session is not None else 401
             msg = '缺少或无效 CSRF 校验' if status == 403 else '未登录，请通过启动链接 ?token=... 或输入令牌访问'
-            await self._send_json(writer, status, {'ok': False, 'error': msg})
+            await reply(status, {'ok': False, 'error': msg})
             return
 
-        if path == '/api/session' and method == 'GET':
-            await self._send_json(writer, 200, {
+        # Dispatch from the same decision that selected Origin and CSRF checks.
+        if mutating:
+            return await self._dispatch_post(writer, path, body)
+        if path == '/api/session':
+            await reply(200, {
                 'ok': True,
                 'csrf': session.csrf_token if session else None,
                 'csrf_header': CSRF_HEADER,
@@ -291,10 +320,9 @@ class GmServer:
             })
             return
 
-        if method == 'GET':
-            await self._handle_get(writer, path, params)
-            return
+        await self._handle_get(reply, path, params)
 
+    async def _dispatch_post(self, writer, path: str, body: bytes) -> None:
         try:
             payload = json.loads(body.decode('utf8')) if body else {}
         except Exception:
@@ -305,7 +333,7 @@ class GmServer:
             return
         await self._handle_post(writer, path, payload)
 
-    async def _handle_get(self, writer, path: str, params: dict[str, list[str]]) -> None:
+    async def _handle_get(self, reply, path: str, params: dict[str, list[str]]) -> None:
         svc = self.service
         try:
             if path == '/api/overview':
@@ -318,7 +346,7 @@ class GmServer:
             elif path == '/api/player/dump':
                 guid = _q_int(params, 'guid', 0)
                 if svc.live and (error := svc.selection_error(guid or None)):
-                    await self._send_json(writer, 409, error)
+                    await reply(409, error)
                     return
                 data = await svc.player_dump(guid or None)
             elif path == '/api/scene':
@@ -345,7 +373,7 @@ class GmServer:
                 pid_hex = _q(params, 'id')
                 data = await svc.db_avatar_detail(pid_hex, _q(params, 'db') or None)
                 if data is None:
-                    await self._send_json(writer, 404, {'ok': False, 'error': '未找到角色存档'})
+                    await reply(404, {'ok': False, 'error': '未找到角色存档'})
                     return
             elif path == '/api/catalog/categories':
                 data = await svc.catalog_categories()
@@ -362,19 +390,19 @@ class GmServer:
                 data = {'items': svc.audit.recent(_q_int(params, 'limit', 100)),
                         'path': str(svc.audit.path) if svc.audit.path else None}
             else:
-                await self._send_json(writer, 404, {'ok': False, 'error': '未知接口'})
+                await reply(404, {'ok': False, 'error': '未知接口'})
                 return
-            await self._send_json(writer, 200, {'ok': True, 'data': data})
+            await reply(200, {'ok': True, 'data': data})
         except PermissionError as exc:
-            await self._send_json(writer, 403, {'ok': False, 'error': str(exc)})
+            await reply(403, {'ok': False, 'error': str(exc)})
         except RuntimeError as exc:
-            await self._send_json(writer, 409, {'ok': False, 'error': str(exc)})
+            await reply(409, {'ok': False, 'error': str(exc)})
         except KeyError as exc:
-            await self._send_json(writer, 404, {'ok': False, 'error': f'未找到记录: {exc}'})
+            await reply(404, {'ok': False, 'error': f'未找到记录: {exc}'})
         except FileNotFoundError as exc:
-            await self._send_json(writer, 404, {'ok': False, 'error': str(exc)})
+            await reply(404, {'ok': False, 'error': str(exc)})
         except ValueError as exc:
-            await self._send_json(writer, 400, {'ok': False, 'error': str(exc)})
+            await reply(400, {'ok': False, 'error': str(exc)})
 
     async def _handle_post(self, writer, path: str, payload: dict) -> None:
         svc = self.service
