@@ -200,7 +200,7 @@ async def follow(world, player, driver, *, source):
     body = player.actor.body
     if body.position != driver.position or body.yaw != driver.yaw:
         await apply_local_pose_locked(world, player, driver.position, driver.yaw,
-                                      time.monotonic(), source=source)
+                                      time.monotonic(), source=source, await_confirmation=False)
 
 
 async def tick(world, player, data):

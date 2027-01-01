@@ -84,8 +84,9 @@ async def prologue(session, name, args):
             session.app.gaps.record('task', name, 'invalid_cutscene_context', session=session)
             return
         if name == START:
-            player.air.expire_playback(player, now)
-            if movie.client_id is None and not player.air.playback:
+            # Leave a missed deadline for the locked chapter watchdog. A
+            # late callback must not consume the task's exit recheck.
+            if player.air.can_start_movie(movie, now):
                 if player.air.active:
                     await qinggong.cancel_flight_locked(world, player)
                 movie.client_id = client_id
@@ -94,6 +95,7 @@ async def prologue(session, name, args):
         skip, save = rest
         if (movie.client_id != client_id or type(skip) not in (int, bool) or skip not in (0, 1)
                 or type(save) not in (int, bool) or save != 1
+                or player.air.playback and now >= player.air.playback.deadline
                 or not player.air.stop_playback(player, number, client_id, now)):
             session.app.gaps.record('task', name, 'unmatched_cutscene_end', session=session)
             return

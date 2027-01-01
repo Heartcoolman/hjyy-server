@@ -17,7 +17,7 @@ from hjyy.sync.battle import BUFFS
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION
 from hjyy.sync.schema import Rule
-from . import battle_effects as buffs, ground_motion, xianyu_roof
+from . import airwalls, battle_effects as buffs, ground_motion, xianyu_roof
 from .battle_math import monster_attrs, within
 from .tables import TableError, positive, position
 from .tw_contracts import sync_event
@@ -333,22 +333,29 @@ class Monster:
             self.target, self.target_name, self.returning = b'', '', True
         return leader
 
-    def _move(self, destination, elapsed):
-        x, y, z = self.position
-        a, b, c = destination
+    def _move(self, world, destination, elapsed):
         span = math.dist(destination, self.position)
-        if span:
-            if not self.point.template.get('run_move_speed'):
-                return False
-            self.yaw = math.atan2(a - x, c - z)
-            scale = self.point.template['run_move_speed'] * elapsed / span
-            if scale > 0 and self.point.task_id and self.point.watch:
-                self.moved = True
-            if scale < 1:
-                self.position = tuple(v + (t - v) * scale for v, t in zip(self.position, destination))
-                return False
+        if not span:
+            return True
+        speed = self.point.template.get('run_move_speed')
+        if not speed or elapsed <= 0:
+            return False
+        x, _, z = self.position
+        self.yaw = math.atan2(destination[0] - x, destination[2] - z)
+        scale = speed * elapsed / span
+        if scale < 1:
+            destination = tuple(v + (t - v) * scale for v, t in zip(self.position, destination))
+        # DungeonFlow.start publishes raw space IDs. The watcher may
+        # already have left when a private monster walks home.
+        raw = self.private_space or self.point.world_space
+        if raw and len(raw) != 12:
+            raw = world.app.codec.parse(raw)
+        if airwalls.blocked_segment(world, self.point.scene, raw, self.position, destination):
+            return False
+        if self.point.task_id and self.point.watch:
+            self.moved = True
         self.position = destination
-        return True
+        return scale >= 1
 
     def _finish_motion(self, actor):
         # Reconcile the Android physics position once, before the next ServerSkill.
@@ -400,7 +407,7 @@ class Monster:
             # players' locks. Do not erase their link while returning home.
             if self.boss_state is not None and self.boss_state.mechanics:
                 return False
-            if self._move(self.point.location.position, elapsed):
+            if self._move(world, self.point.location.position, elapsed):
                 self.returning = False
                 self.yaw = self.point.location.yaw
                 self._finish_motion(actor)
@@ -430,7 +437,6 @@ class Monster:
                 flight = xianyu_roof.navigation(leader) if air else None
                 if air and (air.active or not air.on_land or flight and flight.armed
                             or leader.travel and leader.travel.guide_landing):
-                    from .movement import blocked_segment
                     x, y, z = self.position
                     dx, dz = destination[0] - x, destination[2] - z
                     span = math.hypot(dx, dz)
@@ -442,9 +448,7 @@ class Monster:
                     if not support.path:
                         return False
                     destination = flat[0], support.height, flat[2]
-                    if blocked_segment(leader, self.position, destination):
-                        return False
-                self._move(destination, elapsed)
+                self._move(world, destination, elapsed)
             return False
         if distance(self.position, destination):
             self.yaw = math.atan2(destination[0] - self.position[0], destination[2] - self.position[2])

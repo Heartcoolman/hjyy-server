@@ -332,7 +332,7 @@ def _movement_rate(tw, player, school, attrs, battle, jump, *, reset_water=False
     return speed
 
 
-async def _water(world, player, code, scene):
+async def _water(world, player, code, scene, *, received_at=None):
     if type(scene) is not int or scene != player.actor.body.spaceno or code not in range(4):
         return _reject(player, WATER, 'invalid_water_state')
     jump = player.actor.properties.snapshot_root('jump', View.OWNER)
@@ -353,6 +353,9 @@ async def _water(world, player, code, scene):
                             JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
         jump['InWater'] = water
         await _publish(world, player, jump, refresh=False, water_change=changed)
+        if player.travel:
+            tick = time.monotonic() if received_at is None else received_at
+            player.travel.water_changed(player, code, tick)
 
 
 async def handle_locked(world, player, name, args, *, received_at=None):
@@ -370,7 +373,7 @@ async def handle_locked(world, player, name, args, *, received_at=None):
         if player.air.contact(player, bool(args[0]), tick):
             actions.settled(player)
     elif name == WATER:
-        await _water(world, player, *args)
+        await _water(world, player, *args, received_at=tick)
     elif name == actions.JUMP:
         await _change(world, player, args[0], received_at=tick)
     elif name == actions.ROLL_COST:
