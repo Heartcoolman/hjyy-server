@@ -18,7 +18,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.schema import View
-from . import battle_effects, day_play, equipment, growth, lunjian, p11_treasure_guild_war as treasure
+from . import airwalls, battle_effects, day_play, equipment, growth, lunjian, p11_treasure_guild_war as treasure
 from .formula import evaluate
 from .movement import movement_delivery
 
@@ -237,6 +237,13 @@ def teji_pool(tw, rng=RANDOM):
               and f'{no}_1' in tw.rows['buffs']}
     slots = range(min(len(row['pos_a']), len(row['pos_b'])))
     return dict(zip(sorted(skills), rng.sample(slots, min(len(skills), len(slots)))))
+
+
+def open_barriers(world, room):
+    barriers = list(world.tw.get('pvp_battle', PROFILES[room.key])['barrier'])
+    if fn := getattr(airwalls, 'ledger', None):
+        fn(world).remove((room.scene, room.raw), barriers)
+    return barriers
 
 
 def activate(tw, room, member):

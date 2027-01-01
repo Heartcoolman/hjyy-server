@@ -2,9 +2,10 @@
 from dataclasses import dataclass, field, replace
 import math
 import random
+import time
 
 from hjyy.sync.schema import View
-from . import battle_effects
+from . import battle_effects, combat as combat_service, lunjian_battle, p11_spar
 from .battle_math import within
 from .battle_range import collision_radius, in_area
 from .combat import Cast, _matches_living_target, _visible_target, finish, visible, visible_dead_ally
@@ -16,7 +17,7 @@ _FOLLOW_TARGET = (2, 6, 14, 16)
 _BUFF_TARGETS = (1, 2, 3, 8, 9, 12, 13)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)
 class PendingAlly:
     ally: object
     epoch: int
@@ -25,6 +26,7 @@ class PendingAlly:
     buff: object = None
     index: int = 0
     duel_hit: tuple | None = None
+    row: object = None
 
 
 @dataclass(slots=True)
@@ -133,7 +135,14 @@ def _is_active(row):
     return (positive(usn) and _positive_number(per)) or _positive_number(power)
 
 
-def _cue_owners(tw, row):
+def prepare(tw):
+    """Prebuild all three catalog-generation indices, including pure buff cues."""
+    _specializations(tw)
+    _transitions(tw)
+    _cue_owners(tw)
+
+
+def _cue_owners(tw):
     from . import dungeon_cues
     from .tw_data import generation_index
 
@@ -146,7 +155,7 @@ def _cue_owners(tw, row):
                     index.setdefault(int(cue), set()).add(skill)
         return index
 
-    return generation_index(tw, 'battle.field_owners', None, owners).get(row['no'])
+    return generation_index(tw, 'battle.field_owners', None, owners)
 
 
 def _attributed(tw, row, cast, actor=None):
@@ -161,7 +170,7 @@ def _attributed(tw, row, cast, actor=None):
         if cast.growth is not None and row.get('damage_calc_type') == 4:
             # No use_skill_num on purely defensive siblings. A matching
             # school alone cannot authorize another skill's animation cue.
-            source = _cue_owners(tw, row)
+            source = _cue_owners(tw).get(row['no'])
             if source:
                 return cast.row.get('id') in source or cast.row.get('skill_id') in source
         return True
@@ -186,7 +195,7 @@ def _attributed(tw, row, cast, actor=None):
             return True
         # A known producer takes precedence over name/number similarities
         # to the damage source (including its ordinary attack combo).
-        if _cue_owners(tw, row):
+        if _cue_owners(tw).get(row['no']):
             return False
     # Cross-ID references such as 325001 -> 307 and 327001 -> 313 keep the
     # shared skill line name. Fields numbered from their skill (605001 -> 605)
@@ -407,8 +416,7 @@ def _register(world, player, row, data, now):
     if row.get('center') in (2, 5) or row.get('movement') in _FOLLOW_TARGET:
         target_id = data[8] or cast.target or b''
     _consume(cast, row)
-    from .lunjian_battle import duel_for
-    combat.fields.append(Field(cast, row, center, now, timers, duel=duel_for(world, player),
+    combat.fields.append(Field(cast, row, center, now, timers, duel=lunjian_battle.duel_for(world, player),
                                target_id=target_id, yaw=player.actor.body.yaw, changed_row=changed))
     if hasattr(manager, 'remember_field'):
         manager.remember_field(player, combat.fields[-1], data)
@@ -535,7 +543,6 @@ def target_limit(tw, row, *, pvp):
 
 
 def duel_target(world, player, field):
-    from . import lunjian_battle, p11_spar
     if field.duel is None or 0 not in field.row.get('target_party', ()):
         return
     if lunjian_battle.duel_for(world, player) is not field.duel:
@@ -578,7 +585,8 @@ def _friendly_targets(world, player, field, *, include_self, include_others):
                 continue
             if visible(world, player, actor.entity.wire_id) is not actor:
                 continue
-            if not _inside(world, field, actor):
+            if (not _inside(world, field, actor)
+                    or not combat_service.friendly_party(world, player, actor, field.row)):
                 continue
             ally = players.get(actor.guid) if hasattr(players, 'get') else None
             if ally is None or ally is player or actor.guid in seen:
@@ -652,7 +660,7 @@ def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=(), *, 
 
 
 async def _ally_pulse(world, player, field, task, now):
-    """Like boss_ai.resolve, defer only the busy target, never repeat the area."""
+    """Defer only the target outside our lock set, never repeat the area."""
     from .battle_hits import _heal_many, duel_hit
     ally = task.ally
 
@@ -667,6 +675,9 @@ async def _ally_pulse(world, player, field, task, now):
             if duel_target(world, player, field) is not ally:
                 return False
             return not await duel_hit(world, player, [actor], *task.duel_hit, now)
+        if (ally is not player and field is not None
+                and not combat_service.friendly_party(world, player, actor, field.row)):
+            return False
         if task.heal:
             result = await _heal_many(world, player, [ally], *task.heal, now, hate_skill=field.cast.row)
             return not result
@@ -678,14 +689,16 @@ async def _ally_pulse(world, player, field, task, now):
             await finish(world, ally, receipt)
         return True
 
-    if ally is player:
+    if ally is player or combat_service.owns(ally) and combat_service.owns(player):
         return await apply()
-    if ally.lock.locked():
-        if field is not None:
-            field.pending.append(task)
-        return False
-    async with ally.lock:
-        return await apply()
+    if not player.lock.locked() and (field is None or not field.timers):
+        # Standalone effect dispatch has no timer owner to collect pending pulses.
+        async with combat_service.participants((player, ally)):
+            return await apply()
+    if field is not None:
+        task.row = field.row
+        field.pending.append(task)
+    return False
 
 
 async def _apply_ally_buff(world, player, ally, buff, index, now, field=None):
@@ -847,6 +860,19 @@ def _update_movement(world, player, field):
                             if movement in (2, 14) else tuple(actor.body.position))
 
 
+def pulse_participants(world, player, field):
+    """Select from the server field and current view, never a reported hit list."""
+    row = field.pulse_row()
+    phase = field if row is field.row else replace(field, row=row)
+    if field.duel is not None:
+        foe = duel_target(world, player, phase)
+        return (foe,) if foe else ()
+    party = row.get('target_party') or ()
+    if 1 not in party and 3 not in party:
+        return ()
+    return _friendly_targets(world, player, phase, include_self=False, include_others=True)
+
+
 async def fire_due(world, player, field, now):
     """Consume one due timer only. Never use a report's target list as input."""
     row = field.pulse_row()
@@ -865,7 +891,41 @@ async def fire_due(world, player, field, now):
         player.combat.fields.remove(field)
 
 
-async def tick(world, player, now):
+async def dispatch_pending(world, player, now, *, skip_busy=False):
+    """Run from outside the owner lock. Every event belongs to a specific pulse."""
+    work = [(f, task) for f in player.combat.fields for task in f.pending
+            if not skip_busy or not task.ally.lock.locked()]
+    started = time.monotonic()
+    if not work:
+        return
+    async with combat_service.participants([player, *(task.ally for _, task in work)]):
+        now += time.monotonic() - started
+        if (world.players.get(player.actor.guid) is not player or player.pending
+                or player.session.state != 'IN_GAME' or player.combat.dead):
+            return
+        for field, task in work:
+            if (not any(zone is field for zone in player.combat.fields)
+                    or task not in field.pending):
+                continue
+            field.pending.remove(task)
+            if (field.cast.epoch == player.view.epoch
+                    and now < field.start + float(field.row.get('lifetime') or 0)):
+                row = task.row or field.row
+                phase = field if row is field.row else replace(field, row=row)
+                if (_inside(world, phase, task.ally.actor)
+                        and await _ally_pulse(world, player, phase, task, now)
+                        and (task.heal or task.duel_hit) and task.pulse in field.receipts):
+                    field.miss_candidates.pop(task.pulse, None)
+                    number, targets = field.receipts[task.pulse]
+                    targets = targets | {task.ally.actor.entity.wire_id}
+                    field.receipts[task.pulse] = number, targets
+                    if task.pulse == field.index:
+                        field.last_targets = targets
+            if field.index == len(field.timers) and not field.pending:
+                player.combat.fields.remove(field)
+
+
+async def tick(world, player, now, *, cross_player=True):
     combat = player.combat
     for field in list(combat.fields):
         row, cast = field.row, field.cast
@@ -876,22 +936,6 @@ async def tick(world, player, now):
             combat.fields.remove(field)
             continue
         _update_movement(world, player, field)
-        if field.pending:
-            pending, field.pending = field.pending, []
-            for task in pending:
-                row = (task.duel_hit or task.heal or (None, {}))[1].get('field', field.row)
-                phase = field if row is field.row else replace(field, row=row)
-                if not _inside(world, phase, task.ally.actor):
-                    continue
-                if not await _ally_pulse(world, player, phase, task, now) or not (task.heal or task.duel_hit):
-                    continue
-                if task.pulse in field.receipts:
-                    field.miss_candidates.pop(task.pulse, None)
-                    number, targets = field.receipts[task.pulse]
-                    targets = targets | {task.ally.actor.entity.wire_id}
-                    field.receipts[task.pulse] = number, targets
-                    if task.pulse == field.index:
-                        field.last_targets = targets
         if field.index >= len(field.timers):
             if not field.pending:
                 combat.fields.remove(field)
@@ -902,3 +946,15 @@ async def tick(world, player, now):
             # magic_field/component/trigger.py:457 schedules the difference
             # between consecutive entries, not the sum of the delays.
             await fire_due(world, player, field, now)
+
+    if cross_player and any(zone.pending for zone in combat.fields):
+        # Compatibility for callers driving a complete tick themselves.
+        # Never acquire a second lock under an existing character lock.
+        held = player.lock.locked()
+        if held:
+            player.lock.release()
+        try:
+            await dispatch_pending(world, player, now, skip_busy=True)
+        finally:
+            if held:
+                await player.lock.acquire()

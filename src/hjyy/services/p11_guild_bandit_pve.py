@@ -516,6 +516,7 @@ class Jinling(dungeon_flow.EventEngine):
     hp_checkpoint: float | None = None
     shown: dict = field(default_factory=dict)
     io: asyncio.Lock = field(default_factory=asyncio.Lock)
+    writer: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def _release(self, world, run, serial, health=None):
         point = _jinling_rows(world.tw, 'monster')[serial]
@@ -760,6 +761,8 @@ class Jinling(dungeon_flow.EventEngine):
     async def persist(self, world, run):
         """Honour newer mutations while the SQLite worker is saving a prior state."""
         async with self.io:
+            async with self.writer:
+                pass  # A periodic snapshot may still be in flight.
             await self.flush_locked(world, run)
 
     async def flush_locked(self, world, run):
@@ -769,8 +772,9 @@ class Jinling(dungeon_flow.EventEngine):
             done = len(run.departed) == len(run.homes)
             record = None if done else self.pack(run)
             try:
-                with combat.measure_phase('commit_ms'):
-                    await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
+                async with self.writer:
+                    with combat.measure_phase('commit_ms'):
+                        await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
             except BaseException:
                 self.dirty = True
                 raise
@@ -868,8 +872,7 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
         if state.hp_checkpoint is None:
             state.hp_checkpoint = manager.clock() + getattr(world.app.config, 'save_interval', 0)
         return
-    # Preserve the original team attribution across a cold restart, even
-    # before the next room tick. The phase roll and kills are also atomic.
+    # First-hit team ownership, phase transitions and kills must survive restart.
     before = state.pack(run)
     was_dirty, pending = state.dirty, state.hp_checkpoint
     if first_hit:
@@ -894,7 +897,7 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
         # Roll back phase, random releases and first-hit ownership together.
         # New actor identities invalidate any in-flight packets of the failed wave.
         saved = Jinling.unpack(world, before)
-        saved.jinling.io = state.io
+        saved.jinling.io, saved.jinling.writer = state.io, state.writer
         saved.jinling.dirty = was_dirty
         saved.jinling.hp_checkpoint = pending
         state.__dict__.update(vars(saved.jinling))
@@ -907,14 +910,26 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
 
 async def step_jinling(manager, run, players, now):
     state = run.jinling
+    record = None
     async with state.io:
         if run.phase == dmj.START:
             state.advance(manager, run, now)
             if (run.phase == dmj.START and players and len(players) == len(run.homes) - len(run.departed)
                     and all(p.combat.dead for p in players)):
                 run.phase, state.dirty = dmj.FAIL, True
-        if state.dirty or state.hp_checkpoint is not None and now >= state.hp_checkpoint:
+        if state.dirty:
             await state.flush_locked(manager.world, run)
+        elif state.hp_checkpoint is not None and now >= state.hp_checkpoint:
+            record = state.pack(run)
+            state.hp_checkpoint = None
+    if record is not None:
+        # Serialize writes, not strikes. A hit while saving arms a new deadline.
+        try:
+            async with state.writer:
+                await manager.world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
+        except BaseException:
+            state.hp_checkpoint = 0
+            raise
     for player in players:
         await state.display(manager, run, player)
     if run.phase != dmj.START:
@@ -1081,6 +1096,7 @@ class PublicBosses:
         self.manager = ScheduledWorldBoss(world.tw, clock=clock)
         self.bandits = ScheduledBandits(world.tw, clock=clock)
         self.lock = asyncio.Lock()
+        self.writer = asyncio.Lock()
         self.loaded = False
         self.actors, self.first = {}, {}
         self._next_claim = 0
@@ -1090,7 +1106,8 @@ class PublicBosses:
         # While this lock is held no other hit can advance the dealer totals.
         # Keep failed periodic or phase snapshots pending for the next refresh.
         self.hp_checkpoint = 0
-        await self.world.app.db.chat(store.atomic, _store_shared, self._snapshot(), [], [])
+        async with self.writer:
+            await self.world.app.db.chat(store.atomic, _store_shared, self._snapshot(), [], [])
         self.hp_checkpoint = None
 
     def _snapshot(self):
@@ -1157,6 +1174,7 @@ class PublicBosses:
             self.actors[key] = world.monsters[scene, key] = mob
 
     async def refresh(self):
+        snapshot = None
         async with self.lock:
             first_load = not self.loaded
             if first_load:
@@ -1170,9 +1188,18 @@ class PublicBosses:
             w._roll()
             b.refresh()
             self._sync_actors()
-            if (first_load or before != (w.day, b.round_id, b.stage)
-                    or self.hp_checkpoint is not None and self.clock() >= self.hp_checkpoint):
+            if first_load or before != (w.day, b.round_id, b.stage):
                 await self._checkpoint_locked()
+            elif self.hp_checkpoint is not None and self.clock() >= self.hp_checkpoint:
+                snapshot = self._snapshot()
+                self.hp_checkpoint = None
+        if snapshot is not None:
+            try:
+                async with self.writer:
+                    await self.world.app.db.chat(store.atomic, _store_shared, snapshot, [], [])
+            except BaseException:
+                self.hp_checkpoint = 0
+                raise
 
     async def claim(self, player):
         """Login and periodic delivery. Never run this from the locked strike handler."""
@@ -1222,6 +1249,8 @@ class PublicBosses:
 
     async def close(self):
         async with self.lock:
+            async with self.writer:
+                pass  # Wait for a pending timer write before detaching the room.
             if self.hp_checkpoint is not None:
                 await self._checkpoint_locked()
             for key in list(self.actors):
@@ -1241,8 +1270,19 @@ class PublicBosses:
             loss = prior - actor.body.attrs['HP']
             if not 0 < loss <= amount:
                 return
-            before = self._snapshot()
             cid = player.session.char.id
+            if loss < prior:
+                if key not in self.first:
+                    self.first[key] = _lookup_first(world, player)
+                if world_event:
+                    w.record_hit(player, loss)
+                else:
+                    b.record_damage(actor.template, cid, dmj.owner(player, 'base')['nickname'],
+                                    loss, boss._guild(player))
+                if self.hp_checkpoint is None:
+                    self.hp_checkpoint = self.clock() + getattr(world.app.config, 'save_interval', 0)
+                return
+            before = self._snapshot()
             if key not in self.first:
                 self.first[key] = _lookup_first(world, player)
             letters, events = [], []
@@ -1269,12 +1309,9 @@ class PublicBosses:
                                 source='bandit_boss',
                                 idempotency_key=f'bandit:{kill.key}:{number}:{pid.hex()}'))
                             events.append((pid, kill.key, 62, now))
-                if loss < prior:
-                    if self.hp_checkpoint is None:
-                        self.hp_checkpoint = self.clock() + getattr(world.app.config, 'save_interval', 0)
-                    return
-                with combat.measure_phase('commit_ms'):
-                    await world.app.db.chat(store.atomic, _store_shared, self._snapshot(), letters, events)
+                async with self.writer:
+                    with combat.measure_phase('commit_ms'):
+                        await world.app.db.chat(store.atomic, _store_shared, self._snapshot(), letters, events)
                 self.hp_checkpoint = None
             except Exception:
                 self._restore(json.loads(before))
@@ -1316,7 +1353,8 @@ class PublicBosses:
             def save(db, entity, saved):
                 _store_shared(db, snapshot, [], [])
             try:
-                await dmj.commit(world, player, key, debit, extra=save)
+                async with self.writer:
+                    await dmj.commit(world, player, key, debit, extra=save)
             except trade.Refused:
                 lot.left += count
                 return await boss._bid_reply(session, boss.MONEY_NOT_ENOUGH)

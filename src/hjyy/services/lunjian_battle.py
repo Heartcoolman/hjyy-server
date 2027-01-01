@@ -30,7 +30,7 @@ from hjyy.sync.live import validate_live
 from hjyy.sync.lunjian import ARENA, ROOT
 from hjyy.sync.nested import child_writes
 from hjyy.sync.schema import View
-from . import draft_policy, lunjian as rules
+from . import airwalls, draft_policy, lunjian as rules
 from .movement import MoveError, movement_delivery
 from .visibility import frame
 
@@ -142,6 +142,9 @@ async def close(world):
     if current and current.task:
         current.task.cancel()
         await asyncio.gather(current.task, return_exceptions=True)
+    if current and (fn := getattr(airwalls, 'ledger', None)):
+        for battle in current.battles.values():
+            fn(world).clear((battle.arena, bytes.fromhex(battle.id)))
     _STATES.pop(world, None)
 
 
@@ -384,6 +387,8 @@ def open_battle(world, first, second):
     battle.prepare_until = battle.created + duration
     battle.prepare_end_time = int(time.time() + duration)
     current.battles[battle.id] = battle
+    if fn := getattr(airwalls, 'ledger', None):
+        fn(world).set_active((arena, raw), airwalls.initial(arena))
     for guid in battle.sides:
         current.by_guid[guid] = battle
     return battle
@@ -464,7 +469,8 @@ async def _begin_locked(world, battle, now):
 
     # ArenaTopUI.battle_begin_handler:635 adds arena[1].battle_time itself.
     battle.battle_time = int(time.time())
-    remove = _arena_event(REMOVE_BARRIER, barrier=_barriers(world.tw, battle.arena))
+    barriers = _barriers(world.tw, battle.arena)
+    remove = _arena_event(REMOVE_BARRIER, barrier=barriers)
     start = _arena_event(BEGIN, pids=[s.pid for s in sides], battle_time=battle.battle_time)
     try:
         for s in sides:
@@ -475,6 +481,8 @@ async def _begin_locked(world, battle, now):
         raise
     if battle.state == PREPARING:
         battle.state, battle.started = FIGHTING, now
+        if fn := getattr(airwalls, 'ledger', None):
+            fn(world).remove((battle.arena, bytes.fromhex(battle.id)), barriers)
 
 
 async def prepare_request(world, player, name):
@@ -713,6 +721,8 @@ def close_battle(world, battle):
     current = state(world)
     battle.state = CLOSED
     current.battles.pop(battle.id, None)
+    if fn := getattr(airwalls, 'ledger', None):
+        fn(world).clear((battle.arena, bytes.fromhex(battle.id)))
     for guid in battle.sides:
         if current.by_guid.get(guid) is battle:
             del current.by_guid[guid]

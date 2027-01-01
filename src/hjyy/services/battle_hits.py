@@ -535,13 +535,14 @@ def _healing_hate(world, player, ally, skill, restored, now, source_guid):
 
 def prepare(tw):
     """Build the read-only first-cast and first-hit inputs before installing a catalog."""
-    from . import battle_math
+    from . import battle_fields, battle_math
 
-    for table in ('skill_dmg', 'battle_params', 'lost_skill_teach_base'):
+    for table in ('skill_dmg', 'battle_params', 'lost_skill_teach_base', 'magic_fields'):
         if not tw.rows.get(table):
             raise TableError(table, reason='missing_catalog')
     _hit_points(tw)
     _timed_only(tw)
+    battle_fields.prepare(tw)
     for kind in graphs():
         battle_math._modifiers(kind)
 

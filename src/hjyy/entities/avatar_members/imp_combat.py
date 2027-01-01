@@ -3,8 +3,8 @@ from contextlib import AsyncExitStack
 import time
 from time import perf_counter
 
-from hjyy.services import battle_fields, battle_hits
-from hjyy.services.combat import finish, observe, valid_party, visible, visible_dead_ally
+from hjyy.services import assassination, battle_fields, battle_hits
+from hjyy.services.combat import finish, observe, participants, valid_party, visible, visible_dead_ally
 from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
 from .registry import Method
@@ -38,9 +38,12 @@ def _participants(world, player, name, args):
             continue
         if row.get('type') == 6 or valid_party(player, target, row):
             owners[owner.actor.guid] = owner
-    if len(owners) == 1:
-        return (player,)
-    return tuple(sorted(owners.values(), key=lambda p: p.actor.guid))
+            # Freeze every possible escrow participant before taking any
+            # lock. The actual verdict still requires a valid, live order.
+            order = assassination.active_order(world, player) or assassination.active_order(world, owner)
+            if order and order.fighting and (order.target is player or order.target is owner):
+                owners[order.issuer.actor.guid] = order.issuer
+    return tuple(owners.values())
 
 
 def _rejected_cue(session, state, name, args, reason):
@@ -80,12 +83,9 @@ async def combat(session, name, args):
         return
     started = perf_counter()
     async with AsyncExitStack() as locks:
-        participants = _participants(world, player, name, args)
-        for owner in participants:
-            await locks.enter_async_context(owner.lock)
-        locked = {p.actor.guid: p for p in participants}
+        locked = await locks.enter_async_context(participants(_participants(world, player, name, args)))
         if (any(world.players.get(owner.actor.guid) is not owner
-                or owner.session.state != 'IN_GAME' or owner.pending for owner in participants)
+                or owner.session.state != 'IN_GAME' or owner.pending for owner in locked.values())
                 or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
             return
         locks.enter_context(observe(session, name, started))

@@ -35,7 +35,7 @@ from hjyy.sync.adventure import COLLECTED
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
-from . import battle_effects, battle_math, combat, day_play, equipment, kill_rewards, lunjian
+from . import airwalls, battle_effects, battle_math, combat, day_play, equipment, kill_rewards, lunjian
 from . import lunjian_battle, mail, piaomiaolu
 from . import p12_pvp_guild_gaps as gaps
 from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
@@ -256,6 +256,8 @@ async def close(world):
         # App closes the loop before SQLite. Preserve a terminal hit that
         # landed between scheduler ticks, without completing unfinished rooms.
         for room in hub.rooms.values():
+            if fn := getattr(airwalls, 'ledger', None):
+                fn(world).clear((room.scene, room.raw))
             if room.phase == ENDED:
                 await _reserve_room(world, room)
         del world._p11_pvp
@@ -952,6 +954,8 @@ async def _open(world, selected, now):
     for _, entry in selected:
         _drop(hub, entry)
     hub.rooms[room.raw] = room
+    if fn := getattr(airwalls, 'ledger', None):
+        fn(world).set_active((room.scene, room.raw), airwalls.initial(room.scene))
     for raw in room.members:
         hub.by_pid[raw] = room
     try:
@@ -998,10 +1002,9 @@ def _prepare(world, room, now):
 def _begin(world, room):
     room.phase = FIGHT
     if room.key in fair.MODES:
-        cfg = world.tw.get('pvp_battle', fair.PROFILES[room.key])
         for member in room.members.values():
             fair.activate(world.tw, room, member)
-        room.touch(2, barrier=list(cfg['barrier']))
+        room.touch(2, barrier=fair.open_barriers(world, room))
         room.touch(1, pids=[m.wire for m in room.members.values()])
     elif room.key == CHIJI:
         room.touch(4, state='battle')
@@ -1009,7 +1012,10 @@ def _begin(world, room):
         if room.key == MOBA:
             _moba_begin(world, room)
         else:
-            room.touch(7, barrier=list(world.tw.get(room.key + '_space', 1)['barrier']))
+            barriers = list(world.tw.get(room.key + '_space', 1)['barrier'])
+            if fn := getattr(airwalls, 'ledger', None):
+                fn(world).remove((room.scene, room.raw), barriers)
+            room.touch(7, barrier=barriers)
         room.touch(6, begin_time=int(room.starts))
 
 
@@ -1312,6 +1318,15 @@ def cast_context(world, player, now):
     return CastContext(world, room, member, player, member.epoch, effects)
 
 
+def _enemy_unit(room, source, actor):
+    if room.bosses.get(actor.guid) is not actor or actor.body.died is not None:
+        return False
+    if room.key != MOBA:
+        return True
+    unit = room.units.get(actor.guid)
+    return unit is not None and unit.camp != source.camp
+
+
 def valid_party(player, actor, row):
     world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
     if spectator(world, player):
@@ -1326,11 +1341,7 @@ def valid_party(player, actor, row):
     party = row.get('target_party') or (0,)
     heal = row.get('type') == 6
     if actor.entity.kind == 'Monster':
-        if room.key == MOBA:
-            unit = room.units.get(actor.guid)
-            if not unit or unit.camp == source.camp or actor.body.died is not None:
-                return False
-        return room.bosses.get(actor.guid) is actor and 0 in party and not heal
+        return 0 in party and not heal and _enemy_unit(room, source, actor)
     target = world.players.get(actor.guid)
     if target is None or target.actor is not actor or battle_for(world, target) is not room:
         return False
@@ -1338,8 +1349,7 @@ def valid_party(player, actor, row):
     if not _can_act(world, room, dest, now):
         return False
     if dest.camp == source.camp:
-        return 1 in party or 3 in party or heal or (
-            source is dest and (4 in party or row.get('type') in (4, 7)))
+        return combat.friendly_party(world, player, actor, row)
     return 0 in party and not heal and not _hidden(dest)
 
 
@@ -1489,8 +1499,15 @@ def resolve_field(world, player, field, now):
             member = room.members.get(peer.session.char.id)
             if not member or member.player is not peer or not _can_act(world, room, member, now):
                 continue
-            selected = friends if source.camp == member.camp else enemies
-        elif room.bosses.get(actor.guid) is actor:
+            if source.camp == member.camp:
+                if actor is not player.actor and not combat.friendly_party(world, player, actor, row):
+                    continue
+                selected = friends
+            elif not _hidden(member):
+                selected = enemies
+            else:
+                continue
+        elif actor.entity.kind == 'Monster' and _enemy_unit(room, source, actor):
             selected = enemies
         else:
             continue
@@ -2735,7 +2752,10 @@ def _limited(tw, ledger, no, day):
         return True
     number, limit = group
     slot = f'count{number}'
-    if ledger.get(f'day{number}') != day:
+    previous = ledger.get(f'day{number}', 0)
+    if day < previous:
+        return False
+    if day > previous:
         ledger[f'day{number}'] = day
         ledger[slot] = 0
     if ledger[slot] >= limit:
@@ -3032,6 +3052,8 @@ async def _close_room(world, room):
         if hub.by_pid.get(raw) is room:
             del hub.by_pid[raw]
     hub.rooms.pop(room.raw, None)
+    if fn := getattr(airwalls, 'ledger', None):
+        fn(world).clear((room.scene, room.raw))
 
 
 async def tick(world, now=None):

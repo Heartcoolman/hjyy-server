@@ -1,5 +1,5 @@
 """TW 63.1.1.79 skill state. The client reports animation cues, never outcomes."""
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import json
@@ -8,6 +8,7 @@ import time
 from time import perf_counter
 from uuid import uuid4
 
+from hjyy.storage import database
 from hjyy.sync.engine import Properties
 from hjyy.sync.equipment import WORN
 from hjyy.sync.schema import Rule, View
@@ -24,26 +25,61 @@ SCHOOL_RES_MAX = 100
 TIMERS = '_combat_timers'  # Optional SERVER | KEEP bytes in base. Never a wire field.
 _timing = ContextVar('combat_timing', default=None)
 _after_push = ContextVar('combat_checkpoints', default=None)
+_owners = ContextVar('combat_owners', default=None)
+
+
+@asynccontextmanager
+async def participants(owners):
+    """Acquire the whole set once. A queued asyncio waiter also owns its turn."""
+    ordered = {p.actor.guid: p for p in owners}
+    async with AsyncExitStack() as stack:
+        with measure_phase('lock_ms'):
+            for guid in sorted(ordered):
+                await stack.enter_async_context(ordered[guid].lock)
+        # finish_locked joins a shielded child task before releasing these
+        # locks. Clear the shared mapping on exit to expire inherited access.
+        token = _owners.set(ordered)
+        try:
+            yield ordered
+        finally:
+            ordered.clear()
+            _owners.reset(token)
+
+
+def owns(player):
+    held = _owners.get()
+    return held is not None and held.get(player.actor.guid) is player
+
+
+def observing():
+    return _timing.get() is not None
 
 
 @contextmanager
 def observe(session, name, started):
     """One record per locked RPC. Never add timing data to client packets."""
     locked = perf_counter()
-    times = dict(commit_ms=0., push_ms=0.)
+    times = dict(commit_ms=0., push_ms=0., lock_ms=0.)
     token = _timing.set(times)
     pending = []
     pushes = _after_push.set(pending)
+    measure = getattr(database, 'measure_wait', None)
+    waits = None
     try:
-        yield
+        with (measure() if measure else nullcontext()) as waits:
+            yield
     finally:
         _after_push.reset(pushes)
         for checkpoint in pending:
             checkpoint.ready.set()
         _timing.reset(token)
         elapsed = (perf_counter() - locked) * 1000
+        # Existing explicit phases include transaction overhead. Count any
+        # otherwise uninstrumented SQLite waits without counting them twice.
+        if waits is not None:
+            times['commit_ms'] = max(times['commit_ms'], waits[0] * 1000)
         times['compute_ms'] = max(0., elapsed - sum(times.values()))
-        times['lock_ms'] = (locked - started) * 1000
+        times['lock_ms'] += (locked - started) * 1000
         session.log('protocol', event='combat_timing', rpc_name=name,
                     **{k: round(v, 3) for k, v in times.items()})
 
@@ -248,6 +284,19 @@ def _teammates(world, player, actor):
     return own is not None and teams.by_member.get(actor.entity.wire_id) is own
 
 
+def friendly_party(world, player, actor, row):
+    party = row.get('target_party') or ()
+    if actor is player.actor:
+        return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+    if 1 in party:
+        return True
+    if 3 in party:
+        return _teammates(world, player, actor)
+    # Group heals can carry a selected ally even when their damage cue
+    # only lists hostile targets. Never relax an explicit team restriction.
+    return row.get('type') == 6
+
+
 def valid_party(player, actor, row):
     if actor is None:
         return False
@@ -264,11 +313,13 @@ def valid_party(player, actor, row):
     if actor.entity.kind == 'Monster':
         return 0 in party
     if actor.entity.kind == 'Avatar':
+        if row.get('target_type') == 3:
+            target = world.players.get(actor.guid) if world else None
+            return (actor is not player.actor and target is not None and target.actor is actor
+                    and target.combat.dead and friendly_party(world, player, actor, row))
         if actor is player.actor:
-            # TARGET_SELF=4, TARGET_FRIEND=1. Type 4/6/7 include self skills.
-            return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+            return friendly_party(world, player, actor, row)
         from . import lunjian_battle
-        world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
         if world is not None and lunjian_battle.battle_for(world, player) is not None:
             target = world.players.get(actor.guid)
             return (target is not None and target.actor is actor and 0 in party
@@ -282,10 +333,8 @@ def valid_party(player, actor, row):
             target = world.players.get(actor.guid)
             if target and target.actor is actor and wars.war_pair(world, player, target):
                 return True
-        if 3 in party and 1 not in party and (row.get('main_skill') or row.get('id')) == 6201:
-            # common/consts/combat_consts.TARGET_TEAM_FRIEND, not a bystander.
-            return _teammates(world, player, actor)
-        return 1 in party or 3 in party or row.get('type') == 6
+        # combat_consts.TARGET_TEAM_FRIEND is narrower than TARGET_FRIEND.
+        return friendly_party(world, player, actor, row)
     return False
 
 
@@ -1358,7 +1407,12 @@ class Combat:
                 await player.session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=tid))
         await finish(world, player, receipt)
 
-    async def tick(self, player):
+    async def tick_unlocked(self, player):
+        from . import battle_fields
+        if any(zone.pending for zone in self.fields):
+            await battle_fields.dispatch_pending(player.session.app.world, player, time.time())
+
+    async def tick(self, player, *, cross_player=True):
         from . import assassination, battle_fields, battle_rewards, story_monsters
         from .battle_hits import monster_strike, tick_buff_hits
         world, now = player.session.app.world, time.time()
@@ -1371,7 +1425,10 @@ class Combat:
         refresh(world, now)
         story_monsters.tick(world, player, now)
         if self.fields:
-            await battle_fields.tick(world, player, now)
+            await battle_fields.tick(world, player, now, cross_player=cross_player)
+            if (world.players.get(actor.guid) is not player or player.pending
+                    or player.session.state != 'IN_GAME' or actor.body.spaceno != scene):
+                return
         await tick_buff_hits(world, player, now)
         battle = assassination.fighting(world, player)
         dungeons = monster_manager(world, player)
@@ -1382,7 +1439,7 @@ class Combat:
         # the target capsule. find_distance is only acquisition (:321).
         # Move live linked guards via MonsterBody.advance, never widen the
         # skill or use client-supplied transforms to hit a distant target.
-        if scene == 2040 and inst is not None and inst.flow:
+        if inst is not None and getattr(inst, 'flow', None):
             inst.flow.notice_linked_wave(inst, player, now)
         for mob in pool:
             body = mob.body
