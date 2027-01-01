@@ -622,10 +622,7 @@ class World:
     async def prepare(self, session, char, avatar):
         # Normal logout drains this before releasing the character. Never
         # load a stale document if the previous session's write failed.
-        if hasattr(kill_rewards, 'await_login_ready'):
-            await kill_rewards.await_login_ready(self, char.id)
-        elif pending := getattr(self, 'kill_writes', {}).get(char.id):
-            await asyncio.shield(pending.task)
+        await kill_rewards.await_login_ready(self, char.id)
         if self.limits:
             if char.spaceno != self.scene['id']:
                 raise MoveError('wrong_scene')
@@ -1056,10 +1053,7 @@ class World:
                             await b2_pvp_social.tick_locked(self, player, stamp)
                             await b2_xingdang_jail.tick_locked(self, player, stamp)
                             await self._load_world_monsters(player)
-                            if hasattr(player.combat, 'tick_unlocked'):
-                                await player.combat.tick(player, cross_player=False)
-                            else:
-                                await player.combat.tick(player)
+                            await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
                             await p10_scene.tick_locked(self, player, now)
@@ -1078,7 +1072,7 @@ class World:
                             await b4_scenes_team_login.project_locked(self, player)
                         await self.flush_owner(player)
                 if (session.state == 'IN_GAME' and self.app.config.catalog_items
-                        and not player.pending and hasattr(player.combat, 'tick_unlocked')):
+                        and not player.pending):
                     async with asyncio.timeout(5):
                         await player.combat.tick_unlocked(player)
                 await asyncio.sleep(self.app.config.tick_seconds)

@@ -891,10 +891,9 @@ async def fire_due(world, player, field, now):
         player.combat.fields.remove(field)
 
 
-async def dispatch_pending(world, player, now, *, skip_busy=False):
+async def dispatch_pending(world, player, now):
     """Run from outside the owner lock. Every event belongs to a specific pulse."""
-    work = [(f, task) for f in player.combat.fields for task in f.pending
-            if not skip_busy or not task.ally.lock.locked()]
+    work = [(f, task) for f in player.combat.fields for task in f.pending]
     started = time.monotonic()
     if not work:
         return
@@ -925,7 +924,7 @@ async def dispatch_pending(world, player, now, *, skip_busy=False):
                 player.combat.fields.remove(field)
 
 
-async def tick(world, player, now, *, cross_player=True):
+async def tick(world, player, now):
     combat = player.combat
     for field in list(combat.fields):
         row, cast = field.row, field.cast
@@ -946,15 +945,3 @@ async def tick(world, player, now, *, cross_player=True):
             # magic_field/component/trigger.py:457 schedules the difference
             # between consecutive entries, not the sum of the delays.
             await fire_due(world, player, field, now)
-
-    if cross_player and any(zone.pending for zone in combat.fields):
-        # Compatibility for callers driving a complete tick themselves.
-        # Never acquire a second lock under an existing character lock.
-        held = player.lock.locked()
-        if held:
-            player.lock.release()
-        try:
-            await dispatch_pending(world, player, now, skip_busy=True)
-        finally:
-            if held:
-                await player.lock.acquire()

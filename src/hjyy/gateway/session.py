@@ -196,7 +196,10 @@ class Session:
                     # Temporary trips replace the actor's body. Only the
                     # reserved home character holds the safe login position.
                     try:
-                        await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
+                        # A failed checkpoint leaves the last confirmed login
+                        # state authoritative, including its saved position.
+                        if not self.checkpoint_invalid:
+                            await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
                     finally:
                         self.app.space.occupants.pop(char.id, None)
         finally:

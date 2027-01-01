@@ -241,8 +241,7 @@ def teji_pool(tw, rng=RANDOM):
 
 def open_barriers(world, room):
     barriers = list(world.tw.get('pvp_battle', PROFILES[room.key])['barrier'])
-    if fn := getattr(airwalls, 'ledger', None):
-        fn(world).remove((room.scene, room.raw), barriers)
+    airwalls.ledger(world).remove((room.scene, room.raw), barriers)
     return barriers
 
 

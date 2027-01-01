@@ -1,5 +1,5 @@
 """TW 63.1.1.79 skill state. The client reports animation cues, never outcomes."""
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import json
@@ -63,10 +63,8 @@ def observe(session, name, started):
     token = _timing.set(times)
     pending = []
     pushes = _after_push.set(pending)
-    measure = getattr(database, 'measure_wait', None)
-    waits = None
     try:
-        with (measure() if measure else nullcontext()) as waits:
+        with database.measure_wait() as waits:
             yield
     finally:
         _after_push.reset(pushes)
@@ -76,11 +74,11 @@ def observe(session, name, started):
         elapsed = (perf_counter() - locked) * 1000
         # Existing explicit phases include transaction overhead. Count any
         # otherwise uninstrumented SQLite waits without counting them twice.
-        if waits is not None:
-            times['commit_ms'] = max(times['commit_ms'], waits[0] * 1000)
+        db_ms = waits[0] * 1000
+        times['commit_ms'] = max(times['commit_ms'], db_ms)
         times['compute_ms'] = max(0., elapsed - sum(times.values()))
         times['lock_ms'] += (locked - started) * 1000
-        session.log('protocol', event='combat_timing', rpc_name=name,
+        session.log('protocol', event='combat_timing', rpc_name=name, db_ms=round(db_ms, 3),
                     **{k: round(v, 3) for k, v in times.items()})
 
 
@@ -1412,7 +1410,8 @@ class Combat:
         if any(zone.pending for zone in self.fields):
             await battle_fields.dispatch_pending(player.session.app.world, player, time.time())
 
-    async def tick(self, player, *, cross_player=True):
+    async def tick(self, player):
+        """Advance local timers under the owner lock. Drain peer effects in tick_unlocked."""
         from . import assassination, battle_fields, battle_rewards, story_monsters
         from .battle_hits import monster_strike, tick_buff_hits
         world, now = player.session.app.world, time.time()
@@ -1425,7 +1424,7 @@ class Combat:
         refresh(world, now)
         story_monsters.tick(world, player, now)
         if self.fields:
-            await battle_fields.tick(world, player, now, cross_player=cross_player)
+            await battle_fields.tick(world, player, now)
             if (world.players.get(actor.guid) is not player or player.pending
                     or player.session.state != 'IN_GAME' or actor.body.spaceno != scene):
                 return

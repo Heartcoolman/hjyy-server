@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.entities.avatar_members import imp_lunjian
-from hjyy.services import lunjian as rules, lunjian_battle as arena, lunjian_match as queue
+from hjyy.services import lunjian as rules, lunjian_battle as arena, lunjian_match as queue, recovery
 from hjyy.services.console import Console
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import item_entries
@@ -252,6 +252,9 @@ class Requests(WorldCase):
 
     async def duel(self, a, b):
         """Queue both, return the battle once both have landed in the arena."""
+        # @lv raises HP_MAX without filling HP. Keep passive recovery from
+        # changing the underlying character during the arena-only HP checks.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         self.assertEqual(self.events(await self.request(a, 'lunjian_match')), [(2, 1, {})])
         self.assertEqual(self.ljroot(a)['is_in_map'], 1)
         home = {c: (c.map_no, c.space_id, c.xyz) for c in (a, b)}

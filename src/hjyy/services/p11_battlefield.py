@@ -256,8 +256,7 @@ async def close(world):
         # App closes the loop before SQLite. Preserve a terminal hit that
         # landed between scheduler ticks, without completing unfinished rooms.
         for room in hub.rooms.values():
-            if fn := getattr(airwalls, 'ledger', None):
-                fn(world).clear((room.scene, room.raw))
+            airwalls.ledger(world).clear((room.scene, room.raw))
             if room.phase == ENDED:
                 await _reserve_room(world, room)
         del world._p11_pvp
@@ -954,8 +953,7 @@ async def _open(world, selected, now):
     for _, entry in selected:
         _drop(hub, entry)
     hub.rooms[room.raw] = room
-    if fn := getattr(airwalls, 'ledger', None):
-        fn(world).set_active((room.scene, room.raw), airwalls.initial(room.scene))
+    airwalls.ledger(world).set_active((room.scene, room.raw), airwalls.initial(room.scene))
     for raw in room.members:
         hub.by_pid[raw] = room
     try:
@@ -1013,8 +1011,7 @@ def _begin(world, room):
             _moba_begin(world, room)
         else:
             barriers = list(world.tw.get(room.key + '_space', 1)['barrier'])
-            if fn := getattr(airwalls, 'ledger', None):
-                fn(world).remove((room.scene, room.raw), barriers)
+            airwalls.ledger(world).remove((room.scene, room.raw), barriers)
             room.touch(7, barrier=barriers)
         room.touch(6, begin_time=int(room.starts))
 
@@ -1968,7 +1965,17 @@ def _aircraft(tw, room, elapsed):
     return x, cfg['height'], z
 
 
-def _jump(tw, room, member, reported, now):
+async def _disembark_locked(world, member, point):
+    from hjyy.entities.player_avatar import apply_local_pose_locked
+    player = member.player
+    await apply_local_pose_locked(world, player, point, player.actor.body.yaw, time.monotonic(),
+                                  source='battlefield_aircraft')
+    member.last_position = point
+    member.flying = False
+
+
+async def _jump(world, room, member, reported, now):
+    tw = world.tw
     require(member.flying and room.phase == FIGHT and fair.location(reported))
     cfg = tw.get('battle_grounds_landing', 1)
     elapsed = now - room.starts
@@ -1977,9 +1984,7 @@ def _jump(tw, room, member, reported, now):
     # SERVER_DRAFT_POLICY: accept two seconds of flight latency but always
     # use the server position. BattleGroundsService:712 installs data.pos.
     require(math.dist(point, reported) <= cfg['fly_speed'] * 2, fair.FAR)
-    member.flying = False
-    member.last_position = point
-    member.player.actor.body.position = point
+    await _disembark_locked(world, member, point)
     room.touch()
     return point
 
@@ -2012,7 +2017,7 @@ def circle(cfg, elapsed):
     return len(radii) - 1, radii[-1]
 
 
-def _poison(world, room, now):
+async def _poison(world, room, now):
     cfg = world.tw.get(GROUND, 1)
     # The client looks up hp_percent buff IDs, not literal HP percentages.
     # SERVER_DRAFT_POLICY: finish an unclaimed flight when the locked route
@@ -2020,10 +2025,17 @@ def _poison(world, room, now):
     landing = world.tw.get('battle_grounds_landing', 1)
     for member in room.members.values():
         if member.flying and now >= room.starts + landing['max_time']:
-            member.flying = False
-            member.last_position = _aircraft(world.tw, room, landing['max_time'])
+            point = _aircraft(world.tw, room, landing['max_time'])
             if _present(world, room, member):
-                member.player.actor.body.position = member.last_position
+                # Same lock order as handle(): hub then a single player. A
+                # disconnect can replace the body while this timer is queued.
+                player = member.player
+                async with player.lock:
+                    if player is member.player and _present(world, room, member):
+                        await _disembark_locked(world, member, point)
+            if member.flying:
+                member.flying = False
+                member.last_position = point
             room.touch(1, pos=list(member.last_position), flying_pid=member.wire)
     while room.last_tick + 1 <= now and room.phase == FIGHT:
         room.last_tick += 1
@@ -2088,7 +2100,7 @@ def _decide(world, room, now):
         member.channel = None
 
 
-def _advance(world, room, now):
+async def _advance(world, room, now):
     if room.phase == LOADING:
         if all(_present(world, room, m) for m in room.members.values()):
             _prepare(world, room, now)
@@ -2138,7 +2150,7 @@ def _advance(world, room, now):
                 room.touch()
     gaps.advance_room(world, room, now)
     if room.key == CHIJI:
-        _poison(world, room, min(now, room.deadline))
+        await _poison(world, room, min(now, room.deadline))
     elif room.key in (OLD, NEW):
         _field_tick(world, room, now)
     elif room.key == MOBA and now < room.deadline:
@@ -3052,8 +3064,7 @@ async def _close_room(world, room):
         if hub.by_pid.get(raw) is room:
             del hub.by_pid[raw]
     hub.rooms.pop(room.raw, None)
-    if fn := getattr(airwalls, 'ledger', None):
-        fn(world).clear((room.scene, room.raw))
+    airwalls.ledger(world).clear((room.scene, room.raw))
 
 
 async def tick(world, now=None):
@@ -3074,7 +3085,7 @@ async def tick(world, now=None):
         await gaps.expand_queue(world, hub, now)
         for room in list(hub.rooms.values()):
             try:
-                _advance(world, room, now)
+                await _advance(world, room, now)
                 if room.phase in (PREPARE, FIGHT):
                     await _enter_watchers(world, hub, room)
                 if room.phase in (PREPARE, FIGHT, ENDED):
@@ -3214,12 +3225,9 @@ async def _revive_locked(world, room, member, args, now):
     # BattleFieldService.revive:848 and BattleMobaService.revive:676
     # target this instance. Like Dungeon.revive, keep the scene subscription.
     player = member.player
-    stamp = time.monotonic()
-    player.actor.body.position = member.last_position = tuple(xyz)
-    player.actor.body.yaw = float(yaw)
-    player.actor.stop_run(stamp, landing=True)
-    if getattr(player, 'travel', None):
-        player.travel.relocate(stamp)
+    from hjyy.entities.player_avatar import apply_local_pose_locked
+    await apply_local_pose_locked(world, player, xyz, yaw, time.monotonic(), source='battlefield_revive')
+    member.last_position = player.actor.body.position
     member.respawn = 0
     member.death_hit = None
     member.hp = member.maximum
@@ -3259,7 +3267,7 @@ async def _in_room(world, player, room, name, args, now):
         room.touch()
         frame = _event(key, 5, detail)
     elif name == 'chiji_leave_feiting':
-        pos = _jump(world.tw, room, member, args[0], now)
+        pos = await _jump(world, room, member, args[0], now)
         frame = _event(CHIJI, 1, dict(pos=list(pos)))
     else:
         require(_can_act(world, room, member, now), fair.NOT_FIGHTING)

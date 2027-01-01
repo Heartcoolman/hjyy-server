@@ -12,6 +12,7 @@ from unittest import mock
 
 from hjyy.entities.base import Entity
 from hjyy.entities.avatar_members import imp_p10_fuben_shop as shop_rpc
+from hjyy.protocol.entity_id import IdCodec, new_id
 from hjyy.protocol.prop_codec import decode
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (boss_ai, day_play, dungeon, dungeon_interactions, kill_rewards,
@@ -40,7 +41,7 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         ids = count(1)
-        app = SimpleNamespace(entity=lambda name, raw: Entity(name, raw, next(ids)))
+        app = SimpleNamespace(entity=lambda name, raw: Entity(name, raw, next(ids)), codec=IdCodec('base64'))
         self.world = SimpleNamespace(tw=self.tw, app=app, players={})
         self.manager = dungeon.DungeonManager(self.world)
 
@@ -237,7 +238,7 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
         guide = self.tw.get('instance_guide', scene)
         info = self.tw.get('scene_info', scene)
         inst = dungeon.DungeonInstance(
-            b'private', scene, b'team', 'test', 0., 7200., info['entrance'], 0.,
+            self.world.app.codec.wire(new_id()), scene, b'team', 'test', 0., 7200., info['entrance'], 0.,
             tuple(rewards['boss_no']), tuple(rewards['boss_bonus_individual']),
             tuple(rewards['boss_bonus_team']), rewards.get('one_time_bonus', 0),
             guide.get('hard_level', 0), dungeon.period_limit(info), 129,
@@ -433,16 +434,18 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
             with self.subTest(row=row):
                 events = {1: {'No': 1, 'next_event': (2,)}, 2: dict(row, next_event=(3,)), 3: {'No': 2}}
                 f = DungeonFlow(1, events, {}, {}, {}, {}, {}, {}, {}, (), 50, (1, 129))
-                f.start(self.world, SimpleNamespace(), 0.)
-                f.pump(self.world, SimpleNamespace(), 10000.)
+                inst = SimpleNamespace(space_id=new_id())
+                f.start(self.world, inst, 0.)
+                f.pump(self.world, inst, 10000.)
                 self.assertFalse(f.ended)
                 self.assertNotIn(3, f.fired)
                 self.assertTrue(f.gaps)
                 events[1] = {'No': 1, 'next_event': (3, 2), 'next_event_delay': (1., 2.)}
                 f = DungeonFlow(1, events, {}, {}, {}, {}, {}, {}, {}, (), 50, (1, 129))
-                f.start(self.world, SimpleNamespace(), 0.)
+                inst = SimpleNamespace(space_id=new_id())
+                f.start(self.world, inst, 0.)
                 self.assertFalse(f.ready_for_clear())
-                f.pump(self.world, SimpleNamespace(), 10000.)
+                f.pump(self.world, inst, 10000.)
                 self.assertFalse(f.ended)
                 self.assertFalse(f.ready_for_clear())
 
@@ -761,6 +764,12 @@ class RaidSockets(RaidProgress, OfflineTest):
             self.assertEqual({v[0] for v in votes}, {vid})
             await asyncio.gather(*(peer.call('rpc_fuben_vote_result', vid, 'a') for peer in self.peers))
             await leader.call('rpc_fuben_vote_result', vid, 'a')
+            # Each vote is mirrored to every member before transfers start.
+            # Bound that phase by the same TW confirmation window as the server.
+            window = self.world.tw.get('fuben_confirm_data', 1)['queren_zhuangtai_chixu_shijian']
+            ends = await asyncio.gather(*(peer.wait_rpc('rpc_end_fuben_vote', timeout=window)
+                                          for peer in self.peers))
+            self.assertEqual(ends, [[vid]] * len(self.peers))
         arrivals = await asyncio.gather(*(peer.wait_rpc('on_teleport_in', timeout=20)
                                           for peer in self.peers))
         self.assertEqual({a[0] for a in arrivals}, {scene})

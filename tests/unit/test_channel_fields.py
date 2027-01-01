@@ -111,8 +111,10 @@ class ChannelFields(fixture.Case):
             self.assertEqual(self.create(data, at), 'duplicate_magic_field')
             field, = self.state.fields
             self.assertEqual(field.target_id, actor.entity.wire_id)
+            now = field.start + field.timers[-1] + .001
             async with self.caster.lock:
-                await battle_fields.tick(self.world, self.caster, field.start + field.timers[-1] + .001)
+                await battle_fields.tick(self.world, self.caster, now)
+            await battle_fields.dispatch_pending(self.world, self.caster, now)
             self.assertFalse(self.state.fields)
         self.assertEqual(self.state.cast.next_field, 9)
         self.assertEqual(self.create(self.packet(no, 10), at), 'duplicate_magic_field')

@@ -117,7 +117,7 @@ class CombatRooms(rooms.Case):
             self.assertTrue(combat.observing())
             box[0] += .012
 
-        with (patch.object(database, 'measure_wait', measure, create=True),
+        with (patch.object(database, 'measure_wait', measure),
               patch.object(self.manager, 'deliver', after),
               patch.object(p.session, 'log') as log):
             self.assertTrue(await self.rpc(p, 'mf_hit', b'hit_0', data))
@@ -127,7 +127,7 @@ class CombatRooms(rooms.Case):
     async def test_dungeon_switches_use_the_instance_geometry_and_clear_on_destroy(self):
         players = await self.roster()
         ledger = Mock()
-        with patch.object(airwalls, 'ledger', return_value=ledger, create=True):
+        with patch.object(airwalls, 'ledger', return_value=ledger):
             inst = self.instance(players, 2085)
             scope = inst.spaceno, inst.space_id
             flow = inst.flow
@@ -361,7 +361,7 @@ class Battlefield(unittest.IsolatedAsyncioTestCase):
 
     async def barriers(self, key):
         ledger = Mock()
-        with patch.object(airwalls, 'ledger', return_value=ledger, create=True):
+        with patch.object(airwalls, 'ledger', return_value=ledger):
             room = await self.start(key)
             scope = room.scene, room.raw
             cfg = (self.tw.get('pvp_battle', fair.PROFILES[key]) if key in fair.MODES

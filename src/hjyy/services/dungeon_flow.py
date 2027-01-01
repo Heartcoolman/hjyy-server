@@ -625,10 +625,9 @@ class DungeonFlow(EventEngine):
         if self.started:
             return
         self.started = True
-        if (fn := getattr(airwalls, 'ledger', None)) and getattr(inst, 'space_id', None):
-            raw = inst.space_id if len(inst.space_id) == 12 else world.app.codec.parse(inst.space_id)
-            self._wall_scope = fn(world), (self.scene, raw)
-            self._publish_walls()
+        raw = inst.space_id if len(inst.space_id) == 12 else world.app.codec.parse(inst.space_id)
+        self._wall_scope = airwalls.ledger(world), (self.scene, raw)
+        self._publish_walls()
         self.started_at = now_mono
         self.last_now = now_mono
         self.schedule_start(world, now_mono)

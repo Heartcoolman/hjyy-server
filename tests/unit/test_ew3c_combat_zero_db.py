@@ -97,15 +97,19 @@ class Fields(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([len(f.pending) for f in (heal, shield)], [1, 1])
                 self.assertIn(number, self.caster.combat.effects)
             await fields.tick(self.world, self.caster, 1000.02)
-            hp = self.ally.state['attr']['HP']
-            self.assertGreater(hp, 1)
-            self.assertIn(number, self.ally.combat.effects)
-            self.assertEqual(heal.receipts[1][1], {self.ally.actor.entity.wire_id,
-                                                    self.caster.actor.entity.wire_id})
+            self.assertEqual(self.ally.state['attr']['HP'], 1)
+        await fields.dispatch_pending(self.world, self.caster, 1000.02)
+        hp = self.ally.state['attr']['HP']
+        self.assertGreater(hp, 1)
+        self.assertIn(number, self.ally.combat.effects)
+        self.assertEqual(heal.receipts[1][1], {self.ally.actor.entity.wire_id,
+                                               self.caster.actor.entity.wire_id})
+        async with self.caster.lock:
             await fields.tick(self.world, self.caster, 1000.03)
-            self.assertEqual(self.ally.state['attr']['HP'], hp)
-            self.assertFalse(heal.pending or shield.pending)
-            self.assertNotIn(heal, self.caster.combat.fields)
+        await fields.dispatch_pending(self.world, self.caster, 1000.03)
+        self.assertEqual(self.ally.state['attr']['HP'], hp)
+        self.assertFalse(heal.pending or shield.pending)
+        self.assertNotIn(heal, self.caster.combat.fields)
 
     async def test_busy_target_cannot_receive_a_stale_pulse(self):
         for change in ('expired', 'dead', 'epoch', 'scene', 'left'):
@@ -114,7 +118,7 @@ class Fields(unittest.IsolatedAsyncioTestCase):
                 self.cast(324, 2)
                 self.assertIsNone(self.create(324001))
                 zone, = self.caster.combat.fields
-                async with self.ally.lock:
+                async with self.caster.lock, self.ally.lock:
                     await fields.tick(self.world, self.caster, 1000.)
                 self.assertEqual(len(zone.pending), 1)
                 if change == 'dead':
@@ -126,7 +130,9 @@ class Fields(unittest.IsolatedAsyncioTestCase):
                 elif change == 'left':
                     del self.world.players[self.ally.guid]
                 delay = zone.row['lifetime'] if change == 'expired' else .1
-                await fields.tick(self.world, self.caster, 1000. + delay)
+                async with self.caster.lock:
+                    await fields.tick(self.world, self.caster, 1000. + delay)
+                await fields.dispatch_pending(self.world, self.caster, 1000. + delay)
                 self.assertFalse(self.caster.combat.fields)
                 self.assertEqual(self.ally.state['attr']['HP'], 1)
 

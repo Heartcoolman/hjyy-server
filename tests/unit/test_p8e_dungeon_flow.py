@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 
 from hjyy.protocol.prop_codec import decode
-from hjyy.protocol.entity_id import validate_client_id
+from hjyy.protocol.entity_id import new_id, validate_client_id
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import chapter, dungeon as dmod, growth
 from hjyy.services.combat import Combat
@@ -1230,7 +1230,7 @@ class FlowPolicyTest(unittest.IsolatedAsyncioTestCase):
                 gaps = []
                 world = SimpleNamespace(tw=None, app=SimpleNamespace(
                     gaps=SimpleNamespace(record=lambda *a: gaps.append(a))))
-                inst = SimpleNamespace()
+                inst = SimpleNamespace(space_id=new_id())
                 flow.start(world, inst, 10.0)
                 flow.pump(world, inst, 1000.0)
                 self.assertFalse(flow.ended)

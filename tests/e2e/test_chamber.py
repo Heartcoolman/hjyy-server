@@ -77,7 +77,11 @@ class Chamber(WorldCase):
             await a.call(115237396, 315000, 1, 800)
             change = await self.props(a)
             self.assertEqual(change['base']['gold'], 1240)
-            self.assertEqual(change[BOOK]['315000'], dict(No=315000, buy_count_day=1))
+            # ChamberItem inherits common/container/item.py:38. Its ID
+            # mirrors the decimal key only in the owner's wire projection.
+            self.assertEqual(change[BOOK]['315000'], dict(ID=b'315000', No=315000, buy_count_day=1))
+            self.assertEqual(owner.actor.properties.snapshot_root(BOOK, View.STORE)['315000'],
+                             dict(No=315000, buy_count_day=1))
             self.assertGreater(change[BOOK]['ts_refresh'], 0)
             self.assertEqual(await self.reply(a, b'buy'), dict(No=315000, count=1, already_buy=1))
             await a.call(1940148432, [dict(No=315000, count=1, price=800),
@@ -105,7 +109,7 @@ class Chamber(WorldCase):
         async with self.client() as a:
             await self.enter(a)
             self.assertEqual(a.properties['base']['gold'], 1280)
-            self.assertEqual(a.properties[BOOK]['315000']['buy_count_day'], 2)
+            self.assertEqual(a.properties[BOOK]['315000'], dict(ID=b'315000', No=315000, buy_count_day=2))
             await a.call(115237396, 315000, 1, 800)
             self.assertEqual((await self.props(a))[BOOK]['315000']['buy_count_day'], 3)
             self.assertEqual(await self.reply(a, b'buy'), dict(No=315000, count=1, already_buy=3))

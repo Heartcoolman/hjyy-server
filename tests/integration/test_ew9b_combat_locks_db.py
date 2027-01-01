@@ -62,7 +62,7 @@ class Duel(Loopback):
                     self.assertFalse(attack.done())
                     if i % 2:
                         async with high.lock:
-                            await battle_fields.tick(self.world, high, now, cross_player=False)
+                            await battle_fields.tick(self.world, high, now)
                             self.assertTrue(zone.pending)
                 try:
                     if i % 2:
@@ -84,7 +84,7 @@ class Duel(Loopback):
             coop.IDX_MAP[calculate_rpc_index(name)] = name
         ledger = Mock()
         async with asyncio.timeout(30):
-            with patch.object(airwalls, 'ledger', return_value=ledger, create=True):
+            with patch.object(airwalls, 'ledger', return_value=ledger):
                 peer, player, other, _, battle = await self.open_duel(129)
                 ledger.remove.assert_called_once_with((battle.arena, player.space_id),
                                                       lunjian_battle._barriers(self.tw, battle.arena))

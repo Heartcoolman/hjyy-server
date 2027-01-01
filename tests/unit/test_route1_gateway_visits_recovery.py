@@ -257,6 +257,7 @@ class Transfers(combat.Arena):
         w, p = self.world, self.a
         inst = self.instance(2085)
         flow = inst.flow
+        flow.start(w, inst, 0.)
         other = DungeonFlow.for_instance(w, inst)
         self.assertIs(flow.dynamic_airwalls, airwalls.scene(inst.spaceno))
         self.assertIs(other.dynamic_airwalls, flow.dynamic_airwalls)
@@ -285,15 +286,17 @@ class Transfers(combat.Arena):
     async def test_arena_removes_only_inner_gates_in_the_started_instance(self):
         w, p = self.world, self.a
         p.actor.body.spaceno = 1066
-        arena = SimpleNamespace(arena=1066, space_id=w.app.codec.wire(p.space_id), started=False)
-        with patch.object(lunjian_battle, 'battle_for', return_value=arena):
-            before = {r['serial_id'] for r in movement._active_walls(p)}
-            arena.started = True
-            after = {r['serial_id'] for r in movement._active_walls(p)}
-            self.assertTrue(after)
-            self.assertEqual(before - after, set(lunjian_battle._barriers(w.tw, arena.arena)))
-            arena.space_id = w.app.codec.wire(new_id())
-            self.assertEqual({r['serial_id'] for r in movement._active_walls(p)}, before)
+        scene = p.actor.body.spaceno
+        scope = scene, p.space_id
+        book = airwalls.ledger(w)
+        before = {r['serial_id'] for r in movement._active_walls(p)}
+        gates = lunjian_battle._barriers(w.tw, scene)
+        book.remove(scope, gates)
+        after = {r['serial_id'] for r in movement._active_walls(p)}
+        self.assertTrue(after)
+        self.assertEqual(before - after, set(gates))
+        book.clear(scope)
+        self.assertEqual({r['serial_id'] for r in movement._active_walls(p)}, before)
 
     async def test_portal_waits_for_navigation_then_consumes_only_its_owner(self):
         w, p = self.world, self.a

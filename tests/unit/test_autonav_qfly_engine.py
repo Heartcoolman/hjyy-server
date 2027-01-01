@@ -259,14 +259,15 @@ class PublicFlight(unittest.IsolatedAsyncioTestCase):
         point = self.tw.get('spaces.s2002.navipoint', 93)
         self.home.position = point['position']
         end = point['qinggong_coordinate']
-        flow = SimpleNamespace(scene=scene, dynamic_airwalls=airwalls.scene(scene), ended=False,
-                               active_walls=set(), boss_walls=set())
-        self.assertTrue(airwalls.crosses_wall(flow.dynamic_airwalls[32], self.home.position, end))
+        flow = SimpleNamespace(scene=scene, ended=False)
+        wall = airwalls.scene(scene)[32]
+        scope = scene, self.p.space_id
+        self.assertTrue(airwalls.crosses_wall(wall, self.home.position, end))
         inst = SimpleNamespace(flow=flow, members_in_space={self.p.session.entity.wire_id})
         self.world.dungeons = SimpleNamespace(instance_for_player=lambda _: inst)
         data = self.data | dict(dest=list(end), flag=point['qinggong_choice'])
         for during in (True, False):
-            flow.active_walls.clear()
+            airwalls.ledger(self.world).set_active(scope, ())
             flight = await self.begin()
             self.assertIsNotNone(flight.arm(self.p, data, now=1.))
             self.p.air.on_land = False
@@ -275,7 +276,7 @@ class PublicFlight(unittest.IsolatedAsyncioTestCase):
             if not during:
                 self.assertTrue(self.sample(flight, 2.2, end))
                 self.assertTrue(flight.can_stop(self.p, [list(end), True], 3.3))
-            flow.active_walls.add(32)
+            airwalls.ledger(self.world).set_active(scope, (wall,))
             if during:
                 await self.p.air.tick(self.p, 2.15)
             else:

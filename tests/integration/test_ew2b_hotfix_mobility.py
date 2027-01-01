@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from generated import common_pb2 as pb
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import island_story
+from hjyy.services import island_story, movement
 from hjyy.services.tw_contracts import sync_event
 from hjyy.sync.schema import View
 from tests.integration import test_dungeon_coop as coop, test_engine_e1_mobility as wave1
@@ -309,7 +309,7 @@ class Mobility(Loopback):
         # and LAND messages follow the same sequence as the Jinling jumps.
         await self.trace(WATER)
 
-    async def test_escape_movie_and_one_late_pose_cannot_relocate(self):
+    async def escape_movie(self):
         inst = await self.harbor()
         flow = inst.flow
         origin = (156.031357, -220.264526, 396.680908)
@@ -333,7 +333,17 @@ class Mobility(Loopback):
         await self.barrier()
         self.assertIsNone(self.role.air.playback)
         self.ms = 26948
-        await self.pose(far)
+        return flow, origin, info, budget
+
+    async def test_escape_movie_and_one_late_pose_cannot_relocate(self):
+        flow, origin, info, budget = await self.escape_movie()
+        travel = self.role.travel
+        # P17428 recorded the sender shape and delay, not coordinates.
+        # Probe a bounded unknown sample beyond ordinary movement credit.
+        point = flow.navipoints[74]['position']
+        self.assertLess(travel.limits.burst, math.dist(origin, point))
+        self.assertLess(math.dist(origin, point), travel.limits.max_speed * movement.DELIVERY_TIMEOUT)
+        await self.pose(point)
         self.assertEqual(self.role.actor.body.position, origin)
         self.assertEqual(budget, (travel.updated, travel.remaining))
         self.assertEqual(self.server.counters['position_corrections'], 0)
@@ -342,10 +352,21 @@ class Mobility(Loopback):
         # probe must hit the ordinary distance guard.
         await self.keyword_call(self.peer, 'rpc_stop_cutscene', **info, skip=0, save=1)
         self.ms += 1
-        await self.pose(far)
+        await self.pose(point)
         self.assertEqual(self.server.counters['position_corrections'], 1)
         self.assertEqual(self.server.counters['rejected_moves'], 1)
         self.assertEqual(self.role.actor.body.position, origin)
+
+    async def test_remote_navigation_point_after_movie_requires_correction(self):
+        flow, origin, _, budget = await self.escape_movie()
+        travel = self.role.travel
+        far = flow.navipoints[75]['position']
+        self.assertGreater(math.dist(origin, far), travel.limits.max_speed * movement.DELIVERY_TIMEOUT)
+        await self.pose(far)
+        self.assertEqual(self.role.actor.body.position, origin)
+        self.assertEqual(budget, (travel.updated, travel.remaining))
+        self.assertEqual(self.server.counters['position_corrections'], 1)
+        self.assertEqual(self.server.counters['rejected_moves'], 1)
 
     async def test_tutorial_drop_is_an_owner_notice_only(self):
         self.peer, self.role = await self.new_peer(0, school=island_story.SCHOOL, level=1)

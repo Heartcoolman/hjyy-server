@@ -38,6 +38,7 @@ class ArenaFields(Loopback):
         with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
             async with player.lock:
                 await battle_fields.tick(self.world, player, now)
+            await player.combat.tick_unlocked(player)
             after = battle.vitals(target)[0]
             self.assertLess(after, hp)
             await other.wait_for(lambda: other.props['attr']['HP'] == after)

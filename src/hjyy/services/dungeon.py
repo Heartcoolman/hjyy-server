@@ -2416,13 +2416,10 @@ class DungeonManager:
         receipt = await player.combat.commit(world, player, effects=effects, battle=False,
                                             target=b'', edit=restore)
         player.combat.dead = False
-        stamp = time.monotonic()
+        from hjyy.entities.player_avatar import apply_local_pose_locked
         world.visits.cancel_arrival(player)
-        player.air.cancel(player, stamp)
-        actor.body.position, actor.body.yaw = tuple(float(v) for v in xyz), float(yaw)
-        actor.stop_run(stamp, landing=True)
-        if player.travel:
-            player.travel.relocate(stamp)
+        await apply_local_pose_locked(world, player, tuple(map(float, xyz)), yaw, time.monotonic(),
+                                      source='dungeon_revive')
         actor.sync(sync_event('Revive'), dict(pos=list(xyz), yaw=float(yaw)))
         async with movement_delivery(player.session):
             await world.flush_owner(player)

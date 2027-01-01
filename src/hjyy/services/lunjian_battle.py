@@ -142,9 +142,9 @@ async def close(world):
     if current and current.task:
         current.task.cancel()
         await asyncio.gather(current.task, return_exceptions=True)
-    if current and (fn := getattr(airwalls, 'ledger', None)):
+    if current:
         for battle in current.battles.values():
-            fn(world).clear((battle.arena, bytes.fromhex(battle.id)))
+            airwalls.ledger(world).clear((battle.arena, bytes.fromhex(battle.id)))
     _STATES.pop(world, None)
 
 
@@ -387,8 +387,7 @@ def open_battle(world, first, second):
     battle.prepare_until = battle.created + duration
     battle.prepare_end_time = int(time.time() + duration)
     current.battles[battle.id] = battle
-    if fn := getattr(airwalls, 'ledger', None):
-        fn(world).set_active((arena, raw), airwalls.initial(arena))
+    airwalls.ledger(world).set_active((arena, raw), airwalls.initial(arena))
     for guid in battle.sides:
         current.by_guid[guid] = battle
     return battle
@@ -481,8 +480,7 @@ async def _begin_locked(world, battle, now):
         raise
     if battle.state == PREPARING:
         battle.state, battle.started = FIGHTING, now
-        if fn := getattr(airwalls, 'ledger', None):
-            fn(world).remove((battle.arena, bytes.fromhex(battle.id)), barriers)
+        airwalls.ledger(world).remove((battle.arena, bytes.fromhex(battle.id)), barriers)
 
 
 async def prepare_request(world, player, name):
@@ -721,8 +719,7 @@ def close_battle(world, battle):
     current = state(world)
     battle.state = CLOSED
     current.battles.pop(battle.id, None)
-    if fn := getattr(airwalls, 'ledger', None):
-        fn(world).clear((battle.arena, bytes.fromhex(battle.id)))
+    airwalls.ledger(world).clear((battle.arena, bytes.fromhex(battle.id)))
     for guid in battle.sides:
         if current.by_guid.get(guid) is battle:
             del current.by_guid[guid]

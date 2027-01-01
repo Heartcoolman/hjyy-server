@@ -44,13 +44,13 @@ async def read(session, name, args):
 # imp_group:29 accepts only a dictionary. imp_formation:28–50 checks e_c
 # before reading success fields; ZhenfaSkillService:207 uses event 11.
 QUERY_FAILURES = {
-    'rpc_get_next_guild_competition_info': ('rpc_get_next_guild_competition_info_back',),
-    'rpc_formation_get_all_benefit_event': ('rpc_formation_operation_back', 11, NOT_OPEN),
+    'rpc_get_next_guild_competition_info': lambda: ('rpc_get_next_guild_competition_info_back', {}),
+    'rpc_formation_get_all_benefit_event': lambda: ('rpc_formation_operation_back', 11, NOT_OPEN, {}),
 }
 
 
 async def reject_query(session, name):
-    await session.reply(*QUERY_FAILURES[name], {})
+    await session.reply(*QUERY_FAILURES[name]())
     session.app.gaps.record('local_query', name, 'invalid_request', session=session)
 
 

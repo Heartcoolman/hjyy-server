@@ -2,11 +2,10 @@
 from copy import deepcopy
 import math
 import struct
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import mounts, story_navigation, xianyu_roof
+from hjyy.services import airwalls, mounts, story_navigation, xianyu_roof
 from hjyy.services.airborne import FLIGHT_TIMEOUT
 from hjyy.services.movement import Motion, MoveError, crosses_wall
 from hjyy.services.tw_contracts import sync_event
@@ -177,10 +176,9 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         event = self.tw.get('spaces.s2085.event', trap['trigger_event'])
         gate, = event['model_removed']
         self.assertEqual(trap['position'], wall_rows[gate]['barrier_position'])
-        flow = SimpleNamespace(scene=scene, active_walls={gate}, boss_walls=set(),
-                               dynamic_airwalls=wall_rows)
         self.p.space_id = self.p.actor.entity.wire_id
-        self.world.dungeons = SimpleNamespace(instance_for_player=lambda _: SimpleNamespace(flow=flow))
+        scope = scene, self.p.space_id
+        airwalls.ledger(self.world).set_active(scope, (wall_rows[gate],))
         wire = struct.unpack('3f', struct.pack('3f', *trap['position']))
         old = (871.79, -166.26, 747.71)  # 2085 loopback approach from the left gate
         beyond = tuple(2 * b - a for a, b in zip(old, trap['position']))
@@ -190,5 +188,5 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(crosses_wall(wall_rows[gate], old, at))
         with self.assertRaisesRegex(MoveError, 'active_airwall'):
             travel.check(at, beyond, 0., 0., 2., player=self.p)
-        flow.active_walls.clear()
+        airwalls.ledger(self.world).remove(scope, (gate,))
         self.assertEqual(travel.check(at, beyond, 0., 0., 2., player=self.p), beyond)

@@ -571,6 +571,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(error)
         async with caster4.lock:
             await battle_fields.tick(world4, caster4, now + .2)
+            self.assertNotIn(540131, ally.combat.effects)
+        await battle_fields.dispatch_pending(world4, caster4, now + .2)
         self.assertIn(540132, mob4.body.effects)
         self.assertIn(540131, caster4.combat.effects)
         self.assertIn(540131, ally.combat.effects)
@@ -671,6 +673,7 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ally.state['attr']['HP'], 10)
         async with caster.lock:
             await battle_fields.tick(world, caster, now + 1.2)
+        await battle_fields.dispatch_pending(world, caster, now + 1.2)
         self.assertGreater(ally.state['attr']['HP'], 10)
         self.assertTrue(field.index >= 3)
 
@@ -698,6 +701,7 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(540004, ally.combat.effects)
         async with caster.lock:
             await battle_fields.tick(world, caster, now + .4)
+        await battle_fields.dispatch_pending(world, caster, now + .4)
         self.assertIn(540004, ally.combat.effects)
 
 

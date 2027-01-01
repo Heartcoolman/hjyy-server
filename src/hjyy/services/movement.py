@@ -162,32 +162,10 @@ def slope_step(old, new, limit):
 
 def _wall_state(player):
     """Instance events own their gates. Never union defaults back into a live flow."""
-    from . import lunjian_battle
-
     scene = player.actor.body.spaceno
-    world = player.session.app.world
     scope_key = scene, getattr(player, 'space_id', None)
-    switches = airwalls.ledger(world)
-    if not switches.is_default(scene, scope_key):
-        return switches.resolve(scene, scope_key), False
-    # Until their owners publish snapshots, read legacy switches live.
-    manager = getattr(world, 'dungeons', None)
-    inst = manager.instance_for_player(player) if manager and scope_key[1] else None
-    flow = inst.flow if inst else None
-    if flow and getattr(flow, 'scene', None) == scene and flow.dynamic_airwalls:
-        return tuple(flow.dynamic_airwalls[n] for n in flow.active_walls | flow.boss_walls
-                     if n in flow.dynamic_airwalls), False
-    walls = switches.resolve(scene, scope_key)
-    battle = lunjian_battle.battle_for(world, player) if walls else None
-    if (battle and battle.arena == scene and getattr(player, 'space_id', None)
-            and battle.space_id == world.app.codec.wire(player.space_id)):
-        if not battle.started:
-            # Pre-match gates belong to the live arena too. An exact map
-            # navigation edge must never treat these as default boundaries.
-            return walls, False
-        removed = lunjian_battle._barriers(world.tw, scene)
-        return tuple(wall for wall in walls if wall['serial_id'] not in removed), False
-    return walls, True
+    switches = airwalls.ledger(player.session.app.world)
+    return switches.resolve(scene, scope_key), switches.is_default(scene, scope_key)
 
 
 def _active_walls(player):
