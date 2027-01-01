@@ -71,6 +71,46 @@ async def enter(session, char):
             await app.world.dungeons.on_relogin(player)
 
 
+async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
+                                  notify_self=False, reset_travel=True):
+    """Commit an authoritative same-scene pose under the owner's lock.
+
+    SyncMainPlayer.on_sync_server_position and SyncRevive use different
+    deliveries. Passengers already have a driver, so no implicit owner RPC.
+    """
+    from hjyy.services import qinggong
+
+    if not player.lock.locked() or player.pending:
+        raise MoveError('awaiting_arrival')
+    actor, session = player.actor, player.session
+    travel = getattr(player, 'travel', None)
+    xyz = tuple(xyz)
+    if travel:
+        travel.limits.destination(xyz, yaw)
+    before = actor.body.position
+    if notify_self:
+        async with movement_delivery(session, reversible=True):
+            await session.reply('on_transform_updated', list(xyz), float(yaw))
+        if world.players.get(actor.guid) is not player or session.state != 'IN_GAME':
+            raise MoveError('expired_player')
+    if travel and getattr(player, 'air', None):
+        await qinggong.cancel_flight_locked(world, player, realtime=True, relocating=True, now=now)
+        player.air.on_land = True
+    actor.activity.finish(cancelled=True)
+    actor.body.position, actor.body.yaw = xyz, float(yaw)
+    actor.stop_run(now, landing=True)
+    if travel:
+        if reset_travel:
+            travel.relocate(now, source=before, anchor=xyz)
+        else:
+            travel.interrupt('cancelled')
+    if collection := getattr(player.view, 'collection', None):
+        collection.observe(actor)
+    if notify_self:
+        session.log('protocol', event='local_relocation', scene=actor.body.spaceno,
+                    position=xyz, yaw=yaw, source=source)
+
+
 async def correct(player, reason, now, *, xyz=None, force=False):
     """SyncMainPlayer.on_sync_server_position:21 ignores updates during local movement."""
     travel = player.travel
@@ -95,7 +135,7 @@ async def flush_pending_correction(player, now) -> bool:
 
 def _log_late_packet(player, kind):
     travel = player.travel
-    fields = {}
+    fields = travel.tail_diagnostic(travel.received_at) if travel.received_at is not None else {}
     if kind == 'movie_tail':
         fields.update(repeated=travel.movie_stop is None, match=travel.tail_match,
                       generation=travel.sequence)
@@ -202,6 +242,11 @@ async def move(session, msg):
                     mode = 'riding'
                 jump = p10_scene.root(player, 'jump')
                 skill = travel.skill
+                detail.update(travel.tail_diagnostic(received_at, xyz))
+                if action := travel.roll or skill:
+                    detail.update(action_start=action.origin, action_phase=action.phase(received_at),
+                                  action_used=round(action.used, 6), action_cap=round(action.distance, 6),
+                                  action_heading=action.heading, action_approach=action.approach)
                 detail.update(mode=mode, origin=char.position, generation=travel.sequence,
                               water=bool(jump.get('InWater')), deep_water=bool(jump.get('InDeepWater')),
                               phase=player.air.phase if player.air.active else (

@@ -666,9 +666,7 @@ async def tick(world, player, data):
         if len(info) > 3:
             ferry = _ferry(world, data.scene)
             if ferry and close_to(body.position, actor.body.position, ferry['boat_distance']):
-                body.position, body.yaw = actor.body.position, actor.body.yaw
-                if player.travel:
-                    player.travel.relocate(time.monotonic())
+                await follow(world, player, actor.body, source='ferry')
                 return
         elif slot == 0:
             valid = interaction.get('boat_use_ts', {}).get(actor.template, 0)
@@ -678,7 +676,7 @@ async def tick(world, player, data):
         else:
             driver = next((p for p, i in _passengers(world, wire) if i == 0), None)
             if nearby(world, player, driver, 12):
-                follow(player, driver)
+                await follow(world, player, driver.actor.body, source='boat')
                 return
     receipts = await commit(world, [(player, dict(interactcom=_EMPTY))])
     await finish(world, receipts, player)
