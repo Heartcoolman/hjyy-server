@@ -247,8 +247,8 @@ async def reward_locked(world, player):
     level = draft['base']['level']
     if not _tier(tw, level):
         return
-    rules.refresh_day(draft[ROOT], tw, now)
-    code = rules.reward_error(tw, draft[ROOT])
+    current = rules.refresh_day(draft[ROOT], tw, now)
+    code = rules.reward_error(tw, draft[ROOT]) if current else rules.ERR_FINISH_NUM_LIMIT
     if code != rules.ERR_OK:
         await _event(world, player, rules.E_REWARD, code)
         return
@@ -262,12 +262,14 @@ async def reward_locked(world, player):
         return
 
     def mutate(data):
-        rules.refresh_day(data[ROOT], tw, now)
+        if not rules.refresh_day(data[ROOT], tw, now) or rules.reward_error(tw, data[ROOT]) != rules.ERR_OK:
+            raise ValueError('Stale duel reward')
         _grant(world, data, payload, bound)
         data[ROOT]['has_reward'] = 1
         return b'lunjian_reward'
 
-    receipt = await world.change_locked(player, uuid4().hex, mutate)
+    operation = rules.reward_operation(tw, player.session.char.id, ROOT, now)
+    receipt = await world.change_locked(player, operation, mutate)
     player.session.log('protocol', event='lunjian_reward', reward_no=number)
     await _event(world, player, rules.E_REWARD, data={'reward_no': number}, receipt=receipt)
 

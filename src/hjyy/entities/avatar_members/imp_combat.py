@@ -18,9 +18,16 @@ def _participants(world, player, name, args):
     data = args[1] if len(args) > 1 else None
     if type(data) is not list or len(data) != 6 or type(data[4]) is not list:
         return (player,)
-    row = cast.row
+    return hit_participants(world, player, data[4])
+
+
+def hit_participants(world, player, targets):
+    """Both hit envelopes resolve the same avatar and escrow owners before locking."""
+    if player.combat.cast is None:
+        return (player,)
+    row = player.combat.cast.row
     owners = {player.actor.guid: player}
-    requested = {entry[-1] for entry in data[4]
+    requested = {entry[-1] for entry in targets
                  if type(entry) is list and entry and type(entry[-1]) is bytes}
     # Only avatars have character locks. Do not rebuild the full scene
     # candidate list once per monster just to discover its entity kind.

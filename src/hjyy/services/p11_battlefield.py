@@ -15,7 +15,7 @@ credit. Verdict rows are immutable; claim markers share the character commit.
 import asyncio
 from bisect import bisect_left
 from collections import Counter
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
@@ -124,6 +124,8 @@ class Member:
     capacity: int = 0
     cooldowns: dict = field(default_factory=dict)
     flying: bool = False
+    drop_due: bool = False
+    joining: object = None
     last_position: tuple = ()
     revision: int = -1
     worn: dict = field(default_factory=dict)
@@ -485,10 +487,21 @@ def on_player_offline(world, player):
     hub = getattr(world, '_p11_pvp', None)
     if not hub:
         return
-    room = battle_for(world, player)
+    room = hub.by_pid.get(player.session.char.id)
     if room:
         member = room.members[player.session.char.id]
-        member.last_position = tuple(player.actor.body.position)
+        if member.joining is player:
+            member.joining = None
+        if member.player is not player or member.left:
+            return
+        # World.leave has already removed this owner and cancelled arrival.
+        # Never take the temporary flight body or another instance's pose.
+        if (not player.pending and player.space_id == room.raw
+                and player.view.epoch == member.epoch and player.actor.body.spaceno == room.scene):
+            air = getattr(player, 'air', None)
+            ground = air.ground_pose(player) if air else player.actor.body
+            if ground is not None and ground.spaceno == room.scene:
+                member.last_position = tuple(ground.position)
         member.shown.clear()
         member.channel = None
         member.epoch = None
@@ -599,10 +612,15 @@ def _check(world, key, group, peers, now, *, queued=False):
     if key in fair.MODES:
         require(group is None or key == fair.TEAM, fair.IN_TEAM)
         require(key == fair.SINGLE or group is not None, fair.NO_TEAM)
-        fair.check_entry(tw, key, bases, now)
+        fair.check_entry(tw, key, bases, now, config=getattr(world.app, 'config', None))
     else:
+        override = fair.ignore_schedule(getattr(world.app, 'config', None))
+        # Admission also validates level, team and gameplay prerequisites. Run it
+        # inside a real table window in debug so only its clock gate is bypassed.
+        at = p11_schedule.next_open(tw, PLAY[key], now) if override else now
+        require(at is not None, fair.CLOSED)
         for base in bases:
-            reason = p11_schedule.admission(tw, {'base': base}, PLAY[key], now, party_size=len(peers))
+            reason = p11_schedule.admission(tw, {'base': base}, PLAY[key], at, party_size=len(peers))
             require(not reason, fair.LOW if reason == 'level' else fair.CLOSED)
         if key in (CHIJI, MOBA):
             gaps.match_rule(tw, key)
@@ -614,7 +632,7 @@ def _check(world, key, group, peers, now, *, queued=False):
         else:
             limit = tw.get('zhulu_time' if key == MOBA else key + '_space', 1)['team_match_max']
             require(1 <= len(peers) <= limit, fair.TEAM_SIZE)
-        require(_window(tw, key, len(peers), now), fair.CLOSED)
+        require(override or _window(tw, key, len(peers), now), fair.CLOSED)
     bands = {_band(tw, key, b['level']) for b in bases}
     require(len(bands) == 1 and None not in bands, fair.TEAM_TYPE)
     return bands.pop()
@@ -928,23 +946,72 @@ async def _sync_locked(world, room, member, *, opening=False):
     member.revision = revision
 
 
-async def _transfer_locked(world, room, member, *, reconnect=False):
-    player = member.player
+async def _transfer_locked(world, room, member, *, reconnect=None):
+    player = reconnect or member.player
     xyz, yaw = _spawn(world.tw, room, member)
     if reconnect and member.last_position:
         xyz = member.last_position
-    await _sync_locked(world, room, member, opening=True)
+    # Login already holds the character lock. Never wait for the hub here.
+    # Keep the original member offline while the projection and teleport yield.
+    staged = copy(member) if reconnect else member
+    staged.player = player
+    await _sync_locked(world, room, staged, opening=True)
+    if reconnect:
+        if not _live(world, player) or member.joining is not player:
+            return
+        if room.phase not in (LOADING, PREPARE, FIGHT):
+            # A terminal verdict or close may already be waiting for this lock.
+            member.player = player
+            return
     member.shown.clear()
     await _push(world, player, _match_event(world.tw, room.key, 3, idx=member.camp,
                                              space_no=room.scene))
     await world.visits.story_transfer(player, room.scene, xyz, yaw, 'p11-enter',
                                       space_id=world.app.codec.wire(room.raw))
+    staged.epoch = player.view.epoch
+    staged.last_position = tuple(xyz)
     if room.key == MOBA:
-        # Visits._transfer replaces the body. The old map's position would
-        # keep CommonPlay out of this owner's visibility subscription.
-        member.common = _common_actor(world, player)
-    member.epoch = player.view.epoch
-    member.last_position = tuple(xyz)
+        # The new CommonPlay subscription must follow the replacement body.
+        staged.common = _common_actor(world, player)
+    if not reconnect:
+        return
+
+    async def landed():
+        if (member.joining is not player or not _present(world, room, staged)
+                or state(world).by_pid.get(member.raw) is not room or member.left):
+            return
+        member.player, member.joining = player, None
+        member.epoch, member.common = staged.epoch, staged.common
+        member.last_position = staged.last_position
+        room.touch()
+        if room.phase == FIGHT:
+            await _resume_fight_locked(world, room, member)
+
+    if player.pending:
+        return world.visits.defer_until_landed(player, 'p11-reconnect', landed)
+    await landed()
+
+
+async def _resume_fight_locked(world, room, member):
+    notices = []
+    if room.key in (*fair.MODES, OLD, NEW):
+        # Replay only gates actually absent from this instance.
+        active = {wall['serial_id'] for wall in airwalls.ledger(world).resolve(
+            room.scene, (room.scene, room.raw))}
+        removed = [wall['serial_id'] for wall in airwalls.initial(room.scene)
+                   if wall['serial_id'] not in active]
+        if removed:
+            notices.append(_notice(room, member, 2 if room.key in fair.MODES else 7,
+                                   dict(barrier=removed)))
+    if room.key == CHIJI and member.flying:
+        limit = world.tw.get('battle_grounds_landing', 1)['max_time']
+        if member.drop_due or time.time() >= room.starts + limit:
+            point = _aircraft(world.tw, room, limit)
+            await _disembark_locked(world, member, point)
+            room.touch()
+            notices.append(_notice(room, member, 1, dict(pos=list(point), flying_pid=member.wire)))
+    await _sync_locked(world, room, member)
+    await _push(world, member.player, *notices)
 
 
 async def _open(world, selected, now):
@@ -1462,25 +1529,16 @@ def _dead(world, room, target, now, attacker=None):
     room.touch()
 
 
-def resolve_field(world, player, field, now):
-    """battle_fields._fire hook after TW cast registration and the pulse timer.
-
-    A room pulse must never fall through to the PvE healing, monster reward
-    or stored buff paths, including after death and during scene transfer.
-    """
+def field_targets(world, player, field, now=None):
+    """One filter and shared PvP cap for preflight, owner locks and damage."""
     room = battle_for(world, player)
     if not room:
-        return False
+        return None
     from . import battle_fields as fields
-
     source = room.members[player.session.char.id]
     row, cast = field.row, field.cast
-    if (cast.epoch != player.view.epoch or not _can_act(world, room, source, now)
-            or not room.starts <= field.start <= now < field.start + row['lifetime']
-            or field.start <= source.died or row.get('school') != player.actor.body.school
-            or not fields._attributed(world.tw, row, cast)):
-        return True
-
+    if now is None:
+        now = time.time()
     # Re-evaluate range and subscription for each pulse. An old observer
     # object, a player of the opposite team or a player in another instance
     # cannot receive the friendly side of a field.
@@ -1515,6 +1573,29 @@ def resolve_field(world, player, field, now):
         actors.sort(key=lambda actor: actor.entity.wire_id != cast.target)
         if type(limit) is int and limit > 0:
             del actors[limit:]
+    return friends, enemies
+
+
+def resolve_field(world, player, field, now):
+    """battle_fields._fire hook after TW cast registration and the pulse timer.
+
+    A room pulse must never fall through to the PvE healing, monster reward
+    or stored buff paths, including after death and during scene transfer.
+    """
+    room = battle_for(world, player)
+    if not room:
+        return False
+    from . import battle_fields as fields
+
+    source = room.members[player.session.char.id]
+    row, cast = field.row, field.cast
+    if (cast.epoch != player.view.epoch or not _can_act(world, room, source, now)
+            or not room.starts <= field.start <= now < field.start + row['lifetime']
+            or field.start <= source.died or row.get('school') != player.actor.body.school
+            or not fields._attributed(world.tw, row, cast)):
+        return True
+
+    friends, enemies = field_targets(world, player, field, now)
     party = tuple(row.get('target_party') or ())
     allies = [actor for actor in friends if 1 in party or 3 in party
               or actor is player.actor and 4 in party]
@@ -1722,12 +1803,30 @@ async def push_hit_locked(world, player, targets):
     victims = [a for a in targets if a is not player.actor and a.entity.kind == 'Avatar']
     for actor in (*victims, player.actor):
         peer = world.players.get(actor.guid)
-        if not peer or peer.actor is not actor or not peer.lock.locked():
+        if not peer or peer.actor is not actor:
             continue
         member = room.members.get(peer.session.char.id)
-        if member and member.player is peer and _present(world, room, member):
+        if not member or member.player is not peer or not _present(world, room, member):
+            continue
+        if peer is not player and not combat.owns(peer):
+            # Timer pulses run under the caster lock alone. Flush victims as
+            # soon as it is released, without acquiring a peer in reverse order.
+            player.combat.room_pushes[peer.actor.guid] = room, peer, member.epoch
+        elif peer.lock.locked():
             await _sync_locked(world, room, member)
             await combat.finish(world, peer)
+
+
+async def push_pending(world, player):
+    pending, player.combat.room_pushes = player.combat.room_pushes, {}
+    for room, peer, epoch in pending.values():
+        async with peer.lock:
+            if battle_for(world, peer) is not room or peer.view.epoch != epoch:
+                continue
+            member = room.members[peer.session.char.id]
+            if _present(world, room, member):
+                await _sync_locked(world, room, member)
+                await combat.finish(world, peer)
 
 
 
@@ -1971,7 +2070,7 @@ async def _disembark_locked(world, member, point):
     await apply_local_pose_locked(world, player, point, player.actor.body.yaw, time.monotonic(),
                                   source='battlefield_aircraft')
     member.last_position = point
-    member.flying = False
+    member.flying = member.drop_due = False
 
 
 async def _jump(world, room, member, reported, now):
@@ -2031,11 +2130,14 @@ async def _poison(world, room, now):
                 # disconnect can replace the body while this timer is queued.
                 player = member.player
                 async with player.lock:
+                    if not member.flying:
+                        continue  # Arrival or a manual jump already notified this owner.
                     if player is member.player and _present(world, room, member):
                         await _disembark_locked(world, member, point)
             if member.flying:
-                member.flying = False
-                member.last_position = point
+                # Arrival owns this transition. Do not spend a notification on an absent owner.
+                member.drop_due = True
+                continue
             room.touch(1, pos=list(member.last_position), flying_pid=member.wire)
     while room.last_tick + 1 <= now and room.phase == FIGHT:
         room.last_tick += 1
@@ -2207,6 +2309,8 @@ def season_end(tw, key, now, opened=0):
 def _season_record(world, data, key, finished):
     row = data['p11_pvp'][key]
     opened = getattr(getattr(world.app, 'config', None), 'server_open_ts', 0) or 0
+    if finished < row.get('last_reward_season', 0):
+        return
     if not row.get('season_end'):
         row['season_end'] = season_end(world.tw, key, finished, opened)
     row['season_games'] = row.get('season_games', 0) + 1
@@ -2834,6 +2938,17 @@ def _field_outcome(tw, data, report):
     root, field = data[key], data[OLD]
     root['attend_num'] += 1
     root['season_score'] = report['after']
+    day = day_play.game_day(tw, now).toordinal()
+    if key in (MOBA, CHIJI):
+        ledger = data['p11_pvp'][key]
+        if 'max_day' not in ledger:
+            # Older saves only have per-group day stamps.
+            ledger['max_day'] = max((v for k, v in ledger.items() if k.startswith('day')), default=0)
+        if day < ledger['max_day']:
+            return ()
+        ledger['max_day'] = day
+    elif root['reward_time'] and day < day_play.game_day(tw, root['reward_time']).toordinal():
+        return ()
     if key == MOBA:
         if now >= root['week_refresh_time']:
             root.update(week_refresh_time=lunjian.next_week(now), battlefield_reward_times_weekly=0)
@@ -2849,7 +2964,7 @@ def _field_outcome(tw, data, report):
             ledger.update(week=lunjian.next_week(now), earned=0)
         limit = tw.get('top_limit_wanfa', 7)
         no = cfg['chiji_reward']
-        if not _limited(tw, ledger, no, day_play.game_day(tw, now).toordinal()):
+        if not _limited(tw, ledger, no, day):
             root['battlefield_score'] = root['reward_No'] = 0
             return _promotion_rewards(tw, root, report)
         ident, low, high = tw.get('rewards', no)['gamescore'][0]
@@ -2862,7 +2977,7 @@ def _field_outcome(tw, data, report):
     cfg = tw.get(key, 1)
     if now >= field['week_refresh_time']:
         field.update(week_refresh_time=lunjian.next_week(now), week_score_limit=0)
-    if not root['reward_time'] or day_play.game_day(tw, root['reward_time']) < day_play.game_day(tw, now):
+    if not root['reward_time'] or day_play.game_day(tw, root['reward_time']).toordinal() < day:
         root.update(reward_time=now, reward_day_limit=0)
     if not outcome or root['reward_day_limit'] >= cfg['reward_day_limit']:
         return ()
@@ -3010,11 +3125,11 @@ async def _reserve_room(world, room):
 async def _settle(world, room):
     await _reserve_room(world, room)
     for m in room.members.values():
-        p = m.player
+        p = m.joining or m.player
         if not _live(world, p):
             continue
         async with p.lock:
-            if m.player is not p or not _live(world, p):
+            if (m.joining or m.player) is not p or not _live(world, p):
                 continue
             try:
                 await _recover_results(world, p)
@@ -3038,8 +3153,15 @@ async def recover_locked(world, player):
         if member.left or member.player is player:
             return
         if room.phase in (LOADING, PREPARE, FIGHT) and not _live(world, member.player):
-            member.player = player
-            await _transfer_locked(world, room, member, reconnect=True)
+            if _live(world, member.joining):
+                return
+            member.joining = player
+            deferred = False
+            try:
+                deferred = await _transfer_locked(world, room, member, reconnect=player)
+            finally:
+                if not deferred and member.joining is player:
+                    member.joining = None
             return
         if room.phase in (ENDED, DONE):
             member.player = player
@@ -3051,11 +3173,12 @@ async def recover_locked(world, player):
 async def _close_room(world, room):
     hub = state(world)
     for m in room.members.values():
-        p = m.player
+        p = m.joining or m.player
         if not _live(world, p) or m.raw in room.returned:
             continue
         async with p.lock:
-            if m.player is p and _live(world, p):
+            if (m.joining or m.player) is p and _live(world, p):
+                m.player, m.joining = p, None
                 try:
                     await _return_locked(world, room, m)
                 except OSError as exc:
@@ -3212,7 +3335,8 @@ async def _personal(world, player, name, args, now):
 
         # A refused claim is an ordinary response, not a failed checkpoint.
         claim(player.actor.properties.snapshot(View.STORE))
-        await _write(world, player, claim)
+        operation = lunjian.reward_operation(tw, player.session.char.id, key, now)
+        await _write(world, player, claim, operation=operation)
         await _push(world, player, _event(key, 4, result))
 
 

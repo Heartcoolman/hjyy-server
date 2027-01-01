@@ -125,21 +125,24 @@ class WorldBoss:
         self.boss_no = spawn['monsters_No'][0]
         self.day = None
 
+    def set_day(self, day):
+        self.day = day
+        hour, minute = self.row['begin_time']
+        self.begin_ts = int(datetime.combine(day, datetime.min.time(), TZ).replace(
+            hour=hour, minute=minute).timestamp())
+
     def _roll(self):
-        """Start a fresh event on each local day. Returns now."""
+        """Start a fresh event only on a later local day. Returns now."""
         now = self.clock()
         local = datetime.fromtimestamp(now, TZ)
-        if local.date() != self.day:
-            hour, minute = self.row['begin_time']
-            self.day = local.date()
-            self.begin_ts = int(local.replace(hour=hour, minute=minute, second=0,
-                                              microsecond=0).timestamp())
+        if self.day is None or local.date() > self.day:
+            self.set_day(local.date())
             self.hp = self.hp_max = base_health(self.tw, self.boss_no)
             self.boss_id = new_id()
             self.killed_at = None
             self.dealers, self.lots, self.notified = {}, {}, set()
             self.auction_ends = 0
-        elif self.killed_at is None and 0 < self.hp < self.hp_max:
+        elif local.date() == self.day and self.killed_at is None and 0 < self.hp < self.hp_max:
             # Legacy PublicBosses snapshots stored HP and credited losses but
             # no maximum. Rebase an unfinished legacy fight exactly once.
             old = int(self.tw.get('monsters', self.boss_no)['HP_MAX'])
@@ -317,12 +320,13 @@ class WorldBoss:
 
     def auction_entries(self):
         now = self._roll()
-        if now >= self.auction_ends:
+        if now >= self.auction_ends or not self.killed_at or now < self.killed_at:
             return []
         return [lot.entry() for lot in self.lots.values() if lot.left]
 
     def bid_error(self, cid, lot, price, count, money_type):
-        if self._roll() >= self.auction_ends or lot is None:
+        now = self._roll()
+        if not self.killed_at or not self.killed_at <= now < self.auction_ends or lot is None:
             return AUCTION_END
         if cid not in self.dealers:
             return NO_QUALIFIED

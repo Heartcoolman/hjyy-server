@@ -793,6 +793,10 @@ def _reduce_cooldown(player, field, targets):
 async def _fire(world, player, field, now):
     from . import p11_battlefield
     if p11_battlefield.resolve_field(world, player, field, now):
+        if field.last_targets is not None:
+            targets = [entry.actor for entry in player.view.members.values()
+                       if entry.actor.entity.wire_id in field.last_targets]
+            await p11_battlefield.push_hit_locked(world, player, targets)
         return
     from .battle_hits import strike
     row = field.row
@@ -864,6 +868,11 @@ def pulse_participants(world, player, field):
     """Select from the server field and current view, never a reported hit list."""
     row = field.pulse_row()
     phase = field if row is field.row else replace(field, row=row)
+    from . import p11_battlefield
+    groups = p11_battlefield.field_targets(world, player, phase)
+    if groups is not None:
+        return tuple(world.players[a.guid] for group in groups for a in group
+                     if a is not player.actor and a.entity.kind == 'Avatar')
     if field.duel is not None:
         foe = duel_target(world, player, phase)
         return (foe,) if foe else ()

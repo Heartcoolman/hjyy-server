@@ -290,6 +290,8 @@ def publish(data, tw, order, now, task_id=None):
         return ERR_TARGET_WRONG, {}
     current_week = day_play.week_of(day_play.game_day(tw, now))
     week = current_week[0] * 100 + current_week[1]
+    if week < state.get('publish_week', 0):
+        return ERR_STATE, {}
     repeat = state.get('publish_week_count') if state.get('publish_week') == week else 0
     if repeat is None:
         # Recover the repeat-price tier only from this week's durable

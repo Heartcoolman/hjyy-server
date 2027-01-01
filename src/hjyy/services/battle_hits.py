@@ -756,6 +756,14 @@ async def report(world, player, args, now):
         targets = _targets(world, player, cast, point, data[4], data[5])
     if isinstance(targets, str):
         return targets
+    if not context and targets and targets[0].entity.kind == 'Avatar':
+        # A monster wait above may have changed escrow membership since preflight.
+        from . import assassination, combat
+        peer = world.players.get(targets[0].guid)
+        if peer and assassination.permitted(world, player, targets[0], cast.row):
+            order = assassination.active_order(world, player) or assassination.active_order(world, peer)
+            if not order or not all(combat.owns(p) for p in (player, peer, order.issuer)):
+                return 'hunt_settlement_busy'
     cast.points.add(point['hit_point'])
     if context:
         reason = pvp.resolve_hit(world, player, targets, cast, point, now)

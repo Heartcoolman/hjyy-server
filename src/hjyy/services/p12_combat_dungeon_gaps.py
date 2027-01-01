@@ -916,6 +916,13 @@ class Fields:
                 return 'pulse_not_due' if zone.index < len(zone.timers) else 'no_pulse'
             row = zone.pulse_row()
             phase = zone if row is zone.row else replace(zone, row=row)
+            from . import p11_battlefield
+            groups = p11_battlefield.field_targets(self.world, player, phase, now)
+            def opponents():
+                if groups is not None:
+                    return groups[1]
+                return battle_fields._field_mobs(self.world, player, phase)
+
             if hit:
                 if data[1] != row['no']:
                     return 'wrong_field_phase'
@@ -923,16 +930,16 @@ class Fields:
                 if not all(targets):
                     return 'invalid_hit_target'
                 mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
-                if mobs and row.get('damage_calc_type') in (1, 2, 3):
-                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, phase)}
-                    if not chosen.issuperset(mobs):
+                if row.get('damage_calc_type') in (1, 2, 3) and (mobs or groups is not None):
+                    chosen = {actor.entity.wire_id for actor in opponents()}
+                    if not chosen.issuperset(ids if groups is not None else mobs):
                         return 'target_not_selected'
             else:
                 if ids and not battle_fields.raw_candidates(self.world, player, phase).issuperset(ids):
                     return 'candidate_outside_area'
                 if (0 in (row.get('target_party') or ())
                         and (battle_fields.duel_target(self.world, player, phase)
-                             or battle_fields._field_mobs(self.world, player, phase))):
+                             or opponents())):
                     return 'nonempty_pulse'
             await battle_fields.fire_due(self.world, player, zone, now)
             index = matching_receipt()
@@ -1822,10 +1829,9 @@ def _participants(world, player, name, args):
                     owners[peer.actor.guid] = peer
     elif name == 'combat_avatar_hit':
         data, = args
-        if type(data) is list and len(data) == 7 and (targets := _targets(data[5])):
-            for key in targets:
-                if (peer := world.teams.active(key)) and peer.actor.guid in player.view.members:
-                    owners[peer.actor.guid] = peer
+        if type(data) is list and len(data) == 7 and _targets(data[5]):
+            from hjyy.entities.avatar_members.imp_combat import hit_participants
+            return hit_participants(world, player, data[5])
     return tuple(owners.values())
 
 

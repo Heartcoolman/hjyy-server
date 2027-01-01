@@ -547,8 +547,24 @@ async def deliver(world, player, plan):
 
 
 async def drain(world):
-    """Wait for pending participant rewards (shutdown and tests)."""
+    """Retry frozen failed writes before closing SQLite, reporting only unresolved errors."""
+    stopping = getattr(getattr(world, 'app', None), '_stopping', None)
+    shutdown = stopping is not None and stopping.is_set()
+    failed = {key for key, ticket in world.kill_writes.items()
+              if ticket.task.done() and (ticket.task.cancelled() or ticket.task.exception() is not None)}
     errors = await flush_checkpoints(world)
+    # A normal mid-game flush exposes fresh failures to the caller. Shutdown
+    # must also repair writes which failed while the initial flush was running.
+    for _ in range(2):
+        if not errors:
+            break
+        retries = [ticket for key, ticket in world.kill_writes.items()
+                   if (shutdown or key in failed) and getattr(ticket, 'retry', None) is not None]
+        if not retries:
+            break
+        for ticket in retries:
+            ticket.resume()
+        errors = await flush_checkpoints(world)
     while world.reward_tasks:
         results = await asyncio.gather(*list(world.reward_tasks), return_exceptions=True)
         errors.extend(exc for exc in results if isinstance(exc, BaseException))

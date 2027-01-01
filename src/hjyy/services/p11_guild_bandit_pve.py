@@ -24,6 +24,7 @@
   the kill transaction. Never recreate an auction lot after a committed bid.
 """
 import asyncio
+from contextvars import Context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 import json
@@ -515,8 +516,23 @@ class Jinling(dungeon_flow.EventEngine):
     dirty: bool = False
     hp_checkpoint: float | None = None
     shown: dict = field(default_factory=dict)
-    io: asyncio.Lock = field(default_factory=asyncio.Lock)
     writer: asyncio.Lock = field(default_factory=asyncio.Lock)
+    checkpoint: asyncio.Task | None = None
+
+    def checkpoint_soon(self, world, run):
+        # Freeze first-team ownership and random releases promptly. No inherited
+        # participant locks or timing accumulator in this independent writer.
+        self.dirty = True
+        if self.checkpoint and not self.checkpoint.done():
+            return
+
+        def completed(task):
+            if not task.cancelled() and (error := task.exception()) is not None:
+                world.app.gaps.error(error)
+
+        self.checkpoint = asyncio.create_task(self.persist(world, run), context=Context(),
+                                              name='jinling-checkpoint', eager_start=True)
+        self.checkpoint.add_done_callback(completed, context=Context())
 
     def _release(self, world, run, serial, health=None):
         point = _jinling_rows(world.tw, 'monster')[serial]
@@ -759,25 +775,22 @@ class Jinling(dungeon_flow.EventEngine):
         return run
 
     async def persist(self, world, run):
-        """Honour newer mutations while the SQLite worker is saving a prior state."""
-        async with self.io:
-            async with self.writer:
-                pass  # A periodic snapshot may still be in flight.
-            await self.flush_locked(world, run)
-
-    async def flush_locked(self, world, run):
-        while self.dirty or self.hp_checkpoint is not None:
-            self.dirty = False
-            self.hp_checkpoint = None
-            done = len(run.departed) == len(run.homes)
-            record = None if done else self.pack(run)
-            try:
-                async with self.writer:
+        """Serialize snapshots only. Damage can mark the next snapshot during SQLite I/O."""
+        async with self.writer:
+            while self.dirty or self.hp_checkpoint is not None:
+                done = len(run.departed) == len(run.homes)
+                record = None if done else self.pack(run)
+                self.dirty = False
+                self.hp_checkpoint = None
+                try:
                     with combat.measure_phase('commit_ms'):
                         await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
-            except BaseException:
-                self.dirty = True
-                raise
+                except BaseException:
+                    self.dirty = True
+                    raise
+                if not self.dirty:
+                    # Ordinary HP deltas keep their own periodic deadline.
+                    break
 
 
 def _save_jinling(db, sid, record):
@@ -848,12 +861,6 @@ def limit_health(world, player, actor, health):
 
 
 async def _jinling_hit(manager, run, player, actor, amount):
-    state = run.jinling
-    async with state.io:
-        await _commit_jinling_hit(manager, run, player, actor, amount)
-
-
-async def _commit_jinling_hit(manager, run, player, actor, amount):
     state, world, serial = run.jinling, manager.world, actor.placement
     if (run.phase != dmj.START or run.monsters.get(actor.guid) is not actor or not state.ready
             or serial not in state.alive or state.hidden(actor) or player.pending
@@ -872,9 +879,6 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
         if state.hp_checkpoint is None:
             state.hp_checkpoint = manager.clock() + getattr(world.app.config, 'save_interval', 0)
         return
-    # First-hit team ownership, phase transitions and kills must survive restart.
-    before = state.pack(run)
-    was_dirty, pending = state.dirty, state.hp_checkpoint
     if first_hit:
         state.first[serial] = _lookup_first(world, player, run)
     if hp > 0:
@@ -886,50 +890,21 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
             actor.body.target = b''
             actor.body.hate.clear()
             actor.body.publish(actor)
-        state.dirty = True
+        state.checkpoint_soon(world, run)
     elif actor.body.died is not None:
         state.death(manager, run, actor)
-    # On engines that set body.died after this hook, notify_monster_dead and
-    # the next manager tick persist the death, never a speculative zero-HP kill.
-    try:
-        await state.flush_locked(world, run)
-    except Exception:
-        # Roll back phase, random releases and first-hit ownership together.
-        # New actor identities invalidate any in-flight packets of the failed wave.
-        saved = Jinling.unpack(world, before)
-        saved.jinling.io, saved.jinling.writer = state.io, state.writer
-        saved.jinling.dirty = was_dirty
-        saved.jinling.hp_checkpoint = pending
-        state.__dict__.update(vars(saved.jinling))
-        run.monsters = saved.monsters
-        actor.body.attrs['HP'] = previous
-        actor.body.died = None
-        actor.body.publish(actor)
-        raise
+        await state.persist(world, run)
 
 
 async def step_jinling(manager, run, players, now):
     state = run.jinling
-    record = None
-    async with state.io:
-        if run.phase == dmj.START:
-            state.advance(manager, run, now)
-            if (run.phase == dmj.START and players and len(players) == len(run.homes) - len(run.departed)
-                    and all(p.combat.dead for p in players)):
-                run.phase, state.dirty = dmj.FAIL, True
-        if state.dirty:
-            await state.flush_locked(manager.world, run)
-        elif state.hp_checkpoint is not None and now >= state.hp_checkpoint:
-            record = state.pack(run)
-            state.hp_checkpoint = None
-    if record is not None:
-        # Serialize writes, not strikes. A hit while saving arms a new deadline.
-        try:
-            async with state.writer:
-                await manager.world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
-        except BaseException:
-            state.hp_checkpoint = 0
-            raise
+    if run.phase == dmj.START:
+        state.advance(manager, run, now)
+        if (run.phase == dmj.START and players and len(players) == len(run.homes) - len(run.departed)
+                and all(p.combat.dead for p in players)):
+            run.phase, state.dirty = dmj.FAIL, True
+    if state.dirty or state.hp_checkpoint is not None and now >= state.hp_checkpoint:
+        await state.persist(manager.world, run)
     for player in players:
         await state.display(manager, run, player)
     if run.phase != dmj.START:
@@ -1006,13 +981,17 @@ class ScheduledBandits(bandit.BanditBoss):
 
     def refresh(self):
         now = self.clock()
+        # round_id is the TW window's start timestamp. Keep the active or
+        # finished round even when a restart lands before its opening.
+        if self.round_id and now < int(self.round_id):
+            return self.stage
         window = _window(self.tw, 62, now)
         if not window:
             self.stage, self.bosses = bandit.JUNIOR_READY, {}
             return self.stage
         start, end = window
         key = str(start)
-        if self.round_id != key:
+        if not self.round_id or start > int(self.round_id):
             self.round_id, self.bosses = key, {}
             self.stage = bandit.JUNIOR_ALREADY
             cfg = self._config()
@@ -1124,7 +1103,9 @@ class PublicBosses:
     def _restore(self, record):
         b, w = self.bandits, self.manager
         w._roll()
-        if record.get('day') == w.day.isoformat():
+        if record.get('day', '') >= w.day.isoformat():
+            # The saved event can be ahead of the wall clock on restart.
+            w.set_day(datetime.fromisoformat(record['day']).date())
             w.boss_id = bytes.fromhex(record['boss_id'])
             w.hp, w.killed_at = record['hp'], record['killed']
             w.dealers = _read_dealers(record['dealers'], boss.Dealer)
@@ -1162,7 +1143,10 @@ class PublicBosses:
                 world.tw.get('scene_info', scene)['orientation'], slot.hp_max, slot.hp)
         for key in set(self.actors) - desired.keys():
             self._detach(key)
-        self.first = {k: v for k, v in self.first.items() if k in desired}
+        # A rollback can temporarily hide an unfinished fight. Its first-hit
+        # ownership belongs to the saved day, not to the visibility interval.
+        self.first = {k: v for k, v in self.first.items()
+                      if k in desired or w.hp and k == f'world:{w.day}'}
         for key, (scene, serial, no, xyz, yaw, maximum, hp) in desired.items():
             if key in self.actors:
                 continue
@@ -1389,7 +1373,9 @@ def can_hit(world, player, actor):
     if dmj.owner(player, 'base')['level'] < world.tw.get('play_index', play)['open_level']:
         return False
     if play == 62:
-        return public.clock() < public.bandits.ends_at and _window(world.tw, play, public.clock()) is not None
+        now = public.clock()
+        window = _window(world.tw, play, now)
+        return bool(window and str(window[0]) == public.bandits.round_id and now < public.bandits.ends_at)
     return public.manager.state() == boss.DURING
 
 
