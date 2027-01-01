@@ -15,7 +15,7 @@ from hjyy.protocol import rpc_index, rpc_router
 from hjyy.services.tw_contracts import EXPORT
 from scripts.build_rpc_catalog import _indices
 
-LAB = ROOT / 'runtime/HJYY-Dev'
+LAB = ROOT / 'runtime' / 'HJYY-Dev'
 
 
 def summarize(catalog, samples, expected, *, wrapped=()):

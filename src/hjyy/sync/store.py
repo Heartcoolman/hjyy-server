@@ -94,6 +94,12 @@ class Receipt:
     result: bytes
 
 
+def configure_connection(db):
+    """Both SQLite connections enforce the same references and lock deadline."""
+    db.execute('PRAGMA foreign_keys = ON')
+    db.execute('PRAGMA busy_timeout = 5000')
+
+
 class Checkpoints:
     """Run on the owning SQLite thread, with a dedicated transaction connection."""
     def __init__(self, path: Path):
@@ -102,6 +108,7 @@ class Checkpoints:
     def __enter__(self):
         self.db = sqlite3.connect(self.path, isolation_level=None)
         try:
+            configure_connection(self.db)
             self.db.executescript('''
                 CREATE TABLE IF NOT EXISTS sync_state (
                     entity BLOB PRIMARY KEY NOT NULL, schema_version INTEGER NOT NULL,

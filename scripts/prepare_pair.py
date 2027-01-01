@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 
-LAB = Path(__file__).resolve().parents[1] / 'runtime/HJYY-Dev'
+LAB = Path(__file__).resolve().parents[1] / 'runtime' / 'HJYY-Dev'
 SOURCE = 'HJYY-Dev'
 NAMES = ('HJYY-A', 'HJYY-B')
 RPC_NAMES = ('HJYY-RpcA', 'HJYY-RpcB')

@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2027-01-01T09:39:31+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 2,
+  "total_bytes": 38983,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "bath_water_8",
+      "file": "tables/bath_water_8.json",
+      "source": "pyc_static:tagged",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 38983,
+      "sha256": "dbc139f8d4ad44cc3090b074d09a92a3fc9887e698e4edf2adeeef36a3907f77"
+    }
+  ],
+  "failures": []
+}

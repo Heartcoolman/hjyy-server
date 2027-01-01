@@ -9,183 +9,153 @@ MiscService:72/95/132 and :150/162 -> RedisHttpHelper:44,94,294 deliver
 one PID-keyed dictionary. PlayerInfoCacheService:65–72,94 consumes the same
 callback as NetRpcHelperProxy:19–40 -> imp_rpc_helper:72. Match the installed
 imp_chat wire forms; chat_social._profiles always limits fields to the public
-projection. Do not redirect :311 (UwsgiHttpHelper adds an e_c envelope).
-IdManager:46 validates PIDs. hefu_map_consts:12,20 resolves merged hosts.
+projection. MiscService:311 uses another envelope (e_c), so a profile
+dictionary cannot be substituted. IdManager:46 validates PIDs and
+hefu_map_consts:12,20 resolves merged hosts.
 
-9C: delivery_stall_main:129,154 and delivery_shop_main:341,362 import the common
-UwsgiHelper directly (tavern_consts.FOOD_STALL). On a cache hit both call
-their own callback with ERR_OK and {}. Use that path locally: the shop RPC
-already carries the seller's public base and prices. No ratings are generated.
-
-common/util/uwsgi_helper.py:54 sets path = '/' + service. In the client subclass
-util/uwsgi_http_helper.py:69,188 an unavailable, non-forced request returns
-before queueing or calling RequestData.callback (:37–42). Reuse that branch for
-these offline reads only. No invented result, completion, or reward:
-- cloak_badge_service.py:39,208,216 and cloak_message_service.py:201. In
-  cloakroom_main.py:226–235 len(result) crashes on None and even [] changes
-  the reward label. The separate room RPC stays closed (imp_local_queries).
-- community_service.py:77,598 and task_editor_community_service.py:881–884.
-- jianghu_push_service.py:104–117,141–150 retries an empty response up to
-  three times. Its by-id lookup (:152) is a separate operation.
-
-Other R6 paths stay unchanged: storage_service.py:28,37 (manual saves, find_one),
-community_service.py:458 (filter_by_range), email_service.py:87,101 (favorites
-bypass check_enable_uwsgi), misc_service.py:311 (get_players_info_by_pids).
-No local data/callback contract for these, nor for the common helper used by
-cloakroom_service.py:399. Recheck open/close, reward text, red dots, login and
-relogin on the isolated client. This is not a replacement for network isolation.
+delivery_stall_main:129,154 and delivery_shop_main:341,362 use the same
+ERR_OK, {} cache hit. The shop RPC already carries public base and prices.
+For unknown UwsgiHelper calls, follow uwsgi_http_helper.py:69,188 (stop
+before RequestData.callback). Even an empty reply can change reward labels
+(cloakroom_main.py:226–235) or trigger retries (jianghu_push_service:104).
+Keep a bounded count by adapter, never a URL, payload or player identifier.
 """
+from hjyy.storage.friends import PROFILE_LIMIT
 
-# Offline queries. The rank switches use the native RPC branch. Only registered
-# player lookups with the matching keyword signature can replace HTTP.
-_PROFILE_KEYS = {
+# These are wire signatures, not a second route registry. The current avatar
+# snapshot must supply a compatible handler before a login can advertise it.
+PROFILE_KEYS = {
     'query_player_info': ('pid', 'hostnum', 'callback_id'),
     'query_players_info': ('pids', 'hostnum', 'callback_id'),
     'query_players_fields_info': ('pids', 'hostnum', 'callback_id', 'fields'),
 }
 
-_SILENT_READS = (
-    ('/cloakroom/', 'cloakroom_get_tasks'),
-    ('/cloakroom/', 'get_cloakroom'),
-    ('/cloakroom/', 'get_unread_count'),
-    ('/community/', 'get_red_point'),
-    ('/tui_song/', 'get_tui_song_data_by_cs0hostnum'),
-)
-_EMPTY_CACHE_READS = (('/food_stall/', 'get_stall_info'),)
+# MiscService:92,109,147. A paired route selects its second
+# handler when fields are requested. No handler means stop before networking.
+_BATCH = ('query_players_info', 'query_players_fields_info')
+# source -> (positional names, local handlers, callback shape, on rejection)
+OFFLINE_QUERIES = {
+    'query_player_info': ('pid callback hostnum system fields', ('query_player_info',), 'profiles', 'empty'),
+    'query_players_info': ('pids callback hostnum force_use_old system fields',
+                           ('query_players_info',), 'profiles', 'empty'),
+    'query_players_fields_info': ('pids fields callback hostnum system',
+                                  ('query_players_fields_info',), 'profiles', 'empty'),
+    'http_query_players_info': ('pids callback fields hostnum use_td system', _BATCH, 'profiles', 'empty'),
+    'query_players_info_hostnum_pid': ('hostnum2pids fields callback use_td system',
+                                       _BATCH, 'profiles', 'empty'),
+    'get_players_info_by_pids': ('', (), 'e_c', 'stop'),
+}
+# Both HTTP helper classes are terminal by default. This is the only verified
+# local cache convention, specific to the common helper, not its HTTP subclass.
+_HTTP_QUERIES = {
+    'UwsgiHelper': ('path data callback', (('/food_stall/', 'get_stall_info'),), 'cache', 'stop'),
+    'UwsgiHttpHelper': ('path data callback force need_dump gzip', (), 'unknown', 'stop'),
+}
 
 _RANK_SWITCHES = """\
 from config import client as _hjyy_cfg
 _hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
 _hjyy_cfg.ENABLE_RANK_UWSGI = False
-"""
-
-_CACHE_ADAPTER = """\
-def _hjyy_stall_reads(post, reads):
-    def local_post(self, path, data, callback):
-        if (self.path, path) in reads:
-            if callback is not None:
-                callback(0, {})
-            return None
-        return post(self, path, data, callback)
-    return local_post
-
-try:
-    from hexm.common.util.uwsgi_helper import UwsgiHelper as _hjyy_common
-except ImportError:
-    pass
-else:
-    if not getattr(_hjyy_common, '_hjyy_stall_v3', False):
-        setattr(_hjyy_common, 'post_to_uwsgi', _hjyy_stall_reads(
-            _hjyy_common.post_to_uwsgi, _hjyy_cached_reads))
-        setattr(_hjyy_common, '_hjyy_stall_v3', True)
+if not hasattr(_hjyy_cfg, '_hjyy_offline_gaps'):
+    _hjyy_cfg._hjyy_offline_gaps = {}
 """
 
 _PROFILE_ADAPTER = """\
-def _hjyy_profiles(misc, routes):
+def _hjyy_profiles(misc, queries, routes, limit, gaps):
     service = misc.MiscService
-    if getattr(service, '_hjyy_profiles_v5', False):
+    if getattr(service, '_hjyy_profiles_v7', None) == routes:
         return
 
-    def send(self, route, values, callback, hostnum, fields=None):
-        if route not in routes or not callable(callback):
-            return False
-        if hostnum is not None and (type(hostnum) is not int or hostnum < 0):
-            return False
-        if route == 'query_player_info':
-            if values is None or not misc.IdManager.is_valid_id(values):
-                return False
-            args = dict(pid=values)
-        else:
-            if not isinstance(values, (list, tuple, set, frozenset)) or not values:
-                return False
-            if not all(pid is not None and misc.IdManager.is_valid_id(pid) for pid in values):
-                return False
-            args = dict(pids=list(values))
-            if route == 'query_players_fields_info':
-                args['fields'] = fields
-        host = misc.hefu_map_consts.hefu_dest(0 if hostnum is None else hostnum)
-        self.get_net_helper().call_server(route, callback=callback, hostnum=host, **args)
-        return True
+    def adapter(source, spec):
+        params, handlers, shape, failure = spec
+        names = params.split()
 
-    def query_player_info(self, pid, callback, hostnum=0, system='', fields=None):
-        if not send(self, 'query_player_info', pid, callback, hostnum):
-            return original['query_player_info'](self, pid, callback, hostnum, system, fields)
+        def local(self, *args, **kwargs):
+            values = dict(zip(names, args))
+            duplicate = any(k in values or k not in names for k in kwargs)
+            values.update(kwargs)
+            callback = values.get('callback')
+            pending = [callback]
 
-    def query_players_info(self, pids, callback, hostnum=0, force_use_old=False, system='', fields=None):
-        if not send(self, 'query_players_info', pids, callback, hostnum):
-            return original['query_players_info'](self, pids, callback, hostnum, force_use_old, system, fields)
+            def complete(data):
+                # Consume before invoking user code. A failed send may already
+                # have registered this callback with NetRpcHelperProxy.
+                if pending:
+                    return pending.pop()(data)
 
-    def query_players_fields_info(self, pids, fields, callback, hostnum=0, system=''):
-        if not send(self, 'query_players_fields_info', pids, callback, hostnum, fields):
-            return original['query_players_fields_info'](self, pids, fields, callback, hostnum, system)
+            def reject():
+                gaps[source] = gaps.get(source, 0) + 1
+                if shape == 'profiles' and failure == 'empty' and callable(callback):
+                    complete({})
 
-    def http_query_players_info(self, pids, callback, fields=None, hostnum=0, use_td=False, system=''):
-        route = 'query_players_fields_info' if fields else 'query_players_info'
-        if use_td or hostnum is None or not send(self, route, pids, callback, hostnum, fields):
-            return original['http_query_players_info'](self, pids, callback, fields, hostnum, use_td, system)
+            if (not handlers or duplicate or len(args) > len(names)
+                    or not callable(callback) or values.get('use_td')):
+                return reject()
+            fields = values.get('fields')
+            route = handlers[-1] if fields else handlers[0]
+            if route not in routes or (fields is not None and not isinstance(fields, (list, tuple))):
+                return reject()
+            host = values.get('hostnum', 0)
+            if names[0] == 'hostnum2pids':
+                groups = values.get('hostnum2pids')
+                if not isinstance(groups, dict) or len(groups) != 1:
+                    return reject()
+                host, pids = next(iter(groups.items()))
+            else:
+                pids = [values.get('pid')] if names[0] == 'pid' else values.get('pids')
+            if host is None and 'use_td' not in names:
+                host = 0
+            if (type(host) is not int or host < 0
+                    or not isinstance(pids, (list, tuple, set, frozenset))
+                    or not 0 < len(pids) <= limit):
+                return reject()
+            try:
+                valid = all(pid is not None and misc.IdManager.is_valid_id(pid) for pid in pids)
+                if valid:
+                    host = misc.hefu_map_consts.hefu_dest(host)
+            except (TypeError, ValueError, LookupError, AttributeError, OverflowError, RuntimeError):
+                valid = False
+            if not valid:
+                return reject()
+            key = routes[route][0]
+            request = {key: pids[0] if key == 'pid' else list(pids)}
+            if 'fields' in routes[route]:
+                if fields is None:
+                    return reject()
+                request['fields'] = fields
+            try:
+                self.get_net_helper().call_server(route, callback=complete, hostnum=host, **request)
+            except Exception:
+                if not pending:
+                    raise  # A synchronous callback ran and may itself have failed.
+                return reject()
+        return local
 
-    def query_players_info_hostnum_pid(self, hostnum2pids, fields=None, callback=None, use_td=False, system=''):
-        if not use_td and isinstance(hostnum2pids, dict) and len(hostnum2pids) == 1:
-            host, pids = next(iter(hostnum2pids.items()))
-            route = 'query_players_fields_info' if fields else 'query_players_info'
-            if send(self, route, pids, callback, host, fields):
-                return
-        return original['query_players_info_hostnum_pid'](self, hostnum2pids, fields, callback, use_td, system)
-
-    legacy = {
-        'query_player_info': ('_hjyy_player_lookup_v4', '_hjyy_team_lookup_v3'),
-        'query_players_info': ('_hjyy_guild_lookup_v4',),
-        'query_players_info_hostnum_pid': ('_hjyy_member_lookup_v4',),
-    }
-
-    def native(name):
-        method = getattr(service, name)
-        # v3 and v4 captured the previous method as 'original'. Unwrap
-        # only our marked adapters so the fallback cannot dispatch twice
-        # or revive an RPC no longer installed on this server.
-        for marker in legacy.get(name, ()):
-            if not getattr(service, marker, False):
-                continue
-            fn = getattr(method, '__func__', method)
-            code = getattr(fn, '__code__', None)
-            cells = getattr(fn, '__closure__', None)
-            if not cells or not code or code.co_name != name or 'original' not in code.co_freevars:
-                break
-            method = cells[code.co_freevars.index('original')].cell_contents
-        return method
-
-    original = {}
-    for method in (query_player_info, query_players_info, query_players_fields_info,
-                   query_players_info_hostnum_pid, http_query_players_info):
-        name = method.__name__
-        if not hasattr(service, name):
-            continue
-        # Only install the direct HTTP adapter with all three RPCs. Otherwise
-        # an unavailable native query could fall through into a different RPC.
-        if name == 'http_query_players_info' and len(routes) != 3:
-            continue
-        original[name] = native(name)
-        setattr(service, name, method)
-        for marker in legacy.get(name, ()):
-            if not getattr(service, marker, False):
-                setattr(service, marker, True)
-    setattr(service, '_hjyy_profiles_v5', True)
+    # Replace earlier adapters outright. No captured original can re-enter HTTP.
+    for source, spec in queries.items():
+        if hasattr(service, source):
+            setattr(service, source, adapter(source, spec))
+    for marker in ('_hjyy_player_lookup_v4', '_hjyy_team_lookup_v3', '_hjyy_guild_lookup_v4',
+                   '_hjyy_member_lookup_v4', '_hjyy_profiles_v5'):
+        setattr(service, marker, True)
+    setattr(service, '_hjyy_profiles_v7', routes)
 
 try:
     from hexm.client.service.misc import misc_service as _hjyy_misc
 except ImportError:
     pass
 else:
-    _hjyy_profiles(_hjyy_misc, _hjyy_routes)
+    _hjyy_profiles(_hjyy_misc, _hjyy_queries, _hjyy_routes, _hjyy_limit, _hjyy_cfg._hjyy_offline_gaps)
 """
 
 
 def _offline_queries(routes):
     return (
-        f'_hjyy_routes = {tuple(routes)!r}\n'
-        f'_hjyy_silent_reads = {_SILENT_READS!r}\n'
-        f'_hjyy_cached_reads = {_EMPTY_CACHE_READS!r}\n'
-        + _RANK_SWITCHES + _CACHE_ADAPTER + _PROFILE_ADAPTER
+        f'_hjyy_routes = {dict(routes)!r}\n'
+        f'_hjyy_limit = {PROFILE_LIMIT}\n'
+        f'_hjyy_queries = {OFFLINE_QUERIES!r}\n'
+        f'_hjyy_http_queries = {_HTTP_QUERIES!r}\n'
+        + _RANK_SWITCHES + _PROFILE_ADAPTER
     )
 
 
@@ -254,42 +224,60 @@ else:
 
 _NATIVE_UI = (_WARDROBE_INIT, _TEAM_MENU, _GUIDER_LISTENER)
 
-# Both layers use UwsgiHttpHelper. Install one adapter, retaining independent
-# v2 read and v3 write markers when either half was already installed.
+# Separate markers matter when UwsgiHttpHelper inherits UwsgiHelper.
 _HTTP_INSTALL = """\
-def _hjyy_http_adapter(post, reads, guard):
-    def local_post(self, path, data=None, callback=None, force=False, need_dump=True, gzip=False):
-        if guard and guard(self.path, path, data, callback, force):
-            return None
-        if not force and (self.path, path) in reads:
-            return None
-        return post(self, path, data, callback, force, need_dump, gzip)
-    return local_post
+def _hjyy_install_http(cls, source, spec, gaps, guard=None):
+    marker = '_hjyy_offline_v7_' + source
+    if getattr(cls, marker, False):
+        return
+    params, reads, shape, failure = spec
+
+    def local_post(self, *args, **kwargs):
+        names = params.split()
+        values = dict(zip(names, args))
+        valid = len(args) <= len(names) and not any(k in values or k not in names for k in kwargs)
+        values.update(kwargs)
+        service, path = getattr(self, 'path', None), values.get('path')
+        data, callback = values.get('data'), values.get('callback')
+        if guard and guard(service, path, data, callback, values.get('force')):
+            return
+        if (valid and shape == 'cache' and (service, path) in reads
+                and isinstance(data, dict) and callable(callback)):
+            callback(0, {})
+        elif failure == 'stop':
+            gaps[source] = gaps.get(source, 0) + 1
+
+    setattr(cls, 'post_to_uwsgi', local_post)
+    setattr(cls, marker, True)
+
+try:
+    from hexm.common.util.uwsgi_helper import UwsgiHelper as _hjyy_common
+except ImportError:
+    pass
+else:
+    _hjyy_install_http(_hjyy_common, 'UwsgiHelper', _hjyy_http_queries['UwsgiHelper'],
+                       _hjyy_cfg._hjyy_offline_gaps)
 
 try:
     from hexm.client.util.uwsgi_http_helper import UwsgiHttpHelper as _hjyy_http
 except ImportError:
     pass
 else:
-    _hjyy_add_reads = not getattr(_hjyy_http, '_hjyy_offline_v2', False)
-    _hjyy_add_cloth = not getattr(_hjyy_http, '_hjyy_cloth_v3', False)
-    if _hjyy_add_reads or _hjyy_add_cloth:
-        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_http_adapter(
-            _hjyy_http.post_to_uwsgi, _hjyy_silent_reads if _hjyy_add_reads else (),
-            _hjyy_initial_wardrobe_write if _hjyy_add_cloth else None))
-    if _hjyy_add_reads:
+    _hjyy_install_http(_hjyy_http, 'UwsgiHttpHelper', _hjyy_http_queries['UwsgiHttpHelper'],
+                       _hjyy_cfg._hjyy_offline_gaps, _hjyy_initial_wardrobe_write)
+    if not getattr(_hjyy_http, '_hjyy_offline_v2', False):
         setattr(_hjyy_http, '_hjyy_offline_v2', True)
-    if _hjyy_add_cloth:
+    if not getattr(_hjyy_http, '_hjyy_cloth_v3', False):
         setattr(_hjyy_http, '_hjyy_cloth_v3', True)
 """
 
 
 def _item(routes):
     content = ''.join((_offline_queries(routes), *_NATIVE_UI, _HTTP_INSTALL))
-    return dict(version=5, content=content)
+    return dict(version=7, content=content)
 
 
-RANK_HOTFIX = _item(_PROFILE_KEYS)
+RANK_HOTFIX = _item(PROFILE_KEYS)
 
 
 def entries(config, routes=None):
@@ -298,6 +286,7 @@ def entries(config, routes=None):
         return []
     if routes is None:
         from hjyy.entities.avatar_members.imp_chat import ROUTES as routes
-    return [_item(name for name, keys in _PROFILE_KEYS.items()
-                  if name in routes and routes[name].requires == 'catalog'
-                  and (0, keys) in routes[name].wire_signatures)]
+    installed = {name: keys for name, keys in PROFILE_KEYS.items()
+                 if name in routes and routes[name].requires == 'catalog'
+                 and (0, keys) in routes[name].wire_signatures}
+    return [_item(installed)]

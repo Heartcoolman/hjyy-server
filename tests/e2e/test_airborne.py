@@ -51,7 +51,9 @@ class JumpPersistence(OfflineTest):
 
     async def jump(self, client, player, rise=1.25):
         async with player.lock:
-            self.assertTrue(player.air.begin(player, time.monotonic()))
+            now = time.monotonic()
+            self.assertTrue(player.air.begin(player, now))
+            player.air.contact(player, False, now)
         x, y, z = player.actor.body.position
         await self.move(client, (x, y + rise, z), yaw=-0.75)
         self.assertAlmostEqual(player.actor.body.position[1], y + rise, places=4)
@@ -176,7 +178,8 @@ class JumpPersistence(OfflineTest):
                 if not first_end:
                     await self.move(a, target)
                 async with player.lock:
-                    self.assertFalse(player.air.land(player, time.monotonic()))
+                    player.air.contact(player, True, time.monotonic())
+                    self.assertFalse(player.air.land(player, time.monotonic(), land_cue=True))
                 if first_end:
                     await self.move(a, target)
                 absent = pb.PositionInfo(pos=pb.Position(x=target[0], z=target[2]))
@@ -210,7 +213,8 @@ class JumpPersistence(OfflineTest):
             guest = player.actor.body
             await self.jump(a, player)
             async with player.lock:
-                self.assertFalse(player.air.land(player, time.monotonic()))
+                player.air.contact(player, True, time.monotonic())
+                self.assertFalse(player.air.land(player, time.monotonic(), land_cue=True))
             target = (601.5, -140.25, 529.75)
             for _ in range(2):
                 await self.move(a, target)

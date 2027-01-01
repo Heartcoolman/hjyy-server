@@ -4,6 +4,7 @@ Every rule reads tw.rows directly (tasks, debate, debate_idx, scene_info,
 spaces.s*.npc, spaces.s*.trap, npc_navigate). No synthetic coordinates or IDs.
 """
 from collections import deque
+from dataclasses import dataclass
 from functools import cache
 import math
 
@@ -225,12 +226,19 @@ def _build_main_graph(tw):
     for n, pres in pre_map.items():
         for p in pres:
             children[p].add(n)
-            # Keep old saves reachable through pre_task, but prefer the
-            # explicit intermediate step on resume (42377 -> 42466 -> 42378).
-            if len(post_map[p]) == 1 and n not in post_map[p]:
-                via, = post_map[p]
-                if post_map[via] == {n} and pre_map[via] == {p}:
-                    insertions[via] = n
+            # pre_task can predate an entire inserted sequence. Keep that
+            # edge for validating old history, but never skip or replay the
+            # reciprocal post_task path (2754 -> 2818 -> 2819 -> 2755).
+            previous, path = p, set()
+            while len(post_map[previous]) == 1:
+                via, = post_map[previous]
+                if via == n:
+                    insertions.update(dict.fromkeys(path, n))
+                    break
+                if via in path or pre_map[via] != {previous}:
+                    break
+                path.add(via)
+                previous = via
 
     # Forward reachability for branch-descendant sets uses both post_task and
     # pre_task links (some branch roots such as 2460 have no post_task and link
@@ -349,6 +357,32 @@ def guide_parent(tw, row):
             return parent
 
 
+def completed_school_hub(tw, history):
+    """Find the shared public destination after the school introductions.
+
+    TW tasks[6020].pre_task omits the newer schools. Follow the completed
+    school's forward edge and require the destination itself to be complete.
+    """
+    scenes = set()
+    for number, finished in history.items():
+        if finished is not True or not is_generic_main(tw, number):
+            continue
+        row = _task(tw, number)
+        if not row.get('school_no'):
+            continue
+        for child in row.get('post_task', ()):
+            if history.get(child) is not True or not is_generic_main(tw, child):
+                continue
+            target = _task(tw, child)
+            scene = target.get('target_space')
+            if (target.get('auto_fetch_task') and not target.get('school_no')
+                    and tw.rows['scene_info'].get(scene, {}).get('space_type') == 0):
+                scenes.add(scene)
+    if len(scenes) == 1:
+        scene, = scenes
+        return transfer_target(tw, {}, scene)
+
+
 def _drop_side_leaves(tw, pool, school, done, level, cap):
     """Prefer a chapter edge. Keep its qiyu guide only while that edge is locked."""
     pool = list(dict.fromkeys(pool))
@@ -370,7 +404,8 @@ def _drop_side_leaves(tw, pool, school, done, level, cap):
     return _sort_main_first(tw, pool)
 
 
-def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None) -> list[int]:
+def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None,
+                    *, choices=None) -> list[int]:
     """按 post_task / 门派入口 / debate 已选分支推导可接的通用主线任务列表。"""
     done_set = {n for n, flag in done.items() if flag is True} if isinstance(done, dict) else set(done or ())
     result = []
@@ -378,6 +413,11 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
     def push(seq):
         for n in _drop_side_leaves(tw, seq or (), school, done_set, level, level_cap):
             if n not in result and _eligible_node(tw, school, done_set, n, level, level_cap):
+                row = _task(tw, n)
+                if row.get('ending_value'):
+                    from . import tasks
+                    if not tasks.available_ending(tw, row, done_set, choices):
+                        continue
                 result.append(n)
 
     if chosen_next:
@@ -588,6 +628,119 @@ def in_range_generic(tw, row, key, scene, xyz) -> bool:
         return True
     # UI mini-game callbacks (pintu / gameplay / normal_question) and kills carry no walk target.
     return not pu or scene == pu
+
+
+def drama_scene(tw, scene):
+    """SpaceTag.is_drama:1459. Only ordinary story rooms use this route.
+
+    WorldManager.is_space_type_single_story_dungeon:2046 also recognizes
+    other activities. Persona, player-authored and team spaces keep their managers.
+    """
+    info = tw.rows.get('scene_info', {}).get(scene, {})
+    return (positive(scene) and info.get('space_no') == scene and info.get('space_type') == 10
+            and not (info.get('is_persona') or info.get('is_dungeon') or info.get('is_team_needed')))
+
+
+def drama_destination(tw, row):
+    """Only the current step can authorize entry. finish_space_no is a future reward."""
+    dest = (row.get('parallel_universes') or row.get('fetch_space_no') or row.get('task_npc_world')
+            or row.get('target_space') or row.get('ques_npc_spaceno') or row.get('event_npc_world')
+            or row.get('special_monsters_world'))
+    if not drama_scene(tw, dest) or row.get('team_fb'):
+        return None
+    from . import tasks
+    if is_generic_main(tw, row.get('no')) or tasks.is_task(tw, row.get('no')):
+        return dest
+
+
+def drama_rooms(tw):
+    return _cached(tw, 'story.rooms', None, lambda: frozenset(
+        scene for row in tw.rows['tasks'].values() if (scene := drama_destination(tw, row))))
+
+
+def drama_world(tw, scene):
+    """MainPlayerService._navigate_from_world_to_other_drama:894–910."""
+    terrain = tw.get('scene_info', scene)['map_no']
+    return tw.rows['map_no_to_world_space'].get(terrain, {}).get('space_no')
+
+
+@dataclass(frozen=True, slots=True)
+class DramaRoute:
+    scene: int
+    position: tuple
+    yaw: float
+    previous: int | None
+
+
+def resume_destination(tw, row):
+    """Only the main story can restore an ordinary map, including indoor fetches.
+
+    Do not add these maps to the private-room or free travel catalogs.
+    """
+    if room := drama_destination(tw, row):
+        return room
+    if row.get('team_fb') or not is_generic_main(tw, row.get('no')):
+        return None
+    dest = row.get('parallel_universes') or row.get('fetch_space_no')
+    info = tw.rows['scene_info'].get(dest, {})
+    if (positive(dest) and info.get('space_type') == 0 and not info.get('is_persona')
+            and not info.get('is_dungeon') and not info.get('is_team_needed')
+            and not info.get('duration') and not info.get('main_scene')
+            and tw.rows['map_no_to_world_space'].get(info.get('map_no'), {}).get('space_no') == dest):
+        return dest
+
+
+def drama_entry(tw, row, done, *, resume=False):
+    """Follow completed reciprocal edges back to the last authored entrance.
+
+    A fork without a unique predecessor falls back to scene_info, never
+    an objective or client-supplied position.
+    """
+    destination = resume_destination if resume else drama_destination
+    scene = destination(tw, row)
+    if not scene:
+        return None
+    if (resume and not drama_scene(tw, scene) and row.get('pre_task')
+            and not any(done.get(no) is True for no in row['pre_task'])):
+        return None
+    seen, landing, previous = set(), None, None
+    while row['no'] not in seen:
+        seen.add(row['no'])
+        if not landing and row.get('fetch_space_no') == scene and position(row.get('fetch_space_position')):
+            landing = transfer_target(tw, row, scene)
+        parents = []
+        for n in row.get('pre_task', ()):
+            parent = _task(tw, n)
+            if not parent or not done.get(n):
+                continue
+            if (row['no'] in parent.get('post_task', ())
+                    or any(row['no'] in branch for branch in
+                           valid_debate_branches(tw, parent.get('ques_argue_no')))):
+                parents.append(parent)
+        if len(parents) != 1:
+            break
+        row, = parents
+        if row.get('finish_space_no'):
+            if row['finish_space_no'] == scene:
+                previous = row.get('parallel_universes') or row.get('target_space') or row.get('task_npc_world')
+                landing = landing or finish_transfer_target(tw, row)
+            break
+        if destination(tw, row) != scene:
+            break
+    landing = landing or transfer_target(tw, {}, scene)
+    return DramaRoute(*landing, previous) if landing else None
+
+
+def drama_exits(tw, route):
+    """Resolve a nested room's previous drama to its world, never to another private copy."""
+    info = tw.get('scene_info', route.scene)
+    if out := info.get('out_space_no_online'):
+        yield out, info.get('out_point')
+    if previous := route.previous:
+        yield (drama_world(tw, previous) if drama_scene(tw, previous) else previous), None
+    if out := info.get('out_space_no'):
+        yield out, None
+    yield drama_world(tw, route.scene), None
 
 
 def transfer_target(tw, row, target_space=None):

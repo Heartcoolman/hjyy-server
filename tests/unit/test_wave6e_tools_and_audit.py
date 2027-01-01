@@ -15,10 +15,10 @@ from tests.unit import requires_archive
 
 
 class PhoneInterfaces(unittest.IsolatedAsyncioTestCase):
-    wire = '192.168.101.109'
-    wireless = '192.168.101.189'
-    phone = '192.168.101.223'
-    network = '192.168.101.0/24'
+    wire = '10.42.101.109'
+    wireless = '10.42.101.189'
+    phone = '10.42.101.223'
+    network = '10.42.101.0/24'
 
     def parse(self, *argv):
         args = wifi.parse_args(argv)
@@ -46,10 +46,10 @@ en1: flags=8863<UP,BROADCAST,RUNNING>
     inet 10.0.0.2 netmask 0xffffff00
     status: active
 en2: flags=8863<UP,BROADCAST>
-    inet 192.168.101.8 netmask 0xffffff00
+    inet 10.42.101.8 netmask 0xffffff00
     status: inactive
 en3: flags=8802<BROADCAST>
-    inet 192.168.101.9 netmask 0xffffff00
+    inet 10.42.101.9 netmask 0xffffff00
 """
         linux = f'1: eth0 inet {self.wire}/24 scope global\n2: wlan0 inet {self.wireless}/24 scope global'
         for system, output in (('darwin', mac), ('linux', linux)):
@@ -64,12 +64,12 @@ en3: flags=8802<BROADCAST>
     def test_filter_fails_closed_on_invalid_sources_networks_and_mixed_hosts(self):
         self.assertTrue(wifi._allowed_source(self.phone, self.network))
         self.assertFalse(wifi._allowed_source(self.wire, self.phone))
-        for address in ('192.168.101.0', '192.168.101.255', '192.168.102.1', '0.0.0.0',
-                        '127.0.0.1', '8.8.8.8', '::ffff:192.168.101.223', 'broken'):
+        for address in ('10.42.101.0', '10.42.101.255', '10.42.102.1', '0.0.0.0',
+                        '127.0.0.1', '8.8.8.8', '::ffff:10.42.101.223', 'broken'):
             self.assertFalse(wifi._allowed_source(address, self.network))
             with self.assertRaises(ValueError):
                 wifi.listeners([self.wire, address], self.phone)
-        for subnet in ('0.0.0.0/0', '8.8.8.0/24', '192.168.100.0/23', '127.0.0.0/24', '10.1.1.1/24'):
+        for subnet in ('0.0.0.0/0', '8.8.8.0/24', '10.42.100.0/23', '127.0.0.0/24', '10.1.1.1/24'):
             with self.assertRaises(ValueError):
                 wifi.listeners(None, subnet=subnet)
             self.assertFalse(wifi._allowed_source(self.phone, subnet))

@@ -134,7 +134,7 @@ class Contracts(unittest.TestCase):
             self.assertFalse(restored['interactcom']['chair_info'])
             self.assertEqual(restored['interactcom']['boat_use_ts'], {15504: NOW})
 
-    def test_v5_query_and_native_guards_upgrade_once(self):
+    def test_v7_query_and_native_guards_upgrade_once(self):
         for old in (2, 3, 4):
             harness = offline.LoginV3()
             harness.setUp()
@@ -146,7 +146,7 @@ class Contracts(unittest.TestCase):
             if old >= 4:
                 type(harness.service)._hjyy_player_lookup_v4 = True
             item, = client_hotfix.entries(SimpleNamespace(catalog_items=True))
-            self.assertEqual(item['version'], 5)
+            self.assertEqual(item['version'], 7)
             harness.content = item['content']
             harness.apply_patch()
             harness.install.reset_mock()
@@ -155,5 +155,6 @@ class Contracts(unittest.TestCase):
             callback = Mock()
             harness.service.query_player_info(b'valid', callback, hostnum=0)
             harness.net.call_server.assert_called_once_with(
-                'query_player_info', pid=b'valid', callback=callback, hostnum=harness.merged.hefu_dest.return_value)
+                'query_player_info', pid=b'valid', hostnum=harness.merged.hefu_dest.return_value,
+                callback=harness.checked_callback(callback))
             harness.original.assert_not_called()

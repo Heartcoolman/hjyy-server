@@ -102,7 +102,7 @@ def state_of(data, tw, now):
                         ('current_task', {}), ('pool', {}), ('published', {}), ('done_day', {})):
         state.setdefault(name, value)
     today = day_play.game_day(tw, now).toordinal()
-    if state.get('pick_day') != today:
+    if state.get('pick_day', 0) < today:
         state['pick_day'] = today
         state['has_pick_num'] = 0
         state['done_day'] = {}
@@ -177,6 +177,11 @@ def _held(data, number):
                if item['No'] == number)
 
 
+def _pick_limit(state, tw, now):
+    return (state['pick_day'] > day_play.game_day(tw, now).toordinal()
+            or state['has_pick_num'] >= tw.rows['assassination_init'][1]['all_number'])
+
+
 def pickup(data, tw, task_lv, task_id, now, board):
     state = state_of(data, tw, now)
     lv = _level(task_lv)
@@ -188,7 +193,7 @@ def pickup(data, tw, task_lv, task_id, now, board):
         return ERR_LEVEL_LIMIT, {}
     if state['current_task']:
         return ERR_HAS_TASK, {}
-    if state['has_pick_num'] >= tw.rows['assassination_init'][1]['all_number']:
+    if _pick_limit(state, tw, now):
         return ERR_TASK_NUM_LIMIT, {}
     if lv <= MAX_PVE_INDEX:
         numbers = [row['task_id'] for row in _pve_rows(tw, lv)
@@ -285,6 +290,8 @@ def publish(data, tw, order, now, task_id=None):
         return ERR_TARGET_WRONG, {}
     current_week = day_play.week_of(day_play.game_day(tw, now))
     week = current_week[0] * 100 + current_week[1]
+    if week < state.get('publish_week', 0):
+        return ERR_STATE, {}
     repeat = state.get('publish_week_count') if state.get('publish_week') == week else 0
     if repeat is None:
         # Recover the repeat-price tier only from this week's durable
@@ -629,7 +636,7 @@ async def request(world, player, event, *, tid=None, level=None, target=None):
                 state = state_of(data, world.tw, now)
                 if state['current_task']:
                     raise trade.Refused(ERR_HAS_TASK)
-                if state['has_pick_num'] >= world.tw.get('assassination_init', 1)['all_number']:
+                if _pick_limit(state, world.tw, now):
                     raise trade.Refused(ERR_TASK_NUM_LIMIT)
                 if data['base']['level'] < cfg['level_req']:
                     raise trade.Refused(ERR_LEVEL_LIMIT)
@@ -740,11 +747,10 @@ async def _resolve_hit(world, player, targets, cast, point, now):
         damage -= state.protect_lethal(world.tw, effects, now, actor.body.spaceno)
     fatal = damage == defender['HP']
     issuer = order.issuer
-    if fatal and issuer.lock.locked():
-        return 'hunt_settlement_busy'
-    # Both combatants are locked by imp_combat. Never block on a third lock.
     if fatal:
-        await issuer.lock.acquire()
+        from .combat import owns
+        if not owns(issuer):
+            return 'hunt_settlement_busy'
     try:
         operation = 'bounty:' + order.tid if fatal else None
         base = source.properties.snapshot_root('base', View.OWNER)
@@ -790,9 +796,6 @@ async def _resolve_hit(world, player, targets, cast, point, now):
             del world.bounties[order.tid]
     except trade.Refused:
         return 'hunt_settlement_refused'
-    finally:
-        if fatal:
-            issuer.lock.release()
     attack, packet = hits._attack(source, point, cast.yaw), hits._behit(actor, hit, cast.row)
     hits._packed(source, attack, [packet])
     if fatal:

@@ -52,7 +52,11 @@ class PersonaWire(Loopback):
             return peer.props[chapter.TASKS].get(chapter.CURRENT, [b'', b''])[1]
 
         await peer.call('rpc_change_current_task', [tracked(), old.encode()])
-        await peer.wait_for(lambda: tracked() == old.encode(), desc='tracking movie task')
+        # The projection may already track this task while its INSERT is
+        # still queued. Drain that callback before capturing the movie batch.
+        await peer.call('time_sync', number)
+        await peer.wait_rpc('client_sync', lambda a: a[0] == 900001 and a[1]['s'] == number)
+        self.assertEqual(tracked(), old.encode())
         events = []
         handle = peer._handle
 

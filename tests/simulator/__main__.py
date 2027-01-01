@@ -62,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description='连接本机服务端并验证一次登录进图流程')
     parser.add_argument('--port', type=int, default=19001)
     parser.add_argument('--id-format', choices=('raw', 'base64'), default='base64')
-    parser.add_argument('--public-key', type=Path, default=ROOT / 'runtime/keys/public.pem')
+    parser.add_argument('--public-key', type=Path, default=ROOT / 'runtime' / 'keys/public.pem')
     parser.add_argument('--uid', choices=('test_user_001', 'test_user_002'), default='test_user_001')
     args = parser.parse_args()
     try:

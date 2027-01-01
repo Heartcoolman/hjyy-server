@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import (attribute_panel, bag_decompose, battle_range, combat, equipment,
-                           mail, mounts, p8_achieve_book, story_navigation, trade)
+                           mail, mounts, p8_achieve_book, trade)
 from hjyy.services.tw_data import TwData
 from hjyy.services.movement import MoveError
 from hjyy.sync.live import FieldError
@@ -103,7 +103,7 @@ class Movement(unittest.IsolatedAsyncioTestCase):
             return old[0] + distance * math.sin(.621239), height, old[2] + distance * math.cos(.621239)
 
         for bad in (sample(7.249152, -225.3686), sample(4.861505, -200.4434),
-                    sample(4.861505, -216.8928), sample(4.861505, -228.4777)):
+                    sample(4.861505, -229.4777), sample(4.861505, -228.4777)):
             with self.assertRaises(MoveError):
                 self.move(1.80, bad)
         dest = sample(4.861505, -225.3686)
@@ -124,33 +124,23 @@ class Movement(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(battle_range.in_reach(self.tw, self.p.actor, target, skill))
         self.assertEqual(combat._cast_error(self.tw, self.p, target, skill), 'cast_out_of_reach')
 
-    def test_deck_residual_is_bound_to_cast_heading_and_single_use(self):
+    def test_old_cast_or_task_target_cannot_supply_an_extra_stride(self):
         p = self.p
         self.home.spaceno, self.home.school = 74, 6
-        self.home.position = (37.3653, -26.0559, 73.8610)
-        p.roof = None
+        self.home.position = origin = (37.3653, -26.0559, 73.8610)
         p.combat.last_ended = (p.view.epoch, 605, 605, 1)
-        dash = (p.view.epoch, 1, (37.3653, -26.017, 68.2559), 0.)
-        with patch.object(story_navigation, '_current', return_value=(new_id().hex(), 50608, p.view.epoch)):
-            for pos in ((43.7817, -27.0568, 76.7491),
-                        self.tw.get('tasks', 50608)['target_position']):
-                p.travel.banquet_dash = dash
-                with self.assertRaises(MoveError):
-                    self.move(332., pos)
-            p.travel.banquet_dash = dash
-            self.move(332., (37.3653, -26.2587, 79.032))
-            self.assertIsNone(p.travel.banquet_dash)
+        for pos in ((43.7817, -27.0568, 76.7491), self.tw.get('tasks', 50608)['target_position'],
+                    (37.3653, -26.2587, 79.032)):
+            with self.assertRaises(MoveError):
+                self.move(332., pos)
+            self.assertEqual(self.home.position, origin)
 
     def test_deck_height_does_not_mask_later_or_off_route_motion(self):
         ground = self.tw.get('tasks', 50608)['target_position']
-        end = self.tw.get('spaces.s74.navipoint', 31)['qinggong_coordinate']
-        flight = SimpleNamespace(ground=ground, air_end=end, epoch=self.p.view.epoch)
-        self.home.position = ground
-        self.p.travel.deck_end = flight, 0.
-        self.assertEqual(story_navigation.deck_height(self.p, end, .072), ground)
-        self.assertIsNone(self.p.travel.deck_end)
-        self.p.travel.deck_end = flight, 0.
-        self.assertEqual(story_navigation.deck_height(self.p, end, 1.), end)
-        self.p.travel.deck_end = flight, 0.
-        elsewhere = self.tw.get('spaces.s74.navipoint', 31)['position']
-        self.assertEqual(story_navigation.deck_height(self.p, elsewhere, .072), elsewhere)
+        edge = self.tw.get('spaces.s74.navipoint', 31)
+        self.home.spaceno, self.home.position = 74, ground
+        for when, xyz in ((.072, edge['qinggong_coordinate']), (1., edge['qinggong_coordinate']),
+                          (1., edge['position'])):
+            with self.assertRaises(MoveError):
+                self.move(when, xyz)
+            self.assertEqual(self.home.position, ground)

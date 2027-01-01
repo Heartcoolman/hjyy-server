@@ -4,10 +4,10 @@
 
 ## 备份核对
 
-归档目录为 runtime/backups/com.hjyy.clx-20261221-2345。下列命令只读。源码和测试不依赖研究目录，单独复核资料时需要相邻的 hjyy-server-research 及现有备份。
+复核前需将环境变量 `HJYY_BACKUP` 指向本机归档目录。下列命令只读。源码和测试不依赖研究目录，单独复核资料时需要相邻的 hjyy-server-research 及现有备份。
 
 ~~~sh
-backup=runtime/backups/com.hjyy.clx-20261221-2345
+backup="${HJYY_BACKUP:?请指定本机归档目录}"
 (cd "$backup" && shasum -a 256 -c SHA256SUMS)
 python3 -B scripts/verify_tw_sources.py "$backup"
 ~~~

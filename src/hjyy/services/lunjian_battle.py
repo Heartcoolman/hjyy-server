@@ -30,7 +30,7 @@ from hjyy.sync.live import validate_live
 from hjyy.sync.lunjian import ARENA, ROOT
 from hjyy.sync.nested import child_writes
 from hjyy.sync.schema import View
-from . import draft_policy, lunjian as rules
+from . import airwalls, draft_policy, lunjian as rules
 from .movement import MoveError, movement_delivery
 from .visibility import frame
 
@@ -142,6 +142,9 @@ async def close(world):
     if current and current.task:
         current.task.cancel()
         await asyncio.gather(current.task, return_exceptions=True)
+    if current:
+        for battle in current.battles.values():
+            airwalls.ledger(world).clear((battle.arena, bytes.fromhex(battle.id)))
     _STATES.pop(world, None)
 
 
@@ -384,6 +387,7 @@ def open_battle(world, first, second):
     battle.prepare_until = battle.created + duration
     battle.prepare_end_time = int(time.time() + duration)
     current.battles[battle.id] = battle
+    airwalls.ledger(world).set_active((arena, raw), airwalls.initial(arena))
     for guid in battle.sides:
         current.by_guid[guid] = battle
     return battle
@@ -464,7 +468,8 @@ async def _begin_locked(world, battle, now):
 
     # ArenaTopUI.battle_begin_handler:635 adds arena[1].battle_time itself.
     battle.battle_time = int(time.time())
-    remove = _arena_event(REMOVE_BARRIER, barrier=_barriers(world.tw, battle.arena))
+    barriers = _barriers(world.tw, battle.arena)
+    remove = _arena_event(REMOVE_BARRIER, barrier=barriers)
     start = _arena_event(BEGIN, pids=[s.pid for s in sides], battle_time=battle.battle_time)
     try:
         for s in sides:
@@ -475,6 +480,7 @@ async def _begin_locked(world, battle, now):
         raise
     if battle.state == PREPARING:
         battle.state, battle.started = FIGHTING, now
+        airwalls.ledger(world).remove((battle.arena, bytes.fromhex(battle.id)), barriers)
 
 
 async def prepare_request(world, player, name):
@@ -534,12 +540,17 @@ def _outcome(world, data, won, opponent, now):
     tw = world.tw
     root, arena = data[ROOT], data[ARENA]
     arena['is_in_battle'] = False
-    rules.refresh_day(root, tw, now)
-    rules.settle_root(root, won, now)
+    current = rules.refresh_day(root, tw, now)
+    rules.settle_root(root, won, now, current=current)
     report = dict(won=won, begin_score=root['score'], begin_arena_score=arena['arena_score'])
     rules.settle_score(root, tw, opponent['score'], won)
     rules.settle_season(arena, root)
     rules.record_school(root, opponent['school'], won)
+    if not current:
+        # A delayed verdict can change standing, never today's participation or prizes.
+        report.update(end_score=root['score'], end_arena_score=arena['arena_score'],
+                      first_rewards=[], gaps=[])
+        return report
     rules.add_arena_score(arena, tw, rules.config(tw)['win_arena_score' if won
                                                       else 'fail_arena_score'], now)
     report.update(end_score=root['score'], end_arena_score=arena['arena_score'])
@@ -713,6 +724,7 @@ def close_battle(world, battle):
     current = state(world)
     battle.state = CLOSED
     current.battles.pop(battle.id, None)
+    airwalls.ledger(world).clear((battle.arena, bytes.fromhex(battle.id)))
     for guid in battle.sides:
         if current.by_guid.get(guid) is battle:
             del current.by_guid[guid]

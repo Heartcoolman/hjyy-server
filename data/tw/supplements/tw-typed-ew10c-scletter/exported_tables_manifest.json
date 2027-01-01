@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2027-01-01T12:42:46+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1,
+  "total_bytes": 1061,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "scletter_setting",
+      "file": "tables/scletter_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1061,
+      "sha256": "0e617edc8bb2c9a29d6dad09efa2956f110803c47c67105f8cfa29a1f4a15809"
+    }
+  ],
+  "failures": []
+}

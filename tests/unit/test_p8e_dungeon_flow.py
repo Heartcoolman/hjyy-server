@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 
 from hjyy.protocol.prop_codec import decode
-from hjyy.protocol.entity_id import validate_client_id
+from hjyy.protocol.entity_id import new_id, validate_client_id
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import chapter, dungeon as dmod, growth
 from hjyy.services.combat import Combat
@@ -137,9 +137,13 @@ class P8EDungeonFlowTest(OfflineTest):
             desc='confirmed arrival')
         inst = self.mgr.instance_for_player(player)
         self.assertIsNotNone(inst)
+        # A tick during transfer excludes pending players. The snapshot
+        # precedes confirmation, so it alone cannot establish a recipient
+        # for Flow.flush once we stop the dungeon clock.
         await peer.wait_for(
-            lambda: 'fuben_info' in peer.space_data and 'quest_no' in peer.space_data,
-            desc='initial space data snapshot')
+            lambda: player.session.entity.wire_id in inst.members_in_space
+            and 'fuben_info' in peer.space_data and 'quest_no' in peer.space_data,
+            desc='confirmed dungeon membership and initial space data snapshot')
         await self._cancel_loop()
         self.clock = time.monotonic()
         self.wall = time.time()
@@ -385,6 +389,9 @@ class P8EDungeonFlowTest(OfflineTest):
                 desc='entry snapshot')
         inst = self.mgr.instance_for_player(lp)
         self.assertIsNotNone(inst)
+        await leader.wait_for(
+            lambda: all(player.session.entity.wire_id in inst.members_in_space for _, player in peers),
+            desc='confirmed dungeon team membership')
         await self._cancel_loop()
         self.clock = time.monotonic()
         self.wall = time.time()
@@ -1223,7 +1230,7 @@ class FlowPolicyTest(unittest.IsolatedAsyncioTestCase):
                 gaps = []
                 world = SimpleNamespace(tw=None, app=SimpleNamespace(
                     gaps=SimpleNamespace(record=lambda *a: gaps.append(a))))
-                inst = SimpleNamespace()
+                inst = SimpleNamespace(space_id=new_id())
                 flow.start(world, inst, 10.0)
                 flow.pump(world, inst, 1000.0)
                 self.assertFalse(flow.ended)

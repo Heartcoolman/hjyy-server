@@ -49,6 +49,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import json
 import math
 import random
 import sqlite3
@@ -56,6 +57,7 @@ import time
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.storage.guild import atomic
 from hjyy.sync.live import FieldError, default_instance_data
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, day_play, level_cap, mail, p10_fuben_shop
@@ -225,13 +227,21 @@ def period_limit(scene):
     return scene.get('daily_times') or scene['weekly_times']
 
 
+def _past_counter(key, start):
+    # Server-only num_map uses signed int64 keys. Pack calendar day and
+    # 32-bit boss key outside both the legacy stamps and kill reward groups.
+    return -(datetime.fromtimestamp(start, day_play.TZ).toordinal() << 32 | key)
+
+
 def boss_reward_count(entry, boss_no, kind, now):
-    """num_map[boss_no] = current period count; negative key stores period stamp."""
-    key, stamp_key = int(boss_no), -abs(int(boss_no))
+    """Read the exact kill period, normalizing legacy intra-week timestamps."""
+    key = int(boss_no)
     num_map = entry.get('num_map') or {}
-    if num_map.get(stamp_key, 0) < period_start(kind, now):
-        return 0
-    return num_map.get(key, 0)
+    start = period_start(kind, now)
+    latest = period_start(kind, num_map.get(-key, 0))
+    if latest > start:
+        return num_map.get(_past_counter(key, start), 0)
+    return num_map.get(key, 0) if latest == start else 0
 
 
 def counter_key(tw, scene, boss):
@@ -484,6 +494,7 @@ class DungeonInstance:
     payouts: dict = field(default_factory=dict)
     opening_rolls: dict = field(default_factory=dict)
     pending_personal: dict = field(default_factory=dict)
+    pending_since: dict = field(default_factory=dict)
     clear_pending: set = field(default_factory=set)
     clear_time: int = 0
     summons: dict = field(default_factory=dict)
@@ -705,13 +716,15 @@ class DungeonManager:
         return ERR_OK, players
 
     # -------------------------------------------------------- property helpers
-    async def _mutate_locked(self, player, operation, mutate, *, letters=None):
+    async def _mutate_locked(self, player, operation, mutate, *, letters=None, entitlement=False):
         """Commit property change under the caller's held `player.lock`."""
         from .piaomiaolu import announce_mail, post_mail
         if letters is None:
             receipt = await self.world.change_locked(player, operation, mutate)
         else:
             def enqueue(db, entity, saved):
+                if entitlement:
+                    self._consume_pending(db, entity, operation)
                 for letter in letters:
                     if letter['character_id'] != entity.hex():
                         raise mail.MailError('wrong dungeon mail owner')
@@ -763,11 +776,18 @@ class DungeonManager:
         start = period_start(kind, now)
         num_map = state['drop_ascrip_data']['num_map']
         stamp_key = -abs(int(boss_no))
-        if num_map.get(stamp_key, 0) < start:
-            num_map[int(boss_no)] = 0
+        latest = period_start(kind, num_map.get(stamp_key, 0))
+        key = int(boss_no)
+        if latest < start:
+            if num_map.get(key):
+                num_map[_past_counter(key, latest)] = num_map[key]
+            num_map[key] = 0
             num_map[stamp_key] = start
-        num_map[int(boss_no)] = num_map.get(int(boss_no), 0) + 1
-        state['drop_ascrip_data']['refresh_ts'] = daily_reset_ts(now)
+        elif latest > start:
+            key = _past_counter(key, start)
+        num_map[key] = num_map.get(key, 0) + 1
+        drop = state['drop_ascrip_data']
+        drop['refresh_ts'] = max(drop['refresh_ts'], daily_reset_ts(now))
 
     def consume_boss(self, state, scene, boss, now):
         """Apply FubenTimes.increase_boss_times inside the reward transaction."""
@@ -1173,7 +1193,7 @@ class DungeonManager:
         inst.member_guids[pid] = player.actor.guid
         await inst.flow.send_snapshot_locked(self.world, inst, player)
         await self._restore_rolls_locked(inst, player)
-        # NOTE: never call visits.landed here; client position packet confirms arrival.
+        # Visits owns confirmation, including unchanged same-map transfers.
 
     async def exit_player(self, session, *, reason='dungeon_exit', leave_team=False):
         world = self.world
@@ -1300,9 +1320,7 @@ class DungeonManager:
             # Clear arrival guard only via a fresh transfer (sets new arrival_deadline).
             await world.visits.story_transfer(player, target_scene, target_xyz, target_yaw, reason)
         else:
-            if player.pending:
-                player.arrival_deadline = 0.0
-                player.return_unconfirmed = False
+            world.visits.cancel_arrival(player)
             await world.transform_locked(player, target_xyz, target_yaw, source=reason)
 
     def _schedule_maintenance(self, inst):
@@ -1692,6 +1710,8 @@ class DungeonManager:
         # awaiting any character and mark settled only after all the drops.
         inst.settling.add(number)
         try:
+            self._freeze_drops(inst, actor, number)
+            await self._preserve_personal(inst, handoff=False)
             # Withdraw surviving alternatives without manufacturing kills.
             for serial in siblings:
                 twin = inst.by_serial.get(serial)
@@ -1732,36 +1752,14 @@ class DungeonManager:
                                   and (b.body.hate or b.body.target) for b in inst.boss_actors.values())
         boss_idx = inst.boss_numbers.index(number)
         inst.stage_index = max(inst.stage_index, boss_idx + 1)
-        ind_rid = inst.boss_rewards_ind[boss_idx] if boss_idx < len(inst.boss_rewards_ind) else 0
         team_rid = inst.boss_rewards_team[boss_idx] if boss_idx < len(inst.boss_rewards_team) else 0
-        tw = self.world.tw
-
-        if number not in inst.payouts:
-            # Freeze membership, limits and random drops before the first await.
-            # An exhausted counter from a partial delivery cannot move a teammate
-            # into (or out of) the roll pool on a retry.
-            personal, full = {}, []
-            for pid in sorted(self._present_members(inst), key=lambda k: inst.member_guids.get(k, 0)):
-                p = self._online_player(inst, pid)
-                if p is None:
-                    continue
-                count = self._reward_count(p, self._counter_key(inst, number), period_kind(tw, inst.spaceno))
-                if count >= inst.reward_limit:
-                    full.append(pid)
-                else:
-                    level = p.actor.properties.snapshot_root('base', View.OWNER)['level']
-                    personal[pid] = self._reward_payload(ind_rid, level)
-            items = []
-            if personal and team_rid and team_rid in tw.rows.get('rewards', {}):
-                items = [(no, cnt) for no, cnt in draw_team_items(tw, tw.get('rewards', team_rid), random)
-                         if self._is_rollable(no)]
-            inst.payouts[number] = personal, full, items
         personal, full, items = inst.payouts[number]
         for pid in full:
             if (p := self._online_player(inst, pid)) is not None:
                 await self._send_rpc(p, 'rpc_instance_boss_reward_full', (number,))
         for pid, reward in personal.items():
-            await self._pay_member(inst, pid, number, reward, f'drop_{number}', boss_idx)
+            if (pid, f'drop_{number}') in inst.pending_personal:
+                await self._pay_member(inst, pid, number, reward, f'drop_{number}', boss_idx)
 
         if not items:
             for pid in personal:
@@ -1779,20 +1777,140 @@ class DungeonManager:
                 await self._pay_member(inst, eligible[0], number, {'stuffs': [[no, cnt]]},
                                        f'team_{number}_{index}', None)
 
+    def _freeze_drops(self, inst, actor, number):
+        if number not in inst.payouts:
+            tw, stamp = self.world.tw, int(actor.body.died)
+            boss_idx = inst.boss_numbers.index(number)
+            ind_rid = inst.boss_rewards_ind[boss_idx] if boss_idx < len(inst.boss_rewards_ind) else 0
+            team_rid = inst.boss_rewards_team[boss_idx] if boss_idx < len(inst.boss_rewards_team) else 0
+            # Freeze membership, limits and random drops before the first await.
+            # An exhausted counter from a partial delivery cannot move a teammate
+            # into (or out of) the roll pool on a retry.
+            personal, full = {}, []
+            for pid in sorted(self._present_members(inst), key=lambda k: inst.member_guids.get(k, 0)):
+                p = self._online_player(inst, pid)
+                if p is None:
+                    continue
+                count = self._reward_count(p, self._counter_key(inst, number),
+                                           period_kind(tw, inst.spaceno), stamp)
+                if count >= inst.reward_limit:
+                    full.append(pid)
+                else:
+                    level = p.actor.properties.snapshot_root('base', View.OWNER)['level']
+                    personal[pid] = self._reward_payload(ind_rid, level)
+            items = []
+            if personal and team_rid and team_rid in tw.rows.get('rewards', {}):
+                items = [(no, cnt) for no, cnt in draw_team_items(tw, tw.get('rewards', team_rid), random)
+                         if self._is_rollable(no)]
+            inst.payouts[number] = personal, full, items
+            for pid, reward in personal.items():
+                key = pid, f'drop_{number}'
+                inst.pending_personal[key] = number, reward, boss_idx
+                inst.pending_since[key] = stamp
+            if len(personal) == 1:
+                pid, = personal
+                for index, (no, cnt) in enumerate(items):
+                    key = pid, f'team_{number}_{index}'
+                    inst.pending_personal[key] = number, {'stuffs': [[no, cnt]]}, None
+                    inst.pending_since[key] = stamp
+
     async def _pay_member(self, inst, pid, number, reward, tag, index):
         # A session may vanish between counter preflight and lock acquisition.
         # Retry the same player operation while the room lives. Never send a
         # free personal award without committing its counter.
         key = pid, tag
+        if key not in inst.pending_personal:
+            inst.pending_personal[key] = number, reward, index
+            inst.pending_since[key] = int(time.time())
+            await self._preserve_personal(inst, handoff=False)
         player = self._online_player(inst, pid)
         if player is not None:
             result = await self._grant_with_mail(player, inst, number, reward,
                                                  increment=index is not None, tag=tag,
-                                                 boss_index=index)
+                                                 boss_index=index, stamp=inst.pending_since[key])
             if result is not None:
                 inst.pending_personal.pop(key, None)
+                inst.pending_since.pop(key, None)
                 return
-        inst.pending_personal[key] = number, reward, index
+
+    async def _preserve_personal(self, inst, *, handoff=True):
+        """Register the complete draw atomically before delivery or final teardown."""
+        if not inst.pending_personal:
+            return
+        rows = []
+        pending = inst.pending_personal.copy()
+        for key, (number, reward, index) in pending.items():
+            pid, tag = key
+            owner = self.world.app.codec.parse(pid)
+            kind = 'boss' if index is not None else 'grant'
+            operation = f'dungeon:{kind}:{inst.space_id.hex()}:{tag}'
+            stamp = inst.pending_since[key]
+            period = period_start(period_kind(self.world.tw, inst.spaceno), stamp)
+            payload = json.dumps(dict(scene=inst.spaceno, boss=number, index=index, reward=reward,
+                                      stamp=stamp, period=period, tag=tag, space=inst.space_id.hex()))
+            rows.append((owner, operation, day_play.game_day(self.world.tw, stamp).toordinal(),
+                         payload, owner, operation))
+
+        def store(db):
+            db.executemany('''INSERT INTO kill_reward_pending(character_id,kill_id,game_day,awards)
+                SELECT ?,?,?,? WHERE NOT EXISTS (
+                    SELECT 1 FROM sync_results WHERE entity=? AND operation=?)
+                ON CONFLICT(character_id,kill_id) DO NOTHING''', rows)
+
+        await self.world.app.db.chat(atomic, store)
+        if not handoff:
+            return
+        for key, value in pending.items():
+            if inst.pending_personal.get(key) is value:
+                del inst.pending_personal[key]
+                inst.pending_since.pop(key, None)
+
+    @staticmethod
+    def _consume_pending(db, entity, operation):
+        if db.execute('DELETE FROM kill_reward_pending WHERE character_id=? AND kill_id=?',
+                      (entity, operation)).rowcount != 1:
+            raise RuntimeError('Missing dungeon entitlement')
+
+    def _credit_boss(self, state, scene, boss, index, stamp):
+        if not self.consume_boss(state, scene, boss, stamp):
+            return False
+        if index is not None:
+            # Credit the wallet but never charge a later week's shop milestones.
+            week = state.get(p10_fuben_shop.ROOT, {}).get('ts_refresh_week', 0)
+            if weekly_reset_ts(week) > weekly_reset_ts(stamp):
+                state = dict(state, money_limit_data={'bag': {}})
+            p10_fuben_shop.credit_boss(state, self.world.tw, scene, index, stamp)
+        return True
+
+    async def claim_personal_locked(self, player, operation, payload):
+        """Consume the original entitlement, counter and mail in a single revision."""
+        from .piaomiaolu import post_mail
+        drop = json.loads(payload)
+        scene, stamp = drop['scene'], drop['stamp']
+        if 'period' in drop and drop['period'] != period_start(period_kind(self.world.tw, scene), stamp):
+            raise ValueError('Dungeon reward period mismatch')
+        owner = player.session.char.id
+        letters = []
+
+        def grant(state):
+            if drop['index'] is not None and not self._credit_boss(
+                    state, scene, drop['boss'], drop['index'], stamp):
+                return b'dungeon_exhausted'
+            if drop['reward'].get('stuffs'):
+                fields = self._letter_fields(scene, bytes.fromhex(drop['space']), owner,
+                                             drop['tag'], drop['reward'])
+                letters.append(mail.prepare_record(self.world.tw, owner, **fields))
+            return b'dungeon_mail'
+
+        def consume(db, entity, saved):
+            self._consume_pending(db, entity, operation)
+            for letter in letters:
+                post_mail(db, letter)
+
+        receipt = await self.world.change_locked(player, operation, grant, extra_commit=consume)
+        await self.world.app.db.delivered(receipt)
+        await self._flush_reward_locked(player)
+        await self.sync_times_locked(player)
 
     def _is_rollable(self, stuff_no):
         try:
@@ -1857,16 +1975,14 @@ class DungeonManager:
             pass  # A new session reprojects the committed values.
 
     async def _grant_with_mail(self, player, inst, boss_no, reward, *, increment, tag,
-                               boss_index=None):
+                               boss_index=None, stamp=None):
         """Atomically grant items, mark the period and credit self-reliant tokens."""
-        now = int(time.time())
+        now = int(time.time()) if stamp is None else stamp
         letters = []
         owner = player.session.char.id
         def mutate(state):
-            if increment and not self.consume_boss(state, inst.spaceno, boss_no, now):
+            if increment and not self._credit_boss(state, inst.spaceno, boss_no, boss_index, now):
                 return b'dungeon_exhausted'
-            if boss_index is not None:
-                p10_fuben_shop.credit_boss(state, self.world.tw, inst.spaceno, boss_index, now)
             result = self._award_items(state, reward)
             if result == b'dungeon_mail':
                 letters.append(self._prepare_letter(inst, owner, tag, reward))
@@ -1877,7 +1993,8 @@ class DungeonManager:
                     and player.session.state == 'IN_GAME'):
                 kind = 'boss' if boss_index is not None else 'grant'
                 receipt = await self._mutate_locked(
-                    player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate, letters=letters)
+                    player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate, letters=letters,
+                    entitlement=stamp is not None)
                 await self._flush_reward_locked(player)
                 if increment:
                     await self.sync_times_locked(player)
@@ -2024,8 +2141,11 @@ class DungeonManager:
                 await self._commit_clear(player, inst)
 
     def _letter(self, inst, character_id, tag, reward):
+        return self._letter_fields(inst.spaceno, inst.space_id, character_id, tag, reward)
+
+    def _letter_fields(self, scene, space, character_id, tag, reward):
         tpl = self.world.tw.get('fuben_emails', 1)
-        guide = self.world.tw.get('instance_guide', inst.spaceno)
+        guide = self.world.tw.get('instance_guide', scene)
         try:
             content = str(tpl['content']).format(
                 instance=guide.get('instance_name', ''), level=guide.get('level_limit', 0))
@@ -2035,7 +2155,7 @@ class DungeonManager:
                     sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
                     template_no=tpl.get('id', 1), reward=reward,
                     expire_days=tpl.get('remind_day', 30), source='dungeon',
-                    idempotency_key=f'dungeon:{inst.space_id.hex()}:{character_id.hex()}:{tag}')
+                    idempotency_key=f'dungeon:{space.hex()}:{character_id.hex()}:{tag}')
 
     def _prepare_letter(self, inst, owner, tag, reward):
         return mail.prepare_record(self.world.tw, owner, **self._letter(inst, owner, tag, reward))
@@ -2139,6 +2259,10 @@ class DungeonManager:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._loop_task = None
+        for inst in list(self.instances.values()):
+            await self._preserve_personal(inst)
+            if isinstance(inst.flow, dungeon_flow.DungeonFlow):
+                inst.flow.clear_walls()
 
     async def tick(self, now_mono=None, now_wall=None):
         """Advance votes, rolls, wipe resets and instance lifecycle timers."""
@@ -2160,7 +2284,7 @@ class DungeonManager:
             if inst.members:
                 await self._update_roster(inst)
             for (pid, tag), (number, reward, index) in list(inst.pending_personal.items()):
-                if self._online_player(inst, pid) is not None:
+                if number not in inst.payouts and self._online_player(inst, pid) is not None:
                     await self._pay_member(inst, pid, number, reward, tag, index)
             if inst.clear_pending:
                 await self._finish_dungeon(inst)
@@ -2346,13 +2470,10 @@ class DungeonManager:
         receipt = await player.combat.commit(world, player, effects=effects, battle=False,
                                             target=b'', edit=restore)
         player.combat.dead = False
-        stamp = time.monotonic()
-        actor.body.position, actor.body.yaw = tuple(float(v) for v in xyz), float(yaw)
-        actor.stop_run(stamp, landing=True)
-        if player.travel:
-            player.travel.relocate(stamp)
-        player.arrival_deadline = 0.0
-        player.return_unconfirmed = False
+        from hjyy.entities.player_avatar import apply_local_pose_locked
+        world.visits.cancel_arrival(player)
+        await apply_local_pose_locked(world, player, tuple(map(float, xyz)), yaw, time.monotonic(),
+                                      source='dungeon_revive')
         actor.sync(sync_event('Revive'), dict(pos=list(xyz), yaw=float(yaw)))
         async with movement_delivery(player.session):
             await world.flush_owner(player)
@@ -2393,7 +2514,13 @@ class DungeonManager:
         from . import dungeon_mechanics
         if inst.destroyed:
             return
+        while inst.pending_personal:
+            await self._preserve_personal(inst)
+            if inst.destroyed:
+                return
         inst.destroyed = True
+        if isinstance(inst.flow, dungeon_flow.DungeonFlow):
+            inst.flow.clear_walls()
         self.instances.pop(inst.space_id, None)
         if inst.team_id is not None and self.by_team.get(inst.team_id.hex()) == inst.space_id:
             self.by_team.pop(inst.team_id.hex(), None)

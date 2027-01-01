@@ -18,8 +18,8 @@ from hjyy.services.tw_export import EXPORT, ExportRows
 from hjyy.services.tw_table_loader import EXPECTED_BUILD, load_table_with_meta
 
 
-CHECKS = ROOT / 'runtime/HJYY-Dev/checks/tw-live'
-LOGS = ROOT / 'runtime/HJYY-Dev/catalog-server/logs'
+CHECKS = ROOT / 'runtime' / 'HJYY-Dev/checks/tw-live'
+LOGS = ROOT / 'runtime' / 'HJYY-Dev/catalog-server/logs'
 SELECT = 'rpc_change_current_task'
 # One tuple per stopped server. Entity numbers can be recycled on each restart.
 ROUNDS = (('a-check', 'b-check'), ('b-confirm',), ('b-tracking',),

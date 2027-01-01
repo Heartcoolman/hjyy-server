@@ -26,7 +26,7 @@
 
 ## 武当翻滚 400（安卓成年男角色 verified）
 
-- 台服手机寿宴试玩副本在 400 施法后紧接着发 `rpc_server_jump_cost_by_roll`，首组移动从 0.146 秒起被拒绝。翻滚期间也会发 `jump_change_land_state(0/1)`。见主仓库 `runtime/HJYY-Dev/checks/phone-play/roll-phone-before.jsonl`，拒绝日志没有原请求的坐标。
+- 台服手机寿宴试玩副本在 400 施法后紧接着发 `rpc_server_jump_cost_by_roll`，首组移动从 0.146 秒起被拒绝。翻滚期间也会发 `jump_change_land_state(0/1)`。本机记录 `roll-phone-before.jsonl` 未保留被拒请求的坐标。
 - `skill[400_1]` 与 `jump_cost[4_roll_1]` 确认门派 4、动作 roll。`school_show[4].bodytype/model_id_2` 将体型 1、3 对应到 1003、1009。HD 第五片 `skill_cues` 按 `yun-cues.json` 结构独立读取全部 8906 行。两条 (400, model) 的 105 结束事件均在 1.467 秒，`trans` 分别沿 +Z 前进 10 米、8.34 米。见 `common/consts/cue_consts.py:43` 和 `roll-cues.json`。
 - 两个模型的 `base_graph` 均有 `@use_skill_400`、`wudang_dodge` 和缩放向量 `1 1 2`。`wudang_dodge.anim` 的 MOTION_DATA 各有九个时间及位移关键帧。前进量在 233、266 毫秒达到终点，之后保持不动。动作平均速度不能代表前段移动。
 - 本地校验只给已成功扣气的当前技能一次前进额度。第一笔正常移动确定朝向，后续按动画最大分段速度、服务器经过时间和原地图突发容量限制累计距离，不能将整段位移一次性用于起步。高度、侧移、速度字段、换图初始位置仍走原校验。此为本地防护，尚未在手机复测。
@@ -35,7 +35,7 @@
 
 ## 金陵连续轻功和千斤坠（离线安卓武当体型 1 部分 verified）
 
-- 见主仓库 `runtime/HJYY-Dev/checks/phone-play/repair/`。实体手机 `before-protocol.jsonl` 共 33 次超距、8 次旧腾空位置、4 次状态拒绝、2 次超时。第 156 行记录 403 在 101 毫秒内水平前进 5.749 米，超过原 25 米/秒累计余额。第 161 行状态 0 早于 4101，4102 后第 188 行落地高度与起点只差 0.093 米。拒绝日志缺方向及部分帧坐标。
+- 本机留存的实体手机记录 `before-protocol.jsonl` 共 33 次超距、8 次旧腾空位置、4 次状态拒绝、2 次超时。第 156 行记录 403 在 101 毫秒内水平前进 5.749 米，超过原 25 米/秒累计余额。第 161 行状态 0 早于 4101，4102 后第 188 行落地高度与起点只差 0.093 米。拒绝日志缺方向及部分帧坐标。
 - `state_jump.py:149–202,274–288,520–535` 的快速第三跳用 fast_fly_graph 和动作速度，落地另报状态。武当体型 1 对应模型 1003。按 `air-archive.json`，`wudang_jumpcrash03.anim` 的 MOTION_DATA 含 67 个关键帧，图节点缩放 1、1.5、0.8。折算前进峰值 50.545 米/秒、跨度 57.552 米、上升 10.185 米。仅在已扣气的对应动作内按前进方向校验额外位移。
 - `jump_cost[4_drop_1,4_drop_2]` 规定 4101 接 4102。HD `skill_cues[4101_1003]` 动作长约 0.687 秒。千斤坠仅补已升空、退出跳跃后，已核验技能沿原处向起跳地面回落的距离，不能把下降量转成水平移动或向上移动。
 - 第 269–276 行，落地 2113 后下一跳 337 比第二个稳定高度早约 10 毫秒。`jump_consts.py:223,262` 允许落地后按移动输入重新起跳。第 721–744 行，2114 后同一落点连续两帧在起点上方 1.65 米，随后在更高处行走，旧校验按 1 米落差回退。前一跳未确认时保留原地面备份。较高落点须有离地、明确落地和下降轨迹，两次稳定高度仍必需。以上为本地校验，未替代碰撞检测。
@@ -70,3 +70,15 @@
 - task_navigate.py:178、state_navigating.py:1389、1440、sync_main_player.py:42、51、69 给出飞跃选择、起止和旁观消息。羡鱼港导航点 50 的最后地面采样离起点 2.148 米，旧半径 2 米。仅自动飞跃起点加现有 0.5 米抵达容差。
 - 万劫山庄 2050、2060、2070 的 navipoint[223].qinggong_coordinate 等于 quest[1].trap_id 对应机关 1 的位置。R6 首次停报在 5.608 秒，超过普通 4 秒动作窗口。仅该路线按路程除以最大速度补足时间，仍校验当前副本、有效机关、动画、目标、中段和结束采样。上述容差与时限属本地策略。
 - 2040、2050 的 TCP 回放沿用 R6 已接收起飞帧。旧日志未保存越限坐标，中段按两端插值，终点取导航表。切图前后 7 次抵达坐标拒绝均在 0.13 秒内收到有效抵达，保留验证。
+
+## 双安卓动作回放（63.1.1.79，server-only draft）
+
+- 证据为 route1-android-20261231 的主服和纯净服 protocol、world。位置包未记录施法目标和 STOP 原参，回放用同次怪物位置、已核对的动画和终点重建，不能视为复测。
+- SkillHelper.check_dest_pos:421–495、StateSkill:161–208、skill_cues.trans 及 skill.attack_move_control/skill_dest_pos 区分锁定终点和动画平移。主 P14676、15405 击杀后仍有后撤。纯 W2491、P6127–6143 的锁定突进直到下一招才报位置。结束时冻结剩余额度，清选中不改变原施法锁。
+- 主 P12541–12575 没有击杀。tw_ground_motion_skill 的 420_1003 在 0.700–0.833 秒前进 8.002 米，2.866–3.033 秒原路返回。无锁定时仅识别本地动画采样，不发布突进或增加位移。
+- JumpService.skill_cost_handler、jump_cost、MOTION_DATA 和 SkillHelper._try_chang_send_interval:399 支持已付费翻滚的合帧。P6525–6529 走完 10 米，P8754、9059 侧向偏差 0.579、0.571 米，P10212 首帧仅 0.0585 米。
+- SyncMainPlayer.on_sync_server_position:21 和 start/stop_local_move:42–67 对应 P15421–15427 的本地控制切换。延迟重发、坡度容差、极端下坠上限和采样窗口均为本服防护策略，未修改响应格式。
+- Physics.init_gravity:260、jump_change_land_state 和 P6553–6580 区分下落和抬升。江南 P6860 锚点 Y 为 −228.200，P6987 水平约 1.318 米、累计上升 1.693 米。
+- StateNavigating.__fly_anim:1389 与 _use_fly_navigate:1642 使用模型 graph、flag、qfly、dest。P11957 等四次发的是上一条边已确认的终点，仍须匹配同实例已到达的有向边和对应动画。
+- StateJump._report_state:260、__cue_jump_land:520 与 P7939–8011 显示 LAND 后接触平台再 RUN。沿用原回退点和期限。纯 P6705–6709 的重复 STOP 姿态仅丢弃，不写高度。
+- Combat.begin 读取 skill_dmg，battle_hits._point 读取 hit_points、buffs 和 skill_cues，formula_player/monster 读取 battle_params。P764、775、纯 P571 仅有整段耗时，函数级归因以独立进程跟踪为限。

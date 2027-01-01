@@ -18,7 +18,7 @@ root stays PRIVATE, so an observer never projects the custom_show child.
 import re
 
 from .avatar import KEEP, PRIVATE, PUBLIC, SERVER
-from .schema import Rule
+from .schema import ItemBag, Rule
 
 # yayun_custom_consts.CUSTOM_TYPE_TO_KEY_MAP, in type order 1..9.
 CUSTOM_KEYS = ('touxiang', 'liaotiankuang', 'mingzi_diban', 'geren_huizhang',
@@ -77,7 +77,7 @@ ROOTS = {
         'd_dyeing_used': _ints(HIDDEN),
     }),
     # avatar/yayun_shop.shopBag inherits CommonShop's private refresh stamps.
-    'yayun_shop_data': Rule(dict, SYNC, keys=(int,), children={
+    'yayun_shop_data': ItemBag(dict, SYNC, keys=(int,), children={
         'ts_refresh_week': Rule(int, SYNC), 'ts_refresh_month': Rule(int, SYNC),
     }, item=Rule(dict, SYNC, children={'count': Rule(int, SYNC)})),
     # Server-only reading progress for rpc_finish_read_book. The reward flag stays in

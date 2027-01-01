@@ -35,7 +35,7 @@ class Hardening(unittest.IsolatedAsyncioTestCase):
         self.config = Config.for_test(self.root)
         self.export = self.root / 'hjyy-server-research/exported_tw_data'
         self.m2 = self.export / 'm2de_supplement'
-        self.lab = self.root / 'runtime/HJYY-Dev'
+        self.lab = self.root / 'runtime' / 'HJYY-Dev'
         self.group = self.lab / tw_export.SUPPLEMENTS[-1].name
         for module in (tw_contracts, tw_export):
             self.enterContext(patch.multiple(module, EXPORT=self.export, M2DE=self.m2))

@@ -42,6 +42,8 @@ class Config:
     # explicit billing switch inherit its local trial credit permission.
     trial_charge_enabled: bool | None = None
     draft_kill_rewards: bool = True
+    runtime_mode: str = 'debug'
+    ignore_pvp_schedule: bool = False
 
     def __post_init__(self):
         if any(type(v) is not bool for v in (self.framework, self.share_avatars,
@@ -55,6 +57,16 @@ class Config:
             raise ValueError('skip_intro_rewards requires jinling_trial')
         if self.trial_charge_enabled is not None and type(self.trial_charge_enabled) is not bool:
             raise ValueError('Invalid trial charge switch')
+        if self.runtime_mode not in ('pure', 'trial', 'debug'):
+            raise ValueError('Invalid runtime mode')
+        if type(self.ignore_pvp_schedule) is not bool or (
+                self.ignore_pvp_schedule and self.runtime_mode != 'debug'):
+            raise ValueError('ignore_pvp_schedule requires debug mode and a boolean value')
+        if self.runtime_mode == 'pure':
+            if self.jinling_trial or self.trial_charge_enabled:
+                raise ValueError('Pure mode cannot enable trial features')
+            object.__setattr__(self, 'trial_charge_enabled', False)
+            object.__setattr__(self, 'draft_kill_rewards', False)
         if self.trial_charge_enabled and not (
                 self.auto_chapter and self.runtime.name.startswith('catalog-fresh-')):
             raise ValueError('Trial charge requires an isolated catalog realm')
@@ -107,6 +119,10 @@ class Config:
     @classmethod
     def for_test(cls, tmpdir: Path):
         return cls.load(ROOT / 'config/test.toml', tmpdir)
+
+    @property
+    def debug_writes(self):
+        return self.runtime_mode != 'pure'
 
     @property
     def trial_charge(self):

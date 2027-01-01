@@ -1220,14 +1220,22 @@ class Jinling(Case):
         await self.minions(p, run)
         old = self.monster(run, 999)
         hp = old.body.attrs['HP']
-        with patch.object(pve, '_save_jinling', side_effect=ValueError('reject checkpoint')):
+        with (patch.object(pve, '_save_jinling', side_effect=ValueError('reject checkpoint')),
+              patch.object(self.world.app.gaps, 'error')):
+            await self.hit(p, run, 999)
+            choices = run.jinling.caches.copy()
+            self.assertTrue(choices)
             with self.assertRaisesRegex(ValueError, 'reject checkpoint'):
-                await self.hit(p, run, 999)
+                await run.jinling.checkpoint
+            with self.assertRaisesRegex(ValueError, 'reject checkpoint'):
+                await self.manager.tick()
+        self.assertTrue(run.jinling.dirty)
         self.assertFalse(pve.can_hit(self.world, p, old))
-        self.assertEqual(self.monster(run, 999).body.attrs['HP'], hp)
-        self.assertNotIn(999, run.jinling.first)
-        self.assertFalse(run.jinling.caches)
-        await self.hit(p, run, 999)
+        self.assertLess(self.monster(run, 999).body.attrs['HP'], hp)
+        self.assertIn(999, run.jinling.first)
+        await self.manager.tick()
+        self.assertFalse(run.jinling.dirty)
+        self.assertEqual(run.jinling.caches, choices)
         for serial in run.jinling.caches:
             await self.hit(p, run, serial)
         await self.hit(p, run, 999)

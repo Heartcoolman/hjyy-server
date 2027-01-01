@@ -12,6 +12,7 @@ from unittest.mock import patch
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import IdCodec, new_id
 from hjyy.services import battle_hits, boss_ai, dungeon, dungeon_cues, equipment, growth
+from hjyy.services.airborne import Airborne
 from hjyy.services.battle_hits import monster_strike
 from hjyy.services.battle_math import Hit
 from hjyy.services.combat import Cast, Combat
@@ -91,7 +92,7 @@ def _player(world, guid, spaceno, position):
     player = SimpleNamespace(
         guid=guid, state=state, actor=actor, session=session, pending=False,
         view=SimpleNamespace(members={}, private_monsters={}, epoch=1),
-        air=SimpleNamespace(cancel=lambda *a: False, jump_state=None),
+        air=Airborne(), travel=None,
         lock=asyncio.Lock(), combat=Combat(), synced=synced, replies=replies,
         sent=sent, logs=logs)
     world.players[guid] = player

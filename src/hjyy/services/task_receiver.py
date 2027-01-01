@@ -116,7 +116,8 @@ def validate(state, tw, tid):
 
 
 def refresh(state, tw):
-    from . import chapter, cycled_tasks
+    from . import chapter, cycled_tasks, scletter
+    scletter.reconcile(state, tw)
     for tid, item in chapter.instances(state['tasks_data']):
         if item.get('No') in numbers(tw):
             item.update(materials.progress(state, tw, tid))
@@ -128,12 +129,20 @@ def refresh(state, tw):
             # World._watch runs the shared mining timer only with an
             # AdventureProp. A new player may have no adventure history.
             state.setdefault('adventure', {})
-        if tid in cycled_tasks.school_ids(tw) or (row.get('normal_stuffs_no') and row.get('task_type') == 1):
+        if tid in cycled_tasks.school_ids(tw) or materials.has_objective(row):
             # Keep required and held counts in the same revision as purchases
             # and material transfers to the next task.
             chapter._refresh_material_progress(state, tw, tid)
-        elif row.get('task_type') == 5 and row.get('seller_stuff_no'):
-            # TW task_checker:285–290 reads even zero-count seller entries.
-            from . import p9_jianghu_adventure
-            if p9_jianghu_adventure.goal_task(tw, item['No']):
-                chapter._refresh_material_progress(state, tw, tid)
+        if (row.get('task_play_finish') == (rules.PLAY_EVENTS['E_EQUIP_CHARACTER_FACE'],)
+                and len(row.get('task_play_finish_param', ())) == 1):
+            if materials.wearing(state, tw, row):
+                # Equipment is a current-state predicate, not a repeatable event.
+                item[rules.GAMEPLAY] = 1
+            else:
+                item.pop(rules.GAMEPLAY, None)
+        # Backfill EW9 owner snapshots and keep an unequip from leaving a stale 1/1.
+        games = row.get('task_play_finish', ())
+        if len(games) == 1 and item.get(rules.GAMEPLAY):
+            item[rules.PLAY_TIMES] = {games[0]: item[rules.GAMEPLAY]}
+        else:
+            item.pop(rules.PLAY_TIMES, None)

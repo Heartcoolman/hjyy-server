@@ -3,8 +3,8 @@ from contextlib import AsyncExitStack
 import time
 from time import perf_counter
 
-from hjyy.services import battle_fields, battle_hits
-from hjyy.services.combat import finish, observe, valid_party, visible, visible_dead_ally
+from hjyy.services import assassination, battle_fields, battle_hits
+from hjyy.services.combat import finish, observe, participants, valid_party, visible, visible_dead_ally
 from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
 from .registry import Method
@@ -18,9 +18,16 @@ def _participants(world, player, name, args):
     data = args[1] if len(args) > 1 else None
     if type(data) is not list or len(data) != 6 or type(data[4]) is not list:
         return (player,)
-    row = cast.row
+    return hit_participants(world, player, data[4])
+
+
+def hit_participants(world, player, targets):
+    """Both hit envelopes resolve the same avatar and escrow owners before locking."""
+    if player.combat.cast is None:
+        return (player,)
+    row = player.combat.cast.row
     owners = {player.actor.guid: player}
-    requested = {entry[-1] for entry in data[4]
+    requested = {entry[-1] for entry in targets
                  if type(entry) is list and entry and type(entry[-1]) is bytes}
     # Only avatars have character locks. Do not rebuild the full scene
     # candidate list once per monster just to discover its entity kind.
@@ -38,9 +45,12 @@ def _participants(world, player, name, args):
             continue
         if row.get('type') == 6 or valid_party(player, target, row):
             owners[owner.actor.guid] = owner
-    if len(owners) == 1:
-        return (player,)
-    return tuple(sorted(owners.values(), key=lambda p: p.actor.guid))
+            # Freeze every possible escrow participant before taking any
+            # lock. The actual verdict still requires a valid, live order.
+            order = assassination.active_order(world, player) or assassination.active_order(world, owner)
+            if order and order.fighting and (order.target is player or order.target is owner):
+                owners[order.issuer.actor.guid] = order.issuer
+    return tuple(owners.values())
 
 
 def _rejected_cue(session, state, name, args, reason):
@@ -71,18 +81,18 @@ def _rejected_cue(session, state, name, args, reason):
 
 
 async def combat(session, name, args):
+    received_at = getattr(session, 'frame_received_at', None)
+    if received_at is None:
+        received_at = time.monotonic()
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
     if player is None or player.session is not session:
         return
     started = perf_counter()
     async with AsyncExitStack() as locks:
-        participants = _participants(world, player, name, args)
-        for owner in participants:
-            await locks.enter_async_context(owner.lock)
-        locked = {p.actor.guid: p for p in participants}
+        locked = await locks.enter_async_context(participants(_participants(world, player, name, args)))
         if (any(world.players.get(owner.actor.guid) is not owner
-                or owner.session.state != 'IN_GAME' or owner.pending for owner in participants)
+                or owner.session.state != 'IN_GAME' or owner.pending for owner in locked.values())
                 or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
             return
         locks.enter_context(observe(session, name, started))
@@ -92,7 +102,7 @@ async def combat(session, name, args):
             if name == 'combat_skill_start_cd':
                 reason = state.start_cd(args[0], now)
             elif name == 'rpc_combat_skill_end':
-                reason = state.end(player, args[0], now)
+                reason = state.end(player, args[0], now, received_at=received_at)
             elif name == 'rpc_report_manual_combat':
                 # Boolean RPC values use PropValue.ivalue on this wire.
                 flag, = args
@@ -123,7 +133,7 @@ async def combat(session, name, args):
             elif name.startswith('revive_'):
                 reason = await revive(world, player, name, now)
             else:
-                reason = await state.begin(world, player, args[0], now)
+                reason = await state.begin(world, player, args[0], now, received_at=received_at)
             if not reason and name in ('combat_skill_start_cd', 'rpc_combat_skill_end'):
                 receipt = await state.commit(world, player, realtime=True, now=now)
                 await finish(world, player, receipt)

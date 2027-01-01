@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS character_emails (
 );
 CREATE INDEX IF NOT EXISTS idx_character_emails_owner
     ON character_emails(character_id, etype, deleted, created_at DESC);
+CREATE TABLE IF NOT EXISTS scheduled_emails (
+    idempotency_key TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    due INTEGER NOT NULL,
+    prepared TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_emails_due ON scheduled_emails(character_id, due);
 '''
 
 
@@ -35,6 +42,24 @@ def ensure_schema(db):
     db.executescript(SCHEMA)
     if not db.in_transaction:
         db.commit()
+
+
+def deliver_due(db, owner, now, insert):
+    """Promote only due letters. A later arrival gets a fresh inbox rowid."""
+    args = (owner, now)
+    select = 'SELECT prepared FROM scheduled_emails WHERE character_id=? AND due<=? ORDER BY due, rowid'
+    if not db.execute(select + ' LIMIT 1', args).fetchone():
+        return
+    db.execute('SAVEPOINT due_letters')
+    try:
+        for (raw,) in db.execute(select, args).fetchall():
+            insert(db, json.loads(raw))
+        db.execute('DELETE FROM scheduled_emails WHERE character_id=? AND due<=?', args)
+    except BaseException:
+        db.execute('ROLLBACK TO due_letters')
+        raise
+    finally:
+        db.execute('RELEASE due_letters')
 
 
 def _begin(db):
@@ -83,7 +108,7 @@ def reward_of(row):
     exp = data.get('exp', 0)
     if type(exp) is int and exp > 0:
         result['exp'] = exp
-    for field in ('tokens', 'stuffs'):
+    for field in ('tokens', 'stuffs', 'dir_character_exps'):
         raw_pairs = data.get(field) or ()
         pairs = {}
         if isinstance(raw_pairs, dict):

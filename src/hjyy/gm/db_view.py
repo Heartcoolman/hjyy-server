@@ -48,16 +48,16 @@ def _summarize_value(value, depth: int = 0):
 
 
 def discover_databases(repo_root: Path) -> list[dict]:
-    """Return existing local SQLite databases under runtime/ without opening secrets."""
+    """Return existing local SQLite databases under the local runtime directory without opening secrets."""
     candidates = [
-        ('daily', '日常库 (M0)', repo_root / 'runtime/data/hjyy.sqlite3'),
-        ('m1', 'M1 单人实验库', repo_root / 'runtime/HJYY-Dev/m1-server/data/hjyy.sqlite3'),
-        ('m1c', 'M1c 双人实验库', repo_root / 'runtime/HJYY-Dev/m1c-server/data/hjyy.sqlite3'),
-        ('m1d', 'M1d 定位实验库', repo_root / 'runtime/HJYY-Dev/m1d-server/data/hjyy.sqlite3'),
-        ('m1g', 'M1g 连续游玩实验库', repo_root / 'runtime/HJYY-Dev/m1g-server/data/hjyy.sqlite3'),
-        ('catalog', '台服实表实验库', repo_root / 'runtime/HJYY-Dev/catalog-server/data/hjyy.sqlite3'),
+        ('daily', '日常库 (M0)', repo_root / 'runtime' / 'data/hjyy.sqlite3'),
+        ('m1', 'M1 单人实验库', repo_root / 'runtime' / 'HJYY-Dev/m1-server/data/hjyy.sqlite3'),
+        ('m1c', 'M1c 双人实验库', repo_root / 'runtime' / 'HJYY-Dev/m1c-server/data/hjyy.sqlite3'),
+        ('m1d', 'M1d 定位实验库', repo_root / 'runtime' / 'HJYY-Dev/m1d-server/data/hjyy.sqlite3'),
+        ('m1g', 'M1g 连续游玩实验库', repo_root / 'runtime' / 'HJYY-Dev/m1g-server/data/hjyy.sqlite3'),
+        ('catalog', '台服实表实验库', repo_root / 'runtime' / 'HJYY-Dev/catalog-server/data/hjyy.sqlite3'),
     ]
-    hjyy_dev = repo_root / 'runtime/HJYY-Dev'
+    hjyy_dev = repo_root / 'runtime' / 'HJYY-Dev'
     if hjyy_dev.is_dir():
         for child in sorted((*hjyy_dev.glob('catalog-copy-*'), *hjyy_dev.glob('catalog-fresh-*'))):
             db = child / 'data/hjyy.sqlite3'

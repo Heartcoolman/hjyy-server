@@ -29,6 +29,7 @@ Gaps
   no refresh_time, so the console loader refuses it.
 """
 import asyncio
+from collections.abc import Callable, Coroutine
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import json
@@ -140,7 +141,11 @@ def _source(world, actor):
 
 def _used(data, counter, day):
     counts = data[ROOT]['num_map']
-    return counts.get(counter, 0) if counts.get(-counter, 0) == day else 0
+    previous = counts.get(-counter, 0)
+    if day < previous:
+        # A single durable high-water day cannot prove unused older quota.
+        return float('inf')
+    return counts.get(counter, 0) if previous == day else 0
 
 
 @dataclass(slots=True)
@@ -172,10 +177,11 @@ class Plan:
     def _grant(self, data, award):
         if award.counter is not None:
             counts = data[ROOT]['num_map']
-            # A delayed credit must never reset a more recent day's usage.
-            if counts.get(-award.counter, 0) <= self.day:
-                counts[award.counter] = _used(data, award.counter, self.day) + 1
-                counts[-award.counter] = self.day
+            used = _used(data, award.counter, self.day)
+            if used >= award.limit:
+                raise FieldError((ROOT, 'num_map'), 'over_limit')
+            counts[award.counter] = used + 1
+            counts[-award.counter] = self.day
         drop, base = award.drop, data['base']
         if drop.exp:
             level_cap.grant_exp_capped(self.tw, base, drop.exp, self.cap)
@@ -334,6 +340,8 @@ def _pending(db, entity):
 
 
 async def _claim_locked(world, player, kill_id, day, payload):
+    if kill_id.startswith('dungeon:'):
+        return await world.dungeons.claim_personal_locked(player, kill_id, payload)
     plan = Plan(world, player, kill_id)
     plan.day = day
     for row in json.loads(payload):
@@ -396,6 +404,20 @@ class Checkpoint:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     pushed: bool = False
     task: asyncio.Task | None = None
+    retry: Callable[[], Coroutine] | None = None
+
+    def resume(self):
+        # Concurrent logins share a single retry of the frozen transaction.
+        self.ready.set()
+        if self.task.done() and (self.task.cancelled() or self.task.exception() is not None):
+            self.task = asyncio.create_task(self.retry(), name='kill-checkpoint-recovery')
+        return self.task
+
+
+async def await_login_ready(world, char_id):
+    """Never load behind a failed write. A fresh login can repair its barrier."""
+    if ticket := getattr(world, 'kill_writes', {}).get(char_id):
+        await asyncio.shield(ticket.resume())
 
 
 def enqueue(world, player, operation, change, extra_commit):
@@ -410,28 +432,49 @@ def enqueue(world, player, operation, change, extra_commit):
         previous.ready.set()
     draft, result = props.stage_checkpoint(change)
     ticket = Checkpoint(player)
+    revision = draft.revision + 1
+    confirmed = False
 
-    async def write():
+    async def write(attempts=1):
+        nonlocal confirmed, previous
         if previous:
-            await previous.task
+            await (previous.resume() if attempts == 1 else previous.task)
+            previous = None
         await ticket.ready.wait()
         started = time.perf_counter()
         # Retry the frozen document and its prepared attachments, never the
         # reward roll, task increment or live edit. The operation is unique.
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 receipt = await world.app.db.commit_properties(
                     draft, operation, lambda _: result, extra_commit=extra_commit)
                 break
             except (OSError, sqlite3.OperationalError):
-                if attempt == 2:
+                if attempt + 1 == attempts:
                     raise
                 await asyncio.sleep(.05 * (attempt + 1))
-        props.confirm_checkpoint(draft)
+        if receipt.revision != revision or receipt.result != result:
+            raise ValueError('Unexpected kill receipt')
+        if not confirmed:
+            if draft.revision == revision - 1:
+                # SQLite committed before the worker lost its reply. execute()
+                # returned the original receipt without publishing a new draft.
+                def verify(db):
+                    row = db.execute('SELECT revision FROM sync_state WHERE entity=?',
+                                     (entity,)).fetchone()
+                    return row and row[0] == revision
+
+                if not await world.app.db.chat(verify):
+                    raise ValueError('Stale kill receipt')
+                with draft.edit(persist=lambda *_: None, record_result=True):
+                    pass
+            props.confirm_checkpoint(draft)
+            confirmed = True
         if ticket.pushed:
             await world.app.db.delivered(receipt)
         player.session.log('protocol', event='kill_checkpoint', revision=receipt.revision,
                            persist_ms=round((time.perf_counter() - started) * 1000, 3))
+        ticket.retry = None
         if world.kill_writes.get(entity) is ticket:
             del world.kill_writes[entity]
 
@@ -442,7 +485,8 @@ def enqueue(world, player, operation, change, extra_commit):
             world.app.gaps.error(error, player.session)
             player.session.conn.abort()
 
-    ticket.task = asyncio.create_task(write(), name=f'kill-checkpoint-{player.actor.guid}')
+    ticket.retry = write
+    ticket.task = asyncio.create_task(write(3), name=f'kill-checkpoint-{player.actor.guid}')
     ticket.task.add_done_callback(completed)
     world.kill_writes[entity] = ticket
     return ticket
@@ -461,7 +505,20 @@ async def flush_checkpoints(world, player=None, *, peers=False):
     for ticket in writes:
         # Also covers disconnect before finish() and nested durable edits.
         ticket.ready.set()
-        await asyncio.shield(ticket.task)
+    results = await asyncio.gather(*(asyncio.shield(t.task) for t in writes), return_exceptions=True)
+    errors = [exc for exc in results if isinstance(exc, BaseException)]
+    if errors and player is not None:
+        # World.leave has already unpublished the owner. Its final save must
+        # not replace the frozen document, but other logout hooks can finish.
+        if (not peers and player.session.state == 'CLOSED'
+                and world.players.get(player.actor.guid) is not player):
+            player.session.checkpoint_invalid = True
+            return errors
+        # Durable edits must still fail closed after every peer has finished.
+        if len(errors) == 1:
+            raise errors[0]
+        raise BaseExceptionGroup('Unconfirmed kill checkpoints', errors)
+    return errors
 
 
 async def _share(world, player, checkpoint=None):
@@ -490,7 +547,25 @@ async def deliver(world, player, plan):
 
 
 async def drain(world):
-    """Wait for pending participant rewards (shutdown and tests)."""
-    await flush_checkpoints(world)
+    """Retry frozen failed writes before closing SQLite, reporting only unresolved errors."""
+    stopping = getattr(getattr(world, 'app', None), '_stopping', None)
+    shutdown = stopping is not None and stopping.is_set()
+    failed = {key for key, ticket in world.kill_writes.items()
+              if ticket.task.done() and (ticket.task.cancelled() or ticket.task.exception() is not None)}
+    errors = await flush_checkpoints(world)
+    # A normal mid-game flush exposes fresh failures to the caller. Shutdown
+    # must also repair writes which failed while the initial flush was running.
+    for _ in range(2):
+        if not errors:
+            break
+        retries = [ticket for key, ticket in world.kill_writes.items()
+                   if (shutdown or key in failed) and getattr(ticket, 'retry', None) is not None]
+        if not retries:
+            break
+        for ticket in retries:
+            ticket.resume()
+        errors = await flush_checkpoints(world)
     while world.reward_tasks:
-        await asyncio.gather(*list(world.reward_tasks), return_exceptions=True)
+        results = await asyncio.gather(*list(world.reward_tasks), return_exceptions=True)
+        errors.extend(exc for exc in results if isinstance(exc, BaseException))
+    return errors

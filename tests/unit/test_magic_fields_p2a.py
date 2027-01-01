@@ -253,6 +253,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
                     elif 3 in party and 1 not in party and 4 not in party:
                         ally = _character(self.tw, school=school, guid=2)
                         world.add(ally)
+                        world.teams = SimpleNamespace(by_member=dict.fromkeys(
+                            (player.actor.entity.wire_id, ally.actor.entity.wire_id), object()))
                         target = ally.actor.entity.wire_id
                     else:
                         target = player.actor.entity.wire_id
@@ -569,6 +571,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(error)
         async with caster4.lock:
             await battle_fields.tick(world4, caster4, now + .2)
+            self.assertNotIn(540131, ally.combat.effects)
+        await battle_fields.dispatch_pending(world4, caster4, now + .2)
         self.assertIn(540132, mob4.body.effects)
         self.assertIn(540131, caster4.combat.effects)
         self.assertIn(540131, ally.combat.effects)
@@ -669,6 +673,7 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ally.state['attr']['HP'], 10)
         async with caster.lock:
             await battle_fields.tick(world, caster, now + 1.2)
+        await battle_fields.dispatch_pending(world, caster, now + 1.2)
         self.assertGreater(ally.state['attr']['HP'], 10)
         self.assertTrue(field.index >= 3)
 
@@ -679,6 +684,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         caster = _character(tw, school=10, level=40, guid=1)
         ally = _character(tw, school=10, level=40, guid=2)
         world.add(caster, ally)
+        world.teams = SimpleNamespace(by_member=dict.fromkeys(
+            (caster.actor.entity.wire_id, ally.actor.entity.wire_id), object()))
         caster.combat.cast = Cast({'id': 1001001, 'name': ''}, None, 1001001, 1, 1, b'',
                                   now + 1000.0)
         error = battle_fields.create(
@@ -694,6 +701,7 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(540004, ally.combat.effects)
         async with caster.lock:
             await battle_fields.tick(world, caster, now + .4)
+        await battle_fields.dispatch_pending(world, caster, now + .4)
         self.assertIn(540004, ally.combat.effects)
 
 

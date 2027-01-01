@@ -216,6 +216,26 @@ async def handle(session, name, args):
     owner = world.players.get(guid)
     if owner is None or owner.session is not session:
         return
+    if world.chat.persistent and name in chat_social.PROFILE_KEYS:
+        callback = args[2] if len(args) >= 3 else None
+        if not chat_social.valid_callback(callback):
+            return await chat_social.reject_profile(session, name, callback, 'invalid_callback')
+        # Batch summaries need only an immutable roster and public SQLite
+        # columns. Do not serialize that worker wait with movement/combat.
+        peers = roster(world)
+        sender = peers.get(session.char.id) if session.char else None
+        if not sender or sender.guid != guid or sender.session_id != session.session_id:
+            return await chat_social.reject_profile(session, name, callback, 'not_online')
+        if name != 'query_player_info':
+            return await chat_social.control(session, peers, name, args)
+        # A single profile can also inspect the active player's appearance.
+        async with owner.lock:
+            if (world.players.get(guid) is not owner or owner.session is not session
+                    or session.state != 'IN_GAME'):
+                return
+            if owner.pending or owner.view.epoch != sender.epoch:
+                return await chat_social.reject_profile(session, name, callback, 'not_online')
+            return await chat_social.control(session, roster(world), name, args)
     if (name == 'chat_send_message' and world.chat.persistent
             and session.app.config.catalog_items):
         from . import b2_pvp_social

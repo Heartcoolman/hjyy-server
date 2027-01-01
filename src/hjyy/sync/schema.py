@@ -140,3 +140,15 @@ class Rule:
         if self.kind is not dict or self.nullable:
             raise ValueError('Expected a non-null document root')
         return self._visible(state, view) if self.allows(view) else {}
+
+
+class ItemBag(Rule):
+    """common/container/item.py:38–40. Project the key without migrating saved items."""
+
+    def _visible(self, value, view):
+        result = super()._visible(value, view)
+        if view is View.OWNER:
+            for key, entry in result.items():
+                if key not in self.children:
+                    entry['ID'] = key
+        return result

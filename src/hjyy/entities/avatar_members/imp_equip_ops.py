@@ -79,7 +79,7 @@ async def decompose(session, name, args):
         player, draft = held
         if name == 'rpc_decompose_stuff':
             action = bag_decompose.SINGLE
-            result = bag_decompose.decompose_one(world, draft, args[0], args[1])
+            result = bag_decompose.decompose_one(world, draft, *args)
         else:
             action = bag_decompose.MULTI
             result = bag_decompose.decompose_many(world, draft, *args)

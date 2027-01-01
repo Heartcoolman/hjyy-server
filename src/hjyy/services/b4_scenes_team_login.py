@@ -196,7 +196,8 @@ async def project_locked(world, player):
     projection = dict(team_time=commands.team_time, target_time=commands.target_time,
                       target_id=commands.marks.copy())
     if player.actor.properties.snapshot_root('conduct', View.OWNER) != projection:
-        await world.p11_team.commit(player, lambda data: data.update(conduct=projection))
+        # avatar/conduct.ConductProp is owner-only, with no persistent fields.
+        player.actor.properties.edit_live(('conduct',), lambda data: data.update(conduct=projection))
     while link.commands:
         tid, leader, event = link.commands.popleft()
         current = book.by_member.get(pid)

@@ -1,5 +1,5 @@
 """TW 63.1.1.79 skill state. The client reports animation cues, never outcomes."""
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import json
@@ -8,6 +8,7 @@ import time
 from time import perf_counter
 from uuid import uuid4
 
+from hjyy.storage import database
 from hjyy.sync.engine import Properties
 from hjyy.sync.equipment import WORN
 from hjyy.sync.schema import Rule, View
@@ -24,27 +25,60 @@ SCHOOL_RES_MAX = 100
 TIMERS = '_combat_timers'  # Optional SERVER | KEEP bytes in base. Never a wire field.
 _timing = ContextVar('combat_timing', default=None)
 _after_push = ContextVar('combat_checkpoints', default=None)
+_owners = ContextVar('combat_owners', default=None)
+
+
+@asynccontextmanager
+async def participants(owners):
+    """Acquire the whole set once. A queued asyncio waiter also owns its turn."""
+    ordered = {p.actor.guid: p for p in owners}
+    async with AsyncExitStack() as stack:
+        with measure_phase('lock_ms'):
+            for guid in sorted(ordered):
+                await stack.enter_async_context(ordered[guid].lock)
+        # finish_locked joins a shielded child task before releasing these
+        # locks. Clear the shared mapping on exit to expire inherited access.
+        token = _owners.set(ordered)
+        try:
+            yield ordered
+        finally:
+            ordered.clear()
+            _owners.reset(token)
+
+
+def owns(player):
+    held = _owners.get()
+    return held is not None and held.get(player.actor.guid) is player
+
+
+def observing():
+    return _timing.get() is not None
 
 
 @contextmanager
 def observe(session, name, started):
     """One record per locked RPC. Never add timing data to client packets."""
     locked = perf_counter()
-    times = dict(commit_ms=0., push_ms=0.)
+    times = dict(commit_ms=0., push_ms=0., lock_ms=0.)
     token = _timing.set(times)
     pending = []
     pushes = _after_push.set(pending)
     try:
-        yield
+        with database.measure_wait() as waits:
+            yield
     finally:
         _after_push.reset(pushes)
         for checkpoint in pending:
             checkpoint.ready.set()
         _timing.reset(token)
         elapsed = (perf_counter() - locked) * 1000
+        # Existing explicit phases include transaction overhead. Count any
+        # otherwise uninstrumented SQLite waits without counting them twice.
+        db_ms = waits[0] * 1000
+        times['commit_ms'] = max(times['commit_ms'], db_ms)
         times['compute_ms'] = max(0., elapsed - sum(times.values()))
-        times['lock_ms'] = (locked - started) * 1000
-        session.log('protocol', event='combat_timing', rpc_name=name,
+        times['lock_ms'] += (locked - started) * 1000
+        session.log('protocol', event='combat_timing', rpc_name=name, db_ms=round(db_ms, 3),
                     **{k: round(v, 3) for k, v in times.items()})
 
 
@@ -248,6 +282,19 @@ def _teammates(world, player, actor):
     return own is not None and teams.by_member.get(actor.entity.wire_id) is own
 
 
+def friendly_party(world, player, actor, row):
+    party = row.get('target_party') or ()
+    if actor is player.actor:
+        return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+    if 1 in party:
+        return True
+    if 3 in party:
+        return _teammates(world, player, actor)
+    # Group heals can carry a selected ally even when their damage cue
+    # only lists hostile targets. Never relax an explicit team restriction.
+    return row.get('type') == 6
+
+
 def valid_party(player, actor, row):
     if actor is None:
         return False
@@ -264,11 +311,13 @@ def valid_party(player, actor, row):
     if actor.entity.kind == 'Monster':
         return 0 in party
     if actor.entity.kind == 'Avatar':
+        if row.get('target_type') == 3:
+            target = world.players.get(actor.guid) if world else None
+            return (actor is not player.actor and target is not None and target.actor is actor
+                    and target.combat.dead and friendly_party(world, player, actor, row))
         if actor is player.actor:
-            # TARGET_SELF=4, TARGET_FRIEND=1. Type 4/6/7 include self skills.
-            return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+            return friendly_party(world, player, actor, row)
         from . import lunjian_battle
-        world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
         if world is not None and lunjian_battle.battle_for(world, player) is not None:
             target = world.players.get(actor.guid)
             return (target is not None and target.actor is actor and 0 in party
@@ -282,10 +331,8 @@ def valid_party(player, actor, row):
             target = world.players.get(actor.guid)
             if target and target.actor is actor and wars.war_pair(world, player, target):
                 return True
-        if 3 in party and 1 not in party and (row.get('main_skill') or row.get('id')) == 6201:
-            # common/consts/combat_consts.TARGET_TEAM_FRIEND, not a bystander.
-            return _teammates(world, player, actor)
-        return 1 in party or 3 in party or row.get('type') == 6
+        # combat_consts.TARGET_TEAM_FRIEND is narrower than TARGET_FRIEND.
+        return friendly_party(world, player, actor, row)
     return False
 
 
@@ -397,10 +444,10 @@ async def finish(world, player, receipt=None):
             await world.app.db.delivered(receipt)
 
 
-async def dismount(world, player):
+async def dismount(world, player, *, received_at=None):
     if player.actor.properties.has_root('mount'):
-        from .mounts import dismount_locked
-        await dismount_locked(world, player)
+        from .mounts import dismount_realtime_locked
+        await dismount_realtime_locked(world, player, time.monotonic() if received_at is None else received_at)
 
 
 def _shield_attrs(player, effects, shields):
@@ -461,6 +508,7 @@ class Combat:
     # For a replaced attack it differs from both the learned slot and last hit.
     started_skill: int | None = None
     fields: list = field(default_factory=list)
+    room_pushes: dict = field(default_factory=dict)
     effects: dict = field(default_factory=dict)
     # TW record_hp effects and their delayed successors are change_space_delete.
     # Never carry a queued restore into a new instance or a fresh character.
@@ -648,6 +696,7 @@ class Combat:
 
     def enter_scene(self, tw, scene):
         self.recorded_life.clear()
+        self.room_pushes.clear()
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
 
     @staticmethod
@@ -769,6 +818,8 @@ class Combat:
             live_roots.add('buffs_data')
         if speed is not None:
             live_roots.update(speed)
+            if getattr(player, 'travel', None):
+                player.travel.reconcile_rate(player, time.monotonic())
         if encoded != self._projected_timers:
             live_roots.add('base')
 
@@ -935,7 +986,7 @@ class Combat:
         self.pending_cd = self.combo = None
         self.combo_until = 0
 
-    def end(self, player, data, now):
+    def end(self, player, data, now, *, received_at=None):
         cast = self.cast
         if (type(data) is not list or len(data) != 3
                 or any(type(x) is not int or x < 0 for x in data)):
@@ -956,12 +1007,12 @@ class Combat:
             self.common_end, self.common_id = 0, None
         # SkillBase.clear:236 only reports cooldown when leaving the main skill.
         if not self.combo or data[1] not in (0, cast.main, self.combo, self.failed_combo):
-            self.stop(player, now)
+            self.stop(player, now, received_at=received_at)
         else:
             self.combo_until = cast.expiry
-            self._finish_cast(player, now)
+            self._finish_cast(player, now, received_at=received_at)
 
-    def _finish_cast(self, player, now=None):
+    def _finish_cast(self, player, now=None, *, received_at=None):
         cast = self.cast
         if cast is not None and now is not None:
             session = getattr(player, 'session', None)
@@ -980,14 +1031,16 @@ class Combat:
                         self.flight_ended = cast.epoch, now, row
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         if getattr(player, 'travel', None):
-            player.travel.end_skill(cast)
+            # expiry uses wall time. Movement frames use the gateway's
+            # monotonic clock, so pass the decision, not the timestamp.
+            player.travel.end_skill(cast, received_at, expired=now is not None and now >= cast.expiry)
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
         self.cast = None
 
-    def stop(self, player, now):
+    def stop(self, player, now, *, received_at=None):
         if self.cast:
-            self._finish_cast(player, now)
+            self._finish_cast(player, now, received_at=received_at)
         if self.pending_cd:
             self.start_cd([self.pending_cd], now)
 
@@ -997,7 +1050,7 @@ class Combat:
                                         or self.last_ended[0] != player.view.epoch)):
             self.stop(player, now)
 
-    async def begin(self, world, player, data, now):
+    async def begin(self, world, player, data, now, *, received_at=None):
         from . import b1_skills_wuxue, p9_guanshan, p9_zongpai, p11_battlefield as pvp, p11_dmj
         # skill_helper.py:139-283, AvatarSkillBeginInfo.__slots__. Reported
         # transforms, effect numbers and timestamps never authorize state changes.
@@ -1060,6 +1113,8 @@ class Combat:
         first = special.first if special else _row(tw, school, main)
         props, branch = actor.properties, -1
         skills = props.snapshot_root('skills', View.OWNER)
+        if not special and row.get('graph') == 'rwz_graph':
+            special, skills = buffs.linked_attack(tw, actor, row, effects, skills, now)
         if not special and not ctx and props.has_root('zongpai'):
             branch = p9_zongpai.active_no(dict(skills=skills, base=props.snapshot_root('base', View.OWNER),
                                                zongpai=props.snapshot_root('zongpai', View.OWNER)), main)
@@ -1290,7 +1345,7 @@ class Combat:
                     del charges[main]
             else:
                 charges[main] = (release_count - 1, now + max(first['cd'], 10.0))
-        await dismount(world, player)
+        await dismount(world, player, received_at=received_at)
         if ctx:
             if not ctx.apply(additions, debit, suit=suit):
                 return 'disabled_cast'
@@ -1305,7 +1360,7 @@ class Combat:
                 duel.heal(world, player, suit.restore)
             battle_hits.publish_suits(world, player, suit, now)
         if roll:
-            self.stop(player, now)
+            self.stop(player, now, received_at=received_at)
             self.common_end, self.common_id = 0, None
         elif not ignore_gcd and panel['skill_slot'] != 'attack':
             self.common_end = now + (row.get('common_cd') or 0) + tw.get('operation_config', 1)['skill_common_cd_time']
@@ -1342,7 +1397,8 @@ class Combat:
                          yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues,
                          combo_target=combo_target)
         if getattr(player, 'travel', None):
-            player.travel.begin_skill(tw, player, time.monotonic(), target=locked)
+            player.travel.begin_skill(tw, player, time.monotonic(), target=locked,
+                                      received_at=received_at)
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])
@@ -1351,7 +1407,16 @@ class Combat:
                 await player.session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=tid))
         await finish(world, player, receipt)
 
+    async def tick_unlocked(self, player):
+        from . import battle_fields
+        if self.room_pushes:
+            from . import p11_battlefield
+            await p11_battlefield.push_pending(player.session.app.world, player)
+        if any(zone.pending for zone in self.fields):
+            await battle_fields.dispatch_pending(player.session.app.world, player, time.time())
+
     async def tick(self, player):
+        """Advance local timers under the owner lock. Drain peer effects in tick_unlocked."""
         from . import assassination, battle_fields, battle_rewards, story_monsters
         from .battle_hits import monster_strike, tick_buff_hits
         world, now = player.session.app.world, time.time()
@@ -1365,6 +1430,9 @@ class Combat:
         story_monsters.tick(world, player, now)
         if self.fields:
             await battle_fields.tick(world, player, now)
+            if (world.players.get(actor.guid) is not player or player.pending
+                    or player.session.state != 'IN_GAME' or actor.body.spaceno != scene):
+                return
         await tick_buff_hits(world, player, now)
         battle = assassination.fighting(world, player)
         dungeons = monster_manager(world, player)
@@ -1375,7 +1443,7 @@ class Combat:
         # the target capsule. find_distance is only acquisition (:321).
         # Move live linked guards via MonsterBody.advance, never widen the
         # skill or use client-supplied transforms to hit a distant target.
-        if scene == 2040 and inst is not None and inst.flow:
+        if inst is not None and getattr(inst, 'flow', None):
             inst.flow.notice_linked_wave(inst, player, now)
         for mob in pool:
             body = mob.body

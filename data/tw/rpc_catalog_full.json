@@ -113787,7 +113787,7 @@
       ],
       "c2s_sample_callers": [
         {
-          "module": "ai2/runtime/debug_stub.py",
+          "module": "ai2/runtime\/debug_stub.py",
           "scope": "DebugStubComm.__init__",
           "lineno": 106,
           "pattern": "server.attr",
@@ -113795,7 +113795,7 @@
           "n_kw": 0
         },
         {
-          "module": "ai2/runtime/debug_stub.py",
+          "module": "ai2/runtime\/debug_stub.py",
           "scope": "DebugStubComm.__init__",
           "lineno": 107,
           "pattern": "server.attr",
@@ -113803,7 +113803,7 @@
           "n_kw": 0
         },
         {
-          "module": "ai2/runtime/debug_stub.py",
+          "module": "ai2/runtime\/debug_stub.py",
           "scope": "DebugStubComm.__init__",
           "lineno": 108,
           "pattern": "server.attr",
@@ -113811,7 +113811,7 @@
           "n_kw": 0
         },
         {
-          "module": "ai2/runtime/debug_stub.py",
+          "module": "ai2/runtime\/debug_stub.py",
           "scope": "DebugStubComm.__init__",
           "lineno": 109,
           "pattern": "server.attr",

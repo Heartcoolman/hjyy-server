@@ -1,7 +1,7 @@
 """浮生星阵 (renwuzhi) draw / card / task / poker rules at TW 63.1.1.79.
 
 server-only draft. Evidence comes from the archived TW client scripts and the
-locked ``runtime/HJYY-Dev/tw-typed-p8-xingzhen/tables`` rows:
+locked ``data/tw/supplements/tw-typed-p8-xingzhen/tables`` rows:
 
 Draw (hexm/common/property_define/avatar/renwuzhi_draw_card.py,
 renwuzhi_draw_card_utils.py, renwuzhi_consts.py; net callback
@@ -2230,7 +2230,7 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
             receipt = await world.change_locked(player, 'persona.debate.' + tid, answer)
             await chapter.notify_locked(world, player, receipt, tid, number, chapter.MODIFY, keys=(key,))
             return
-        if key == rules.NORMAL_Q and not chapter.valid_answer_percent(stuffs):
+        if key == rules.NORMAL_Q and not chapter.valid_answer_percent(stuffs, row):
             return 'invalid_answer'
         if key == rules.CUTSCENE and len(missing) != 1:
             return 'premature_animation'

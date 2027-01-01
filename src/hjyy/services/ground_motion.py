@@ -230,6 +230,11 @@ def _tile(stream, assets, candidates, tile):
     x, z = (v*TILE for v in tile)
     grid = defaultdict(list)
     for body in candidates:
+        # physic_consts:27–33. Indoor weather volumes enclose walkable
+        # outdoor roads too. Do not turn their trigger boundaries into
+        # static walls. Neither the solid nor WALL layer is filtered here.
+        if body.layer == INDOOR and body.name.startswith('rigidbody_weather_box_'):
+            continue
         a, _, c, d, _, f = body.bounds
         if d < x or a > x+TILE or f < z or c > z+TILE:
             continue
@@ -314,45 +319,201 @@ def _blocked(face, p, q, path):
     return False
 
 
-def trace(faces, p, q, step, delta):
+def _contact(span, t, height, step, delta):
+    """A controller capsule touches a slope off-axis (Physics:399–410).
+
+    Never apply an extra step on a flat sheet. The envelope is measured
+    from this triangle, not from the preceding packet's reported height.
+    """
+    gap = height - span.height(t)
+    if abs(gap) <= delta:
+        return True
+    if not 0 < gap <= step + delta:
+        return False
+    a, b, c = span.face.triangle
+    x, y, z = (v-u for u, v in zip(a, b))
+    u, v, w = (v-u for u, v in zip(a, c))
+    grade = math.hypot(y*w-z*v, x*v-y*u) / abs(z*u-x*w)
+    return gap <= delta + step * min(1., grade)
+
+
+def _barrier(face, p, q, path, step):
+    if not step or face.body.layer == WALL:
+        return _blocked(face, p, q, path)
+    # Test the height at the crossing, not the tallest vertex of a long
+    # sloping bridge skirt. A solid face above step height still blocks.
+    raised = ((a, b, Span(a, b, s.y + step, s.dy, s.face)) for a, b, s in path)
+    return _blocked(face, p, q, raised)
+
+
+def trace(faces, p, q, step, delta, *, steps=False):
     """Follow the current sheet, switching at intersections or a supported edge.
 
     XZ alone determines the path after the initial contact. The requested
     endpoint Y is checked only after traversal, never used to select a layer.
     """
     spans, walls = [], []
+    horizontal = math.dist(p[::2], q[::2])
     for face in faces:
         a, b, c = face.triangle
         ny = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
         if face.body.layer == WALL or abs(ny) <= EPS:
-            walls.append(face)
+            # A mesh skirt ends at the tread and intersects its very own
+            # support at the seam. Keep actual barriers (including low
+            # explicit walls) and faces protruding above the feet.
+            if (not steps or face.body.layer == WALL or
+                    max(a[1], b[1], c[1]) > min(p[1], q[1]) + step):
+                walls.append(face)
         elif ny > 0 and (span := _clip(face, p, q)):
-            spans.append(span)
+            # Exported vertical stair sides can be a few float32 units
+            # off vertical. Do not follow one down under the next tread.
+            if (not steps or span.dy >= 0 or (span.end-span.start)*horizontal >= delta
+                    or -span.dy*(span.end-span.start) <= delta):
+                spans.append(span)
+            else:
+                walls.append(face)
     if not spans:
         return UNAVAILABLE
     path = []
+    climb = None
     t, y = 0., p[1]
     while t < 1-EPS:
         options = [s for s in spans if s.start <= t+EPS and s.end > t+EPS]
+        if (steps and path and horizontal and not climb
+                and not any(abs(s.height(t)-y) <= delta for s in options)):
+            # Float32 SEBD transforms can separate a bridge tread and its
+            # attached riser by less than one coordinate ULP. A lower mesh
+            # visible through that seam must not steal the current sheet.
+            previous = path[-1][2].face.body
+            seam = max(abs(v) for v in (*p[::2], *q[::2])) * 2**-23
+            for s in spans:
+                a = s.start
+                if (s.face.body != previous or not t+EPS < a < 1-EPS
+                        or (a-t)*horizontal > min(delta, seam) or abs(s.dy) > horizontal
+                        or not delta < s.height(a)-y <= step):
+                    continue
+                top = (p[0]+a*(q[0]-p[0]), s.height(a), p[2]+a*(q[2]-p[2]))
+                if _riser(faces, s.face, top, y, delta):
+                    climb = s
+                    break
+            if climb:
+                path.append((t, climb.start, Span(t, climb.start, y, 0., path[-1][2].face)))
+                t = climb.start
+                continue
+        if (steps and path and horizontal and
+                not any(abs(s.height(t)-y) <= step for s in options)):
+            # Coplanar strips in adjacent SEBD meshes need not share
+            # vertices. Bridge only a sub-contact gap to a verified tread.
+            next_span = min((s for s in spans if s.start > t+EPS
+                             and (s.start-t)*horizontal <= delta
+                             and abs(s.height(s.start)-y) <= step),
+                            key=lambda s: s.start, default=None)
+            if next_span:
+                end = next_span.start
+                dy = (next_span.height(end)-y)/(end-t)
+                path.append((t, end, Span(t, end, y-dy*t, dy, next_span.face)))
+                t, y = end, next_span.height(end)
+                continue
         if not options:
             return UNSUPPORTED
         gap = min(abs(s.height(t)-y) for s in options)
-        if gap > (step if path else delta):
+        if gap > (step if path else step + delta if steps else delta):
             return UNSUPPORTED
-        current = max((s for s in options if abs(s.height(t)-y) <= gap+EPS),
-                      key=lambda s: (s.dy, s.end))
+        current = climb or max((s for s in options if abs(s.height(t)-y) <= gap+EPS),
+                               key=lambda s: (s.dy, s.end))
+        if steps and not path and not _contact(current, t, y, step, delta):
+            return UNSUPPORTED
+        climb = None
         end = current.end
         for other in spans:
+            # A stair may have *several* leading edges over a continuous
+            # floor in one packet. Only step onto an attached riser on
+            # the crossed edge, never a suspended sheet at the same XZ.
+            at = other.start
+            if (steps and horizontal and t+EPS < at <= end+EPS and at < 1-EPS
+                    and delta < other.height(at)-current.height(at) <= step
+                    and abs(other.dy) <= horizontal):
+                top = (p[0]+at*(q[0]-p[0]), other.height(at), p[2]+at*(q[2]-p[2]))
+                if _riser(faces, other.face, top, current.height(at), delta):
+                    end, climb = at, other
             if other.dy <= current.dy or other.start > end or other.end <= t:
                 continue
             crossing = (current.y-other.y)/(other.dy-current.dy)
             if t+EPS < crossing < end and other.start-EPS <= crossing < other.end-EPS:
-                end = crossing
+                end, climb = crossing, None
         path.append((t, end, current))
         t, y = end, current.height(end)
-    if abs(q[1]-y) > delta or any(_blocked(w, p, q, path) for w in walls):
+    if any(_barrier(w, p, q, path, step if steps else 0.) for w in walls):
+        return Support('blocked') if steps else UNSUPPORTED
+    if abs(q[1]-y) > delta and not (steps and (
+            _contact(current, 1., q[1], step, delta)
+            or q[1] < p[1] and 0 < q[1]-y <= step and path[0][2].height(0) > y + delta)):
         return UNSUPPORTED
     return Support('supported', y, tuple(path))
+
+
+def _riser(faces, upper, top, lower_y, delta):
+    """The crossed edge must join a face reaching the current floor."""
+    vertices = set(upper.triangle)
+    for face in faces:
+        if (face is upper or face.body != upper.body
+                or min(v[1] for v in face.triangle) > lower_y + delta):
+            continue
+        edge = vertices.intersection(face.triangle)
+        if len(edge) == 2:
+            a, b = edge
+            if math.dist(a, top) + math.dist(top, b) <= math.dist(a, b) + EPS:
+                return True
+    return False
+
+
+def _step_across(faces, p, q, step, delta):
+    """A low curb may overlap a lower sheet that continues under it.
+
+    Trace from the old floor up to an exposed leading edge, then forward
+    on that edge. Never select the highest surface at the requested XZ.
+    """
+    edges = []
+    for face in faces:
+        a, b, c = face.triangle
+        ny = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
+        # A curb's vertical riser can intersect the chord just below its
+        # support (float32 rounding). A wall extends above both foot poses.
+        if face.body.layer == WALL or (abs(ny) <= EPS and
+                max(a[1], b[1], c[1]) > max(p[1], q[1]) + delta):
+            chord = Span(0., 1., p[1], q[1]-p[1], face)
+            if _blocked(face, p, q, ((0., 1., chord),)):
+                return Support('blocked')
+            continue
+        if ny <= EPS or q[1] <= p[1]:
+            continue
+        span = _clip(face, p, q)
+        if span and EPS < span.start < 1-EPS:
+            edges.append(span)
+    # Bound work in dense stacked scenery. Only cross a single step.
+    for span in sorted(edges, key=lambda s: s.start)[:TILE]:
+        t = span.start
+        x, z = (a + (b-a)*t for a, b in zip(p[::2], q[::2]))
+        top = (x, span.height(t), z)
+        before = trace(faces, p, top, step, step)
+        if not before.path or not delta < top[1]-before.height <= step:
+            continue
+        # The wider tolerance applies only to the vertical step itself.
+        if (abs(before.path[0][2].height(0)-p[1]) > delta
+                or not _riser(faces, span.face, top, before.height, delta)):
+            continue
+        after = trace(faces, top, q, step, delta)
+        if not after.path:
+            continue
+        path = []
+        for part, base, scale in ((before, 0., t), (after, t, 1-t)):
+            for lo, hi, seg in part.path:
+                start, end = base+scale*lo, base+scale*hi
+                full = Span(start, end, seg.y-base*seg.dy/scale, seg.dy/scale, seg.face)
+                path.append((start, end, full))
+        if not any(_blocked(f, p, q, path) for f in faces if f.body.layer == WALL):
+            return Support('supported', after.height, tuple(path))
+    return UNSUPPORTED
 
 
 def _checked(path, digest):
@@ -527,7 +688,7 @@ class GroundMotion:
             with self._lock:
                 self._pending.discard(request)
 
-    def query(self, scene, p, q):
+    def query(self, scene, p, q, *, steps=True):
         try:
             if _disabled() or not (tiles := _tiles(p, q)):
                 return UNAVAILABLE
@@ -552,6 +713,19 @@ class GroundMotion:
                     for z in _cells(*sorted((p[2], q[2]))):
                         for face in grid.get((x, z), ()):
                             faces[id(face)] = face
-            return trace(faces.values(), p, q, step, delta)
+            result = trace(faces.values(), p, q, step, delta, steps=steps)
+            if steps and faces and not result.path and result.status != 'blocked':
+                # A vertical wall can be the only loaded geometry on this
+                # line. Keep the original miss status if no wall or step fits.
+                crossing = _step_across(faces.values(), p, q, step, delta)
+                if crossing != UNSUPPORTED:
+                    return crossing
+            return result
         except (ValueError, TypeError, OverflowError, RuntimeError):
             return UNAVAILABLE
+
+
+@cache
+def shared():
+    """One lazy tile cache and worker for ground pursuit, independent of players."""
+    return GroundMotion()

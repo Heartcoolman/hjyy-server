@@ -7,7 +7,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.entities import player_avatar
+from tests.movement_clock import movement_clock
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import battle_hits, beginner_treasury as treasury, chapter, chapter_rules as rules
 from hjyy.services import dungeon, lunjian_battle as duel, p8_renwuzhi as persona, p11_dmj as dmj
@@ -84,7 +84,7 @@ class Stories(Loopback):
         self.enterContext(patch.object(story_monsters, 'time', SimpleNamespace(
             time=lambda: max(time.time(), self.combat_time))))
         ticks = count(time.monotonic() + 1, .5)
-        self.enterContext(patch.object(player_avatar, 'time', SimpleNamespace(
+        self.enterContext(movement_clock(SimpleNamespace(
             monotonic=lambda: next(ticks), time=time.time)))
         no = self.tw.get('renwuzhi_task_story', 1)['show_task'][0]
         peer.inbox.clear()

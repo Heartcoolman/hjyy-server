@@ -17,7 +17,7 @@ from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol import rpc_index
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import equipment, formula, growth, jingmai
+from hjyy.services import equipment, formula, growth, jingmai, p8_jieyi
 from hjyy.services.attribute_panel import ATTR_REQUEST, AttributePanel
 from hjyy.services.runtime import World
 from hjyy.services.tables import TableError
@@ -917,8 +917,11 @@ class JingmaiRuntimeTests(JingmaiCase, unittest.IsolatedAsyncioTestCase):
             app = Server(config)
             world = World(app)
             world.chat.restore = AsyncMock(return_value={})
-            # This restore fixture has no saved peddler or market listings.
-            db = SimpleNamespace(delivered=AsyncMock(), chat=AsyncMock(return_value={}))
+            # An empty directory query returns no row. Empty projections are maps.
+            async def chat(operation, *args):
+                return None if operation is p8_jieyi._directory else {}
+
+            db = SimpleNamespace(delivered=AsyncMock(), chat=chat)
             db.saved = None
 
             async def load_properties(entity, guid, schema, version, defaults, *,

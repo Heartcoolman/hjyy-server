@@ -499,7 +499,9 @@ class TaskRoutes(unittest.IsolatedAsyncioTestCase):
                    or (points[0] if points else pos))
         props = Properties(1, self.schema, LIVE_VERSION, state)
 
-        async def change_locked(player, op, mutate):
+        async def change_locked(player, op, mutate, *, extra_commit=None):
+            # This in-memory fixture covers only tasks without a mail transaction.
+            self.assertIsNone(extra_commit)
             with player.actor.properties.edit() as draft:
                 result = mutate(draft)
             return SimpleNamespace(revision=player.actor.properties.revision, result=result)

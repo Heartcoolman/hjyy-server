@@ -2,7 +2,7 @@
 
 `xinshou_info[6].task_finish=15250`。在 `tasks[15250].post_task` 中按 `school_no=(6,)` 选 15400，逐项核对前后链接。六项均为 `task_type=1`、`parallel_universes=23`、`open_level=task_level=1`。15405 指向 15406，本段止于 15405。
 
-独立安卓 A 从 26 步序章进入场景 23。初章六次交付各发生一次，实得 420 经验、10200 铜钱和两件装备。序章演练使用本机调级、调平手镯和定位，初章六步使用客户端交互和自动寻路。核对记录见本地 `runtime/HJYY-Dev/checks/overnight-1222/w5-island-chain.json`。
+独立安卓 A 从 26 步序章进入场景 23。初章六次交付各发生一次，实得 420 经验、10200 铜钱和两件装备。序章演练使用本机调级、调平手镯和定位，初章六步使用客户端交互和自动寻路。核对记录见本地 `checks/overnight-1222/w5-island-chain.json`。
 
 - 15400 的 `fetch_space_position` 在场景 23，`animation_no=(15400,)`、`animation_type=(1,)` 表示交付动画。
 - 15401 的 `event_npc_no=need_event_no=515104`，事件位置与 15400 接取点相同，见 `npcs[515104]` 和 `pre_task_dialogs[15401]`。

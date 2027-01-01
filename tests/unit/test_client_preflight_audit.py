@@ -12,7 +12,7 @@ from hjyy.sync import panel_defaults
 from hjyy.sync.live import CATALOG, restore_p8, restore_p9p11
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
-from scripts import preflight_client, preflight_routing, preflight_server
+from scripts import preflight_routing, preflight_server
 from scripts.client_preflight_audit import critical, history
 from tests.integration.preflight_realm import SAMPLE, snapshots
 from tests.unit import requires_archive
@@ -35,6 +35,8 @@ class Contracts(unittest.TestCase):
 
     @requires_archive
     def test_real_bytecode_tracks_aliases_dotted_paths_and_variable_subscripts(self):
+        from scripts import preflight_client
+
         paths = [p for p in preflight_client.standard.module_paths() if p.endswith((
             '/valentine_service.py', '/persona_drawcard_main.py', '/persona_xy_lottery.py',
             '/renwuzhi_task_service.py', '/damage_test_show.py', '/schedule2_exp_info.py',

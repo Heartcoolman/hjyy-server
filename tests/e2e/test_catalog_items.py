@@ -360,7 +360,7 @@ class CatalogItems(WorldCase):
                 await self.task_rpc(a, 'finish_task_back', 0, 24, {'task_no': number}, tid.encode())
                 xyz = tw.get('spaces.s74.trap', row['target_trap'])['position']
                 limits = owner.travel.limits
-                await asyncio.sleep(limits.burst / limits.max_speed)
+                await asyncio.sleep(limits.burst / a.properties['move_data']['speed'])
                 await a.send(a.movement(*xyz))
                 tasks = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(tasks[tid]['finish_enter_trap'], 1)

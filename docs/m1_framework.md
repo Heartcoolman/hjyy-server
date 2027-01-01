@@ -104,6 +104,6 @@ python3 -B scripts/emulator_report.py --m1
 
 ## 数据与复验边界
 
-日常库在 `runtime/data`，旧实验库在 `runtime/HJYY-Dev/server/data`，M1 仅使用 `runtime/HJYY-Dev/m1-server/data`。M1 日志在同级的 `logs` 目录。原文件校验和备份清单均通过。
+日常库在运行目录的 `data` 子目录，旧实验库在 `server/data`，M1 仅使用 `m1-server/data`。M1 日志在同级的 `logs` 目录。原文件校验和备份清单均通过。
 
 逐文件比较确认归档的 369,766 个文件全部存在。369,762 个内容相同，3 个与开发包相同，补丁信息文件只差版本字段。模拟器多一个既有的离线启动设置。与历史记录一致。未连接实体手机、未清空游戏数据、未改写备份。实验结束时游戏、模拟器和服务端均已退出，端口映射已移除。

@@ -7,7 +7,6 @@ movement}.py.
 import asyncio
 import copy
 from collections import Counter
-import math
 import random
 import sqlite3
 import unittest
@@ -564,10 +563,12 @@ class ArrivalTolerance(unittest.TestCase):
     def test_terrain_settling_is_bounded_by_the_horizontal_arrival_radius(self):
         travel = self.travel()
         travel.check((0, 0, 0), (0.3, -0.8, 0), 0, 0, 100.0, arrival_yaw=0.0)
-        self.assertAlmostEqual(travel.remaining, 4 - math.hypot(0.3, -0.8))
+        self.assertAlmostEqual(travel.remaining, 4 - .3)
+        self.assertAlmostEqual(travel.vertical_used, .8)
         travel = self.travel()
         travel.check((0, 0, 0), (0, -1.0, 0), 0, 0, 100.0, arrival_yaw=0.0)
-        self.assertAlmostEqual(travel.remaining, 3.0)
+        self.assertEqual(travel.remaining, 4.)
+        self.assertEqual(travel.vertical_used, 1.)
 
     def test_horizontal_offsets_beyond_tolerance_are_still_teleports(self):
         for xyz in ((0.6, 0, 0), (1, 0, 0), (0.4, 0, 0.4)):

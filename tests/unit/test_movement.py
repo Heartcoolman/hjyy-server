@@ -26,11 +26,13 @@ class MovementLimits(unittest.TestCase):
         self.assertEqual(self.travel.remaining, 0)
         for _ in range(30):
             with self.assertRaisesRegex(MoveError, 'distance_limit'):
-                self.travel.check((4, 0, 0), (4, 0.1, 0), 0, 0, 100.0)
-        self.travel.check((4, 0, 0), (4, 1, 0), 0, 10, 100.125)
+                self.travel.check((4, 0, 0), (4.1, 0, 0), 0, 0, 100.0)
+        self.travel.check((4, 0, 0), (4, .1, 0), 0, 0, 100.)
+        self.assertEqual(self.travel.remaining, 0)
+        self.travel.check((4, .1, 0), (4, 1, 1), 0, 10, 100.125)
         self.assertAlmostEqual(self.travel.remaining, 0.25)
         with self.assertRaises(MoveError):
-            self.travel.check((4, 1, 0), (4, 1, 5), 0, 1, 1000000.0)
+            self.travel.check((4, 1, 1), (4, 1, 6), 0, 1, 1000000.0)
         self.assertAlmostEqual(self.travel.remaining, 0.25)
         self.assertEqual(self.travel.updated, 100.125)
 
@@ -38,11 +40,11 @@ class MovementLimits(unittest.TestCase):
         for speed in (-1, 10.01, math.nan, math.inf):
             with self.assertRaisesRegex(MoveError, 'speed_range'):
                 self.travel.check((0, 0, 0), (0, 1, 0), 0, speed, 100.0)
-        self.travel.check((0, 0, 0), (0, 4, 0), 0, 10, 100)
-        self.travel.check((0, 4, 0), (0, 4, 0), 1, 0, 90)
+        self.travel.check((0, 0, 0), (0, 0, 4), 0, 10, 100)
+        self.travel.check((0, 0, 4), (0, 0, 4), 1, 0, 90)
         self.assertEqual(self.travel.updated, 100)
         with self.assertRaises(MoveError):
-            self.travel.check((0, 4, 0), (1, 4, 0), 0, 10, 100)
+            self.travel.check((0, 0, 4), (1, 0, 4), 0, 10, 100)
 
     def test_teleport_allows_ground_settling_and_limits_duplicate_corrections(self):
         self.travel.relocate(140)

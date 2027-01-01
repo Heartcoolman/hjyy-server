@@ -35,7 +35,7 @@ def _index():
 
 @lru_cache(maxsize=512)
 def scene(number):
-    """Frozen rows by serial_id, including dormant event gates."""
+    """Shared geometry by serial_id. Instances own activation, including dormant gates."""
     from .tables import _freeze, unique
 
     data = _index().get(number)
@@ -52,12 +52,64 @@ def ordinary(row):
             and row.get('collision_type') is None)
 
 
+def loaded(rows):
+    """Preloaded serials and their geometry, before instance events take over."""
+    return ((serial, row) for serial, row in rows.items() if row.get('is_loaded'))
+
+
 @lru_cache(maxsize=512)
 def initial(number):
     # WorldManager:1777–1794 filters race_road by the active boat lane.
     # No lane is authoritative in normal player movement.
-    return tuple(row for row in scene(number).values()
-                 if row.get('is_loaded') and not row.get('race_road') and ordinary(row))
+    return tuple(row for _, row in loaded(scene(number))
+                 if not row.get('race_road') and ordinary(row))
+
+
+class WallLedger:
+    """Instance switches over immutable HD geometry, keyed by (scene, raw space_id)."""
+
+    def __init__(self):
+        self._removed = {}
+        self._active = {}
+
+    def remove(self, scope_key, serials):
+        self._removed.setdefault(scope_key, set()).update(serials)
+
+    def set_active(self, scope_key, walls):
+        # An authoritative snapshot can also close a previously opened gate.
+        self._active[scope_key] = tuple(walls)
+        self._removed.pop(scope_key, None)
+
+    def clear(self, scope_key):
+        self._active.pop(scope_key, None)
+        self._removed.pop(scope_key, None)
+
+    def is_default(self, scene, scope_key):
+        return (scope_key[0] != scene or
+                scope_key not in self._active and scope_key not in self._removed)
+
+    def resolve(self, scene, scope_key, default=None):
+        if scope_key[0] == scene and scope_key in self._active:
+            walls = self._active[scope_key]
+        else:
+            walls = initial(scene) if default is None else tuple(default)
+        removed = self._removed.get(scope_key) if scope_key[0] == scene else None
+        if removed:
+            return tuple(wall for wall in walls if wall['serial_id'] not in removed)
+        return walls
+
+
+def ledger(world):
+    switches = getattr(world, '_wall_ledger', None)
+    if switches is None:
+        world._wall_ledger = switches = WallLedger()
+    return switches
+
+
+def blocked_segment(world, scene, space_id, old, new):
+    """Physical gates only. No player navigation, interaction or skill exceptions."""
+    walls = ledger(world).resolve(scene, (scene, space_id))
+    return any(crosses_wall(wall, old, new) for wall in walls)
 
 
 @dataclass(frozen=True, slots=True)

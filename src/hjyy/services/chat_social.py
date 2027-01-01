@@ -1,6 +1,9 @@
 """Owner-only TW profile callbacks, contacts and private messages."""
 import json
+import sqlite3
 import time
+
+from google.protobuf.message import DecodeError
 
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
@@ -14,6 +17,7 @@ from hjyy.sync.store import _unpack
 from . import b3_collect_look as looks, outfits, p9_equip_deep, p11_team
 from .chat import Profile, wall_ms
 from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
+from .client_hotfix import PROFILE_KEYS
 
 
 async def refresh(session, *, include_contacts=False):
@@ -156,24 +160,44 @@ async def _peer_panel(session, target, record):
         record['space'] = dict(space_no=player.actor.body.spaceno)
 
 
+def valid_callback(value):
+    return type(value) is int and 0 <= value < 2**63
+
+
+async def reject_profile(session, name, callback, reason):
+    # imp_rpc_helper:72 consumes (callback_id, dict). Never guess a missing
+    # ID: that would complete an unrelated pending request on this client.
+    if valid_callback(callback):
+        await session.reply('rpc_helper_from_server', callback, {})
+    else:
+        reason = 'invalid_callback'
+    session.app.gaps.record('local_query', name, reason, session=session)
+
+
 async def _profiles(session, peers, name, args):
-    # imp_rpc_helper:72 consumes (callback_id, dict), CommonPopPlayerInfo:1046
-    # looks up doc[pid]. Never project arbitrary fields requested by the caller.
-    values, host, callback = args[:3]
+    # CommonPopPlayerInfo:1046 looks up doc[pid]. Never project arbitrary
+    # fields requested by the caller, or return private fields in a batch.
     app = session.app
-    if type(callback) is not int or not 0 <= callback < 2**63:
-        return 'invalid_request'
+    callback = args[2] if len(args) >= 3 else None
+    if len(args) != len(PROFILE_KEYS[name]) or not valid_callback(callback):
+        return await reject_profile(session, name, callback, 'invalid_request')
+    values, host = args[:2]
+    if not local_host(app, host):
+        return await reject_profile(session, name, callback, 'invalid_host')
     if name == 'query_player_info':
         values = [values]
-    if not isinstance(values, list):
-        return 'invalid_request'
+    if (not isinstance(values, list) or not values
+            or len(args) == 4 and not isinstance(args[3], list)):
+        return await reject_profile(session, name, callback, 'invalid_request')
+    if len(values) > friends.PROFILE_LIMIT:
+        return await reject_profile(session, name, callback, 'batch_limit')
     try:
-        ids = {app.codec.parse(value) for value in values}
+        ids = tuple(dict.fromkeys(app.codec.parse(value) for value in values))
     except ValueError:
-        return 'invalid_target'
+        return await reject_profile(session, name, callback, 'invalid_target')
     records = {}
-    if local_host(app, host):
-        rows = await app.db.chat(store.profiles, app.config.server_id, ids)
+    try:
+        rows = await app.db.chat(friends.profiles, app.config.server_id, ids)
         for pid, base in rows.items():
             record = info(pid, base, peers, app.codec)
             # peer_equip_info:587 has no default, even for an offline target.
@@ -181,7 +205,13 @@ async def _profiles(session, peers, name, args):
             if name == 'query_player_info':
                 await _peer_panel(session, pid, record)
             records[record['id']] = record
+    except DecodeError:
+        return await reject_profile(session, name, callback, 'profile_decode_error')
+    except (sqlite3.Error, ValueError):
+        return await reject_profile(session, name, callback, 'storage_unavailable')
     await session.reply('rpc_helper_from_server', callback, records)
+    if len(records) < len(ids):
+        app.gaps.record('local_query', name, 'unknown_target', session=session)
 
 
 async def _recent(session, peers, target, host):
@@ -197,7 +227,7 @@ async def _recent(session, peers, target, host):
 
 
 async def control(session, peers, name, args):
-    if name.startswith('query_'):
+    if name in PROFILE_KEYS:
         return await _profiles(session, peers, name, args)
     app, pid = session.app, session.char.id
     try:
@@ -234,7 +264,7 @@ async def offline_profile(app, peers, data):
         return None
     if pid in peers:
         return None
-    rows = await app.db.chat(store.profiles, app.config.server_id, (pid,))
+    rows = await app.db.chat(friends.profiles, app.config.server_id, (pid,))
     if pid in rows:
         base = rows[pid]
         return Profile(pid, base['nickname'], base['level'], base['school'], base['body_type'])

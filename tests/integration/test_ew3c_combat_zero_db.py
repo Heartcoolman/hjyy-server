@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import time
 from unittest.mock import patch
 
+from hjyy.entities.avatar_members.imp_session import LOCAL_TIME_EVENT
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (battle_fields, battle_hits, battle_math, boss_ai,
                            combat, dungeon, dungeon_cues, dungeon_interactions, dungeon_mechanics,
@@ -324,6 +325,10 @@ class Realtime(Loopback):
         self.assertFalse(wars.war_pair(self.world, source, second))
         reply = await self.rpc(ally, gaps.ENTER, defender, attacker, back=prefix + 'enter_alliance_battle_back')
         self.assertEqual(reply[0], 0)
+        # The entry reply precedes guild notifications. Wait for the next
+        # frame on this session before forbidding SQL during the attack.
+        await ally.call('time_sync', self.now)
+        await ally.wait_rpc('client_sync', lambda a: a[0] == LOCAL_TIME_EVENT and a[1]['s'] == self.now)
         self.assertTrue(wars.war_pair(self.world, source, second))
         await peer.wait_for(lambda: all(p.actor.guid in source.view.members for p in (first, second)))
         for _, p in pairs:

@@ -113,7 +113,8 @@ ROOTS = {
                      children={'capacity': Rule(int, PRIVATE), 'count': _INT}),
 }
 PERMISSIONS_GROUPS = {
-    **{root: ('avatar/stuffs.StuffsBagBase',) for root, _ in STACK_TABS.values()},
+    # Resolve the concrete root from avatar/__init__ in tw_permissions.
+    # StuffsBagBase alone loses subclass VALUE_TYPE and its inherited fields.
     FORMATION: ('avatar/stuffs.ZhenFaStuffs', 'avatar/stuffs.StuffsBagBase'),
     BANK: ('avatar/bank.BankStuffs',),
     TEMP: ('avatar/temp_bag.TempBag',),

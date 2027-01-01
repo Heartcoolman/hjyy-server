@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2027-01-01T09:39:30+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 35,
+  "total_bytes": 10812,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "bath_place",
+      "file": "tables/bath_place.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 690,
+      "sha256": "7c79059532d41a3224e547dcc839a5aad66a47f82b5199f9510cc756cf0cd7da"
+    },
+    {
+      "table": "bath_perfume",
+      "file": "tables/bath_perfume.json",
+      "source": "bin_table",
+      "row_count": 33,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10122,
+      "sha256": "b87befd4da590ed087744dfca1edf789148933ba40f496aa3bd8549b9bc169bc"
+    }
+  ],
+  "failures": []
+}

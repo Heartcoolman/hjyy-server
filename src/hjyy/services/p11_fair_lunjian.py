@@ -18,7 +18,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.schema import View
-from . import battle_effects, day_play, equipment, growth, lunjian, p11_treasure_guild_war as treasure
+from . import airwalls, battle_effects, day_play, equipment, growth, lunjian, p11_treasure_guild_war as treasure
 from .formula import evaluate
 from .movement import movement_delivery
 
@@ -83,12 +83,16 @@ def play(tw, key):
     return tw.get(ROOT, 1)['open_level_link_gameplay' + suffix(key)]
 
 
-def check_entry(tw, key, bases, now):
+def ignore_schedule(config):
+    return config.runtime_mode == 'debug' and config.ignore_pvp_schedule
+
+
+def check_entry(tw, key, bases, now, *, config):
     number = play(tw, key)
     row = tw.get('play_index', number)
     require(all(max(row['open_level'], row['require_level']) <= b['level'] <= 129
                 for b in bases), LOW)
-    require(treasure.activity_open(tw, number, now), CLOSED)
+    require(ignore_schedule(config) or treasure.activity_open(tw, number, now), CLOSED)
     require(len(bases) == tw.get('pvp_battle', PROFILES[key])['battle_num'], TEAM_SIZE)
     require(len({b['school'] for b in bases}) == len(bases), SAME_SCHOOL)
     for base in bases:
@@ -239,6 +243,12 @@ def teji_pool(tw, rng=RANDOM):
     return dict(zip(sorted(skills), rng.sample(slots, min(len(skills), len(slots)))))
 
 
+def open_barriers(world, room):
+    barriers = list(world.tw.get('pvp_battle', PROFILES[room.key])['barrier'])
+    airwalls.ledger(world).remove((room.scene, room.raw), barriers)
+    return barriers
+
+
 def activate(tw, room, member):
     for no in member.selected & PASSIVES:
         battle_effects.apply(member.effects, tw, no, room.starts, room.scene, battle=True)
@@ -332,8 +342,8 @@ def refresh(data, tw, now):
     root = data[ROOT]
     for end in ('', '_1'):
         then = root['last_finish_time' + end]
-        if then and day_play.game_day(tw, then) < day_play.game_day(tw, now):
-            root['day_finish_num' + end] = root['has_reward' + end] = 0
+        lunjian.refresh_day(root, tw, now, end)
+        if root['last_finish_time' + end] > then:
             data['p11_pvp']['bonus_' + (SINGLE if end else TEAM)] = {}
     # avatar/arena.py:55, top_limit_wanfa[3]. Same shared week as ordinary 论剑.
     arena = data['arena']
@@ -354,16 +364,19 @@ def outcome(tw, data, key, report):
     # FairLunjianService.get_next_season_time:517, use the TW game
     # day's month so 00:00–04:59 on the first still belongs to the old one.
     local = day_play.game_day(tw, now)
-    row['season'] = (local.year * 12 + local.month - 1) // season['duration']
+    row['season'] = max(row.get('season', 0), (local.year * 12 + local.month - 1) // season['duration'])
     before = row.get('score', tw.get('lunjian', 1)['init_score'])
     new = score(tw, before, report['allied'], report['enemy'], result)
     row.update(score=new, delta_score=new-before)
     root['score'] = new
     stage = _advance(tw, row, result)
     end = '_1' if key == SINGLE else ''
+    last = root['last_finish_time' + end]
+    if last and local < day_play.game_day(tw, last):
+        return 0, ()
     total = 'day_finish_num' + end
     root[total] += 1
-    root['last_finish_time' + end] = now
+    root['last_finish_time' + end] = max(last, int(now))
     if root[total] == conf['daily_total_reward_times' + suffix(key)]:
         # Freeze the daily roll in the same transaction as the fifth result.
         # A full bag, roster change, or reconnect must not reroll this pack.
@@ -388,6 +401,7 @@ def claim(world, data, key, now):
     refresh(data, tw, now)
     cfg = tw.get(ROOT, 1)
     end = '_1' if key == SINGLE else ''
+    require(lunjian.refresh_day(root, tw, now, end), TOO_FEW)
     require(root['day_finish_num' + end] >= cfg['daily_total_reward_times' + suffix(key)], TOO_FEW)
     require(not root['has_reward' + end], TAKEN)
     reward = cfg['daily_total_reward' + suffix(key)]
@@ -419,6 +433,8 @@ def select_schools(tw, data, now):
     day = day_play.game_day(tw, now)
     schools = sorted(tw.rows['school_show'])
     chosen = root['select_schools']
+    if root['day_time'] and day_play.game_day(tw, root['day_time']) > day:
+        return list(chosen)
     if (not root['day_time'] or day_play.game_day(tw, root['day_time']) != day
             or len(chosen) != count or len(set(chosen)) != count or not set(chosen) <= set(schools)):
         require(0 < count <= len(schools), 800004)

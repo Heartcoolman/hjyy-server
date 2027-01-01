@@ -3,12 +3,11 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
-from hjyy.protocol.entity_id import IdCodec, new_id
+from hjyy.protocol.entity_id import new_id
 from hjyy.services import airwalls, dungeon_cues, lunjian_battle, movement
 from hjyy.services.combat import Cast
 from hjyy.services.tables import BUILD, TableError
@@ -124,18 +123,22 @@ class Motion(unittest.IsolatedAsyncioTestCase):
     def test_arena_removes_only_matched_serials_in_the_started_copy(self):
         self.home.spaceno = 1066
         p = self.p
-        self.world.app.codec = IdCodec('base64')
         p.space_id = new_id()
-        battle = SimpleNamespace(arena=1066, space_id=self.world.app.codec.wire(p.space_id), started=0.)
+        book = airwalls.ledger(self.world)
+        scene = self.home.spaceno
+        key = scene, p.space_id
+        book.set_active(key, airwalls.initial(scene))
+
         def active():
             return {w['serial_id'] for w in movement._active_walls(p)}
-        with patch.object(lunjian_battle, 'battle_for', return_value=battle):
-            before = active()
-            battle.started = 1.
-            self.assertEqual(before - active(), set(lunjian_battle._barriers(self.tw, battle.arena)))
-            self.assertIn(30, active())
-            battle.space_id = None
-            self.assertEqual(active(), before)
+
+        before = active()
+        gates = lunjian_battle._barriers(self.tw, scene)
+        book.remove(key, gates)
+        self.assertEqual(before - active(), set(gates))
+        self.assertIn(30, active())
+        p.space_id = new_id()
+        self.assertEqual(active(), before)
 
     def test_live_dungeon_switches_do_not_reopen_or_share_defaults(self):
         self.home.spaceno = scene = 2040
@@ -143,12 +146,11 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         rows = self.tw.rows['spaces.s2040.dynamic_airwall']
         loaded = next(k for k,r in rows.items() if r.get('is_loaded'))
         dormant = next(k for k,r in rows.items() if not r.get('is_loaded'))
-        flow = SimpleNamespace(scene=scene, active_walls={loaded}, boss_walls={dormant},
-                               dynamic_airwalls=rows)
-        self.world.dungeons = SimpleNamespace(instance_for_player=lambda _: SimpleNamespace(flow=flow))
+        scope = scene, self.p.space_id
+        book = airwalls.ledger(self.world)
+        book.set_active(scope, (rows[loaded], rows[dormant]))
         self.assertEqual({w['serial_id'] for w in movement._active_walls(self.p)}, {loaded, dormant})
-        flow.active_walls.clear()
-        flow.boss_walls.clear()
+        book.set_active(scope, ())
         self.assertEqual(list(movement._active_walls(self.p)), [])
         self.assertIn(rows[loaded], airwalls.initial(scene))
 

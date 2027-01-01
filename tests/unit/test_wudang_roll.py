@@ -102,7 +102,8 @@ class WudangRoll(unittest.IsolatedAsyncioTestCase):
                     await self.pay()
                 await self.sample(.033, .554)
                 if case == 'end':
-                    self.assertIsNone(p.combat.end(p, [400, 0, 2], 100.06))
+                    # An early end freezes less than the next 6.064 m sample.
+                    self.assertIsNone(p.combat.end(p, [400, 0, 2], 100.04, received_at=100.04))
                 elif case == 'epoch':
                     p.view.epoch += 1
                 elif case == 'relocate':

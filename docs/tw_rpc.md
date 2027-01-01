@@ -13,7 +13,7 @@
 
 ## 当时仅凭回调筛选的历史候选
 
-本轮只读核对 `runtime/HJYY-Dev/catalog-server/logs/unknown_rpc.jsonl` 中的实体记录。2026 年 12 月 22 日 19 时 36 分的本机样本有 254 条，涉及 59 个不同编号。55 个可直接查到，余下 4 个各出现 5 次。20 条记录的 `positional_count` 都为 3，`keyword_count` 都为 0，`arguments` 的类型标签均为 `int`、`float`、`list`。只核对类型，不提取实参、账号和会话信息。
+本轮只读核对 `catalog-server/logs/unknown_rpc.jsonl` 中的实体记录。2026 年 12 月 22 日 19 时 36 分的本机样本有 254 条，涉及 59 个不同编号。55 个可直接查到，余下 4 个各出现 5 次。20 条记录的 `positional_count` 都为 3，`keyword_count` 都为 0，`arguments` 的类型标签均为 `int`、`float`、`list`。只核对类型，不提取实参、账号和会话信息。
 
 台服 `rpc_catalog_full.json` 的 `by_name` 和 `by_index` 可直接核对下列四个回调。声明均位于 `hexm/client/net/entities/avatar_members/imp_player_setting.py` 的 `PlayerAvatarMember`，类型为 `CLIENT_STUB`。下行只声明 `action` 与 `errcode` 两个 `Int`，不能推断上行的三个参数如何解释。
 

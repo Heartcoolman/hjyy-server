@@ -1070,13 +1070,14 @@ class MailGmServiceTests(_MailLoopback):
         self.assertEqual(text(ok_back[2]), res_on['eid'])
         self.assertEqual(player.actor.properties.snapshot_root('base', View.STORE).get('gold', 0), 300)
 
-        # Pure offline GmService(db_path=...) without running app writes to sqlite and is readable.
+        # Only an explicitly authorized standalone writer may bypass the running server.
         other_path = self.root / 'standalone.sqlite3'
         tmp_db = Database(other_path)
         await tmp_db.open()
         await tmp_db.close()
 
-        gm_off = GmService(mode='offline', db_path=other_path, log_dir=self.root / 'gm_off_logs')
+        gm_off = GmService(mode='offline', db_path=other_path, log_dir=self.root / 'gm_off_logs',
+                           allow_offline_mail=True)
         r_off = await gm_off.send_mail(raw_other.hex(), '离线库直发', 'c', {'stuffs': [(ITEM_BOX, 2)]})
         self.assertTrue(r_off['ok'])
         listed = await gm_off.list_emails(raw_other)

@@ -23,6 +23,7 @@ class Social(Loopback):
         return packet['data']
 
     async def match(self):
+        self.use_lunjian_window()
         coop.IDX_MAP[calculate_rpc_index('arena_do_event')] = 'arena_do_event'
         a, left = await self.new_peer(0, level=19)
         b, right = await self.new_peer(1, level=19)

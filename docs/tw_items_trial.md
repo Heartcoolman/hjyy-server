@@ -8,12 +8,12 @@
 
 ```sh
 python3 -B scripts/verify_tw_items_trial.py
-python3 -B scripts/verify_tw_items_trial.py --out runtime/HJYY-Dev/checks/tw-live/item-trial-rerun.json
+python3 -B scripts/verify_tw_items_trial.py --out item-trial-rerun.json
 ```
 
 ## 五个操作时段
 
-脚本读取 `runtime/HJYY-Dev/checks/tw-live` 下同名的 `.start` 和 `.stop`，在 `catalog-server/logs/unknown_rpc.jsonl` 中同时按时间、会话和方法查找。每条样本均来自游戏内的 PlayerAvatar，使用 `rpc_use_stuff`，带一个字节串位置参数，没有关键字参数。方法编号、方向和一参调用来自明文 `rpc_catalog_full.json`。日志行号从 1 开始。
+脚本读取 `checks/tw-live` 下同名的 `.start` 和 `.stop`，在 `catalog-server/logs/unknown_rpc.jsonl` 中同时按时间、会话和方法查找。每条样本均来自游戏内的 PlayerAvatar，使用 `rpc_use_stuff`，带一个字节串位置参数，没有关键字参数。方法编号、方向和一参调用来自明文 `rpc_catalog_full.json`。日志行号从 1 开始。
 
 | 操作截图 | 角色组 | 日志行 | 会话内第几次 | 匹配模板 | 候选外观 |
 | --- | --- | --- | --- | --- | --- |

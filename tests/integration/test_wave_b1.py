@@ -1,5 +1,6 @@
 """TW 63.1.1.79 B1. Disposable SQLite, real 127.0.0.1:0 TCP/Protobuf peers."""
 import asyncio
+from copy import deepcopy
 from uuid import uuid4
 
 from hjyy.entities.avatar_members import imp_p9_zongpai as bqk
@@ -141,7 +142,16 @@ class WaveB1(Loopback):
         self.assertEqual(self.snapshot(role), saved)
         await self.restart()
         peer, role = await self.resume(0)
-        self.assertEqual(peer.props['bqk_data'], saved['bqk_data'])
+        self.assertEqual(self.snapshot(role)['bqk_data'], saved['bqk_data'])
+        # common/container/item.py:38–40 projects both ItemBag keys to the
+        # owner. Neither the ring nor the point stores that synthetic field.
+        expected = deepcopy(saved['bqk_data'])
+        ring = expected[school][number][1]
+        node = ring['point_data'][point['point_id']]
+        self.assertNotIn('ID', ring)
+        self.assertNotIn('ID', node)
+        ring['ID'], node['ID'] = 1, point['point_id']
+        self.assertEqual(peer.props['bqk_data'], expected)
 
     async def test_skill_funding_then_upgrade_only_spends_once(self):
         peer, role = await self.new_peer(0, level=69, school=1)

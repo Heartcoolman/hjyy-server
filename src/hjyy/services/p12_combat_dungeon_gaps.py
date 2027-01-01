@@ -45,7 +45,7 @@ import random
 import time
 from time import perf_counter
 from collections import defaultdict, deque
-from contextlib import AsyncExitStack
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -687,9 +687,10 @@ class Fields:
             else:
                 await self.manager.commit(player, update)
 
-    def valid_target(self, player, link, eid):
+    def valid_target(self, player, link, eid, *, phase=None):
+        zone = phase or link.zone
         actor = combat.visible(self.world, player, eid)
-        if not actor or not combat.valid_party(player, actor, link.zone.row):
+        if not actor or not combat.valid_party(player, actor, zone.row):
             return
         if actor.entity.kind == 'Monster':
             if (actor.body.attrs['HP'] <= 0 or actor.body.resolving or actor.body.retired
@@ -698,7 +699,7 @@ class Fields:
                 return
         elif not _alive(self.world.players.get(actor.guid)):
             return
-        if battle_fields._inside(self.world, link.zone, actor):
+        if battle_fields._inside(self.world, zone, actor):
             return actor
 
     async def contacts(self, player, link, command, args, group, now):
@@ -888,13 +889,15 @@ class Fields:
             if (type(ids) is not list or not all(type(eid) is bytes for eid in ids)
                     or len(set(ids)) != len(ids)):
                 return 'invalid_candidates'
-            if any(not (actor := combat.visible(self.world, player, eid))
-                   or not battle_fields._inside(self.world, zone, actor) for eid in ids):
-                return 'candidate_outside_area'
 
         def matching_receipt():
             for index, (number, targets) in zone.receipts.items():
-                if not hit and not targets:
+                # Nonempty receipts get a miss snapshot only on a complete
+                # kill. Require a recorded victim among the raw candidates.
+                # Either acknowledgement consumes the same receipt once.
+                if (not hit and index in zone.miss_candidates
+                        and (not targets or not targets.isdisjoint(ids))
+                        and zone.miss_candidates[index].issuperset(ids)):
                     return index
                 if hit and number == data[1] and targets.issuperset(ids):
                     return index
@@ -904,30 +907,46 @@ class Fields:
             due = (zone.index < len(zone.timers) and now >= zone.start + zone.timers[zone.index]
                    and any(f is zone for f in player.combat.fields))
             if not due:
+                if not hit and zone.miss_candidates:
+                    return 'candidate_outside_area'
                 if zone.receipts:
                     return 'pulse_target_mismatch' if hit else 'nonempty_pulse'
                 if zone.index and zone.index == link.acknowledged:
                     return 'duplicate_pulse'
                 return 'pulse_not_due' if zone.index < len(zone.timers) else 'no_pulse'
             row = zone.pulse_row()
+            phase = zone if row is zone.row else replace(zone, row=row)
+            from . import p11_battlefield
+            groups = p11_battlefield.field_targets(self.world, player, phase, now)
+            def opponents():
+                if groups is not None:
+                    return groups[1]
+                return battle_fields._field_mobs(self.world, player, phase)
+
             if hit:
                 if data[1] != row['no']:
                     return 'wrong_field_phase'
-                targets = [self.valid_target(player, link, eid) for eid in ids]
+                targets = [self.valid_target(player, link, eid, phase=phase) for eid in ids]
                 if not all(targets):
                     return 'invalid_hit_target'
                 mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
-                if mobs and row.get('damage_calc_type') in (1, 2, 3):
-                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, zone)}
-                    if not chosen.issuperset(mobs):
+                if row.get('damage_calc_type') in (1, 2, 3) and (mobs or groups is not None):
+                    chosen = {actor.entity.wire_id for actor in opponents()}
+                    if not chosen.issuperset(ids if groups is not None else mobs):
                         return 'target_not_selected'
-            elif 0 in (row.get('target_party') or ()) and battle_fields._field_mobs(self.world, player, zone):
-                return 'nonempty_pulse'
+            else:
+                if ids and not battle_fields.raw_candidates(self.world, player, phase).issuperset(ids):
+                    return 'candidate_outside_area'
+                if (0 in (row.get('target_party') or ())
+                        and (battle_fields.duel_target(self.world, player, phase)
+                             or opponents())):
+                    return 'nonempty_pulse'
             await battle_fields.fire_due(self.world, player, zone, now)
             index = matching_receipt()
             if index is None:
                 return 'pulse_unconfirmed'
         del zone.receipts[index]
+        zone.miss_candidates.pop(index, None)
         if hit:
             link.sequence[b'hit'] = token
         link.acknowledged += 1
@@ -1795,6 +1814,13 @@ def _participants(world, player, name, args):
         item = world.dungeons.rescues.pending.get(pid_of(player))
         if item and item.rescuer:
             owners.update({p.actor.guid: p for p in (item.caller, item.rescuer)})
+    elif name in ('mf_hit', 'mf_hit_none'):
+        data = args if name == 'mf_hit_none' else args[-1] if args else None
+        if isinstance(data, (list, tuple)) and data and type(data[0]) is bytes:
+            link = world.p11_team.fields.by_owner.get(pid_of(player), {}).get(data[0])
+            if link and link.zone.index < len(link.zone.timers):
+                for peer in battle_fields.pulse_participants(world, player, link.zone):
+                    owners[peer.actor.guid] = peer
     elif name == 'mf_trigger_hit_by_skill':
         # The heal target is selected under these locks, never by a client ID.
         if team := world.teams.by_member.get(pid_of(player)):
@@ -1803,11 +1829,10 @@ def _participants(world, player, name, args):
                     owners[peer.actor.guid] = peer
     elif name == 'combat_avatar_hit':
         data, = args
-        if type(data) is list and len(data) == 7 and (targets := _targets(data[5])):
-            for key in targets:
-                if (peer := world.teams.active(key)) and peer.actor.guid in player.view.members:
-                    owners[peer.actor.guid] = peer
-    return sorted(owners.values(), key=lambda p: p.actor.guid)
+        if type(data) is list and len(data) == 7 and _targets(data[5]):
+            from hjyy.entities.avatar_members.imp_combat import hit_participants
+            return hit_participants(world, player, data[5])
+    return tuple(owners.values())
 
 
 async def _request_locked(world, player, name, args):
@@ -1850,21 +1875,19 @@ async def request(session, name, args):
     if not player or player.session is not session:
         return False
     started = perf_counter()
-    participants = _participants(world, player, name, args)
-    async with AsyncExitStack() as stack:
-        for peer in participants:
-            await stack.enter_async_context(peer.lock)
-        locked = {p.actor.guid: p for p in participants}
-        if (any(world.teams.active(pid_of(p)) is not p for p in participants)
-                or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
-            return False
-        if name.startswith(('combat_', 'mf_')):
-            stack.enter_context(combat.observe(session, name, started))
-        accepted = await _request_locked(world, player, name, args)
-        if not accepted and not name.startswith('mf_'):
-            session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)
-    # Same order as P11. Do not hold a second character's lock during delivery.
-    async with player.lock:
-        if world.teams.active(pid_of(player)) is player:
-            await world.p11_team.deliver(player)
+    hot = name.startswith(('combat_', 'mf_'))
+    with combat.observe(session, name, started) if hot else nullcontext():
+        owners = _participants(world, player, name, args)
+        async with combat.participants(owners) as locked:
+            if (any(world.teams.active(pid_of(p)) is not p for p in owners)
+                    or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
+                return False
+            accepted = await _request_locked(world, player, name, args)
+            if not accepted and not name.startswith('mf_'):
+                session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)
+        # Delivery may need to wait for the owner again, never for a peer.
+        async with combat.participants((player,)):
+            if world.teams.active(pid_of(player)) is player:
+                with combat.measure_phase('push_ms'):
+                    await world.p11_team.deliver(player)
     return bool(accepted)

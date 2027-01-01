@@ -1,4 +1,5 @@
 """Revival during a boss fight, using the TW scene and revival rules."""
+import asyncio
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
@@ -26,7 +27,7 @@ class DungeonRevive(unittest.IsolatedAsyncioTestCase):
         session = Mock(reply=AsyncMock())
         session.entity.wire_id = b'hero'
         player = SimpleNamespace(actor=actor, session=session, combat=Combat(dead=True),
-                                 travel=None, view=SimpleNamespace(epoch=1))
+                                 lock=asyncio.Lock(), pending=False, travel=None, view=SimpleNamespace(epoch=1))
 
         def commit(owner, operation, change):
             change(state)
@@ -37,7 +38,8 @@ class DungeonRevive(unittest.IsolatedAsyncioTestCase):
                                members_in_space={b'hero'}, boss_in_combat=True)
         world.dungeons.instances[b'space'] = inst
 
-        self.assertEqual(await revive(world, player, 'revive_inplace', 1), 'boss_in_combat')
+        async with player.lock:
+            self.assertEqual(await revive(world, player, 'revive_inplace', 1), 'boss_in_combat')
         world.change_locked.assert_not_awaited()
         self.assertTrue(player.combat.dead)
         self.assertEqual(state['attr']['HP'], 0)
@@ -45,7 +47,10 @@ class DungeonRevive(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state[NORMAL_BAG][b'item']['wrap_count'], 1)
 
         inst.boss_in_combat = False
-        self.assertIsNone(await revive(world, player, 'revive_inplace', 2))
+        async with player.lock:
+            self.assertIsNone(await revive(world, player, 'revive_inplace', 2))
+        actor.stop_run.assert_called_once()
+        session.reply.assert_not_awaited()
         self.assertFalse(player.combat.dead)
         self.assertEqual(state['attr']['HP'], state['attr']['HP_MAX'] * row['i_hp_ratio'] // 100)
         self.assertFalse(state['base']['dead_client_info'])

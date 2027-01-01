@@ -240,6 +240,7 @@ class CombatAndProtocols(Loopback):
         await self.duel_heal(p11_spar)
 
     async def test_lunjian_cast_threshold_and_self_heal(self):
+        self.use_lunjian_window()
         await self.duel_heal(lunjian_battle)
 
     async def test_airwall_owner_scene_copy_and_identity(self):

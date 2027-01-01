@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
-from hjyy.services import battle_range, chapter, qinggong, story_navigation
+from hjyy.gateway import session as gateway_session
+from hjyy.services import actions, battle_range, chapter, qinggong, story_navigation
 from tests.integration import test_dungeon_coop as coop, test_wave1c_story as story
 from tests.integration.lv129_support import Loopback
 
@@ -30,7 +31,7 @@ class Motion(Loopback):
         self.tick = 0
         start = time.monotonic() + 1
         clock = SimpleNamespace(monotonic=lambda: start + self.tick / 1000, time=time.time)
-        for module in (player_avatar, qinggong, story_navigation):
+        for module in (gateway_session, actions, player_avatar, qinggong, story_navigation):
             self.enterContext(patch.object(module, 'time', clock))
 
     async def barrier(self, peer):
@@ -181,6 +182,9 @@ class Ship(Loopback):
         await self.keyword_call(peer, 'combat_skill_start_cd', skill_id=[605])
         await peer.call('rpc_combat_skill_end', [605, 0, 2])
         await self.barrier(peer)
+        # The former task-specific residual is gone. Split the unobserved
+        # 332 s gap into ordinary, speed-bounded steps along the logged chord.
+        await self.pose(peer, 332195, (origin[0], -26.05593, (73.86101 + 79.032) / 2))
         for tick, xyz in [
                 (332795, (37.3653, -26.2587, 79.032)), (333079, (38.4179, -26.3412, 78.4557)),
                 (333481, (40.1721, -26.5364, 77.4951)), (333923, (42.1017, -26.6411, 76.4385)),
@@ -212,10 +216,15 @@ class Ship(Loopback):
         await self.keyword_call(peer, 'stop_local_move', pos=end, b=True)
         await self.barrier(peer)
         self.assertEqual(role.actor.body.position, self.tw.get('tasks', 50608)['target_position'])
+        # A late airborne Y is not a second takeoff from the checked floor.
+        ground = role.actor.body.position
         await self.pose(peer, 347572, (77.93, -15.4837, 116.06))
+        self.assertEqual(role.actor.body.position, ground)
+        self.assertEqual(self.server.counters['rejected_moves'], 1)
+        await self.pose(peer, 347692, ground)
         await self.objective(peer, tid, 'finish_task_position', chapter.rules.DESTINATION)
         await self.finish(peer, tid)
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['rejected_moves'], 1)
         await self.restart()
         peer, role = await self.resume(0)
         self.assertTrue(self.snapshot(role)[chapter.FINISHED][50608])

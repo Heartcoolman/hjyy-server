@@ -139,6 +139,9 @@ WAVE5C_MINGGE_BRIDGE = EXPORT / 'supplements/tw-typed-wave5c-mingge-bridge'
 WAVE6B_BIND_MALL = EXPORT / 'supplements/tw-typed-wave6b-bind-mall'
 WAVE7D_SHOPS_EFFECTS = EXPORT / 'supplements/tw-typed-wave7d-shops-effects'
 WAVE9A_SENSITIVE = EXPORT / 'supplements/tw-typed-wave9a-sensitive'
+EW10C_SCLETTER = EXPORT / 'supplements/tw-typed-ew10c-scletter'
+EW9C_BATH = EXPORT / 'supplements/tw-typed-ew9c-bath'
+EW9C_WATER = EXPORT / 'supplements/tw-typed-ew9c-bath-pyc'
 WAVE9C_FISHPOINT = EXPORT / 'supplements/tw-typed-wave9c-fishpoint'
 EW3D_SMALLGIFT = EXPORT / 'supplements/tw-typed-ew3d-smallgift'
 EW4A_LOOK_PLAN = EXPORT / 'supplements/tw-typed-ew4a-look-plan'
@@ -198,8 +201,9 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                WAVE3D2_JAIL: 4, WAVE2D2_RENWUZHI: 17, WAVE5C_MINGGE_BRIDGE: 6,
                WAVE6B_BIND_MALL: 2, WAVE7D_SHOPS_EFFECTS: 8, WAVE9A_SENSITIVE: 2,
                WAVE9C_FISHPOINT: 1, EW3D_SMALLGIFT: 1, EW4A_LOOK_PLAN: 4,
-               EW5D_P2TABLES: 17, EW5D_P2TABLES_PYC: 1}
-INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
+               EW5D_P2TABLES: 17, EW5D_P2TABLES_PYC: 1, EW9C_BATH: 2, EW9C_WATER: 1,
+               EW10C_SCLETTER: 1}
+INT_KEY_GROUPS = {EW10C_SCLETTER, EW9C_BATH, EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
                   P7_PVE, P7_FENXI, MONEY_EXCHANGE,
@@ -218,7 +222,7 @@ SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',
                P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple'),
                B2_PYC: ('tuple',),
                B3_PYC: ('int', 'str', 'tuple'), WAVE9C_FISHPOINT: ('int',),
-               EW5D_P2TABLES_PYC: ('tuple',)}
+               EW5D_P2TABLES_PYC: ('tuple',), EW9C_WATER: ('int',)}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in
@@ -282,6 +286,22 @@ def _integer(n):
 
 def _key_labels(value):
     return list(value) if isinstance(value, (tuple, list)) else [value]
+
+
+WALLETS = ROOT / 'data/tw_wallets.json'
+WALLET_DIGEST = 'c26a165992399fa2c05641932ceb0ad6e28bc1b02394e3ba0dd454ae19da3621'
+
+
+def wallet_catalog():
+    if WALLETS.resolve() != WALLETS:
+        raise TableError('wallets', reason='redirected_lock')
+    raw = WALLETS.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != WALLET_DIGEST:
+        raise TableError('wallets', reason='file_checksum')
+    doc = json.loads(raw, object_pairs_hook=unique)
+    if doc.get('build') != BUILD:
+        raise TableError('wallets', reason='build')
+    return {int(k): v for k, v in doc['base'].items()}, frozenset(doc['festival'])
 
 
 def supplement_lock():

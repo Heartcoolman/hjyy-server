@@ -19,7 +19,7 @@ from hjyy.sync import b2_zongmen as fields
 from hjyy.sync.live import FieldError
 from hjyy.sync.zongmen import ROOT, disciple_levels
 from hjyy.sync.zongmen_draw import CARDS
-from . import item_routing, zongmen, zongmen_buildings as bd, zongmen_tasks
+from . import economy_core, item_routing, zongmen, zongmen_buildings as bd, zongmen_tasks
 from .zongmen_buildings import Refused
 from .zongmen_cultivate import LEADER, TRAIN_HALL
 
@@ -170,9 +170,8 @@ class Sect:
         check(row and count > 0, 150277)
         self.gate(row)
         root = self.state[ROOT]
-        if self.obj.get('shop_day') != self.day:
+        if economy_core.advance_period(self.obj, 'shop_day', self.day):
             root['shop_buy_cnt'] = {}
-            self.obj['shop_day'] = self.day
         bought = root['shop_buy_cnt']
         check(bought.get(goods, 0) + count <= row['limit_max'], 209839, 'limit')
         self.pay(zip(row['currency_type'], row['price'], strict=True), count)
@@ -484,8 +483,8 @@ class Sect:
             raise Refused(CLOSED, 'monster_limit')
         meta = self.rows['zongmen_map_resource'][event['no']]
         limit = self.rows['zongmen_random_events_common'][1]['max_caiji']
-        if self.obj.get('event_day') != self.day:
-            self.obj.update(event_day=self.day, r_num=0)
+        if economy_core.advance_period(self.obj, 'event_day', self.day):
+            self.obj['r_num'] = 0
         check(self.obj['r_num'] < limit, CLOSED, 'daily_limit')
         self.power(team['mem'], meta['tili_fee'])
         self.obj['r_num'] += 1
@@ -548,7 +547,7 @@ class Sect:
         stage = info.get('passed', 0)
         row = self.rows.get(f'zongmen_tollgate_tower_{tower}', {}).get(stage)
         check(row and stage, 209794)
-        check(info.get('sweep_day') != self.day, 209795)
+        check(info.get('sweep_day', 0) < self.day, 209795)
         for reward in row['saodang_reward']:
             self.reward(reward)
         info['sweep_day'] = self.day

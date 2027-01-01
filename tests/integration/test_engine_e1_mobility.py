@@ -11,8 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
+from hjyy.gateway import session as gateway_session
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import mounts, qinggong, story_navigation, xianyu_roof
+from hjyy.services import actions, mounts, qinggong, story_navigation, xianyu_roof
 from hjyy.services.movement import Motion
 from hjyy.services.tw_contracts import sync_event
 from tests.integration import test_dungeon_coop as coop, test_wave1c_story as story
@@ -154,7 +155,7 @@ class Mobility(Loopback):
         self.ms = 0
         base = time.monotonic() + 60
         clock = SimpleNamespace(monotonic=lambda: base + self.ms / 1000, time=time.time)
-        for module in (player_avatar, qinggong, mounts, story_navigation, xianyu_roof):
+        for module in (gateway_session, actions, player_avatar, qinggong, mounts, story_navigation, xianyu_roof):
             self.enterContext(patch.object(module, 'time', clock))
         # The dispatcher keeps a separate copy of each reloadable handler.
         handler = self.routes.by_name['rpc_start_cutscene'].handler

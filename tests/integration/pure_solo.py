@@ -16,7 +16,7 @@ from unittest.mock import patch
 from hjyy.app import Server
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import chapter_rules as rules
-from hjyy.services import chapter, coach, day_play, story_engine
+from hjyy.services import airborne, chapter, coach, day_play, movement, story_engine
 from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG as GEAR
 from hjyy.sync.equipment import WORN
@@ -37,12 +37,19 @@ class Traveller(FieldPeer):
 
     def __init__(self, raw):
         self.echo = asyncio.Event()
+        self.retired = {}
         super().__init__(raw)
 
     def _handle(self, method, msg):
         super()._handle(method, msg)
         if method == 11:
             name, args = self.inbox[-1]
+            if name == 'task_event_from_server' and args[2] == chapter.DELETE:
+                # The final progress is visible to the client's DELETE handler
+                # before the immediately following removal packet.
+                tid = args[0].decode()
+                if tid in self.props['tasks_data']:
+                    self.retired[tid] = self.props['tasks_data'][tid]
             if name == 'client_sync' and args[0] == 900001:
                 self.echo.set()
 
@@ -53,6 +60,9 @@ class Traveller(FieldPeer):
 
 
 class ShaolinJourney(OfflineTest):
+    school = 2
+    character_name = '少林行者'
+
     async def asyncSetUp(self):
         loop = asyncio.get_running_loop()
         self.addCleanup(loop.set_debug, loop.get_debug())
@@ -68,7 +78,8 @@ class ShaolinJourney(OfflineTest):
         # Travel budgets, arrival deadlines and gathering bars use monotonic seconds.
         # Never replace time.monotonic in asyncio or the TCP transport.
         clock = SimpleNamespace(time=time.time, monotonic=time.time)
-        for module in ('entities.player_avatar', 'services.runtime', 'services.visits',
+        for module in ('gateway.session', 'entities.player_avatar', 'services.actions',
+                       'services.runtime', 'services.visits', 'services.qinggong', 'services.combat',
                        'services.task_collection', 'services.visibility', 'services.chapter',
                        'entities.avatar_members.imp_movement', 'services.story_navigation'):
             self.enterContext(patch(f'hjyy.{module}.time', clock))
@@ -87,9 +98,9 @@ class ShaolinJourney(OfflineTest):
             if create:
                 self.assertEqual(roles, [])
                 # Only the outgoing create_player form is changed.
-                body = self.tw.get('school_show', 2)['bodytype'][0]
-                with patch.dict(CHARACTER, school=2, body_type=body):
-                    self.pid = await raw.create('少林行者')
+                body = self.tw.get('school_show', self.school)['bodytype'][0]
+                with patch.dict(CHARACTER, school=self.school, body_type=body):
+                    self.pid = await raw.create(self.character_name)
             else:
                 self.assertEqual([role['id'] for role in roles], [self.pid])
             await raw.enter(self.pid)
@@ -103,9 +114,11 @@ class ShaolinJourney(OfflineTest):
         self.role = self.server.world.players[raw.entity.guid]
         await self.rpc('loading_completed', {})
         await self.arrive()
-        self.basic = self.tw.get('skill_panel', (2, 0))['default_skill']
+        self.basic = self.tw.get('skill_panel', (self.school, 0))['default_skill']
+        swings = {self.basic} | {n for n, row in self.tw.rows['avatar_skill_base'].items()
+                                 if row.get('main_skill') == self.basic}
         self.cues = {n: [r['hit_point'] for r in self.tw.rows['hit_points'].values()
-                         if r.get('skill_id') == n and r.get('damage_pct')] for n in (201, 202, 203)}
+                         if r.get('skill_id') == n and r.get('damage_pct')] for n in swings}
 
     async def stop(self):
         await self.stack.aclose()  # Closes the socket, listener, watch tasks and SQLite handle.
@@ -147,6 +160,36 @@ class ShaolinJourney(OfflineTest):
         await self.peer.sync()
         self.assertFalse(self.role.pending)
 
+    async def jump_to(self, dest, yaw):
+        # StateJump:337/2113. For steep gaps the straight walk between
+        # two task positions is not a ground path. Send a paid slow jump
+        # with the model's actual apex, contact and two landing samples.
+        body, limits = self.role.actor.body, self.role.travel.limits
+        arc = airborne.slow_track(self.tw, body, 1)
+        raw, origin = self.peer.raw, body.position
+        self.now += airborne.RECOVERY_GRACE
+        await self.rpc('rpc_jump_state_change', 337, list(origin), origin[1])
+        await self.rpc('jump_change_land_state', 0)
+        self.assertTrue(self.role.air.active)
+        self.now += arc.duration / 2
+        peak = (origin[0], origin[1] + arc.rise, origin[2])
+        await raw.send(raw.movement(*peak, yaw=yaw, speed=0))
+        await self.peer.sync()
+        steps = math.ceil(math.dist(peak, dest) / (limits.burst * .9))
+        for i in range(1, steps + 1):
+            self.now += limits.burst / limits.max_speed
+            xyz = [a + (b-a) * i / steps for a, b in zip(peak, dest)]
+            await raw.send(raw.movement(*xyz, yaw=yaw, speed=0))
+            await self.peer.sync()
+        await self.rpc('rpc_jump_state_change', 2113, list(dest), dest[1])
+        await self.rpc('jump_change_land_state', 1)
+        self.now += movement.POSE_INTERVAL
+        await raw.send(raw.movement(*dest, yaw=yaw, speed=0))
+        await self.peer.sync()
+        self.assertFalse(self.role.air.active)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.now += airborne.RECOVERY_GRACE
+
     async def walk(self, dest):
         start = self.role.actor.body.position
         length = math.dist(start, dest)
@@ -154,6 +197,15 @@ class ShaolinJourney(OfflineTest):
         speed = self.tw.get('move_speed', 1)['run']
         yaw = math.atan2(dest[0] - start[0], dest[2] - start[2])
         raw = self.peer.raw
+        rise = dest[1] - start[1]
+        if abs(rise) > movement.GROUND_CLEARANCE + movement.GROUND_GRADE * math.dist(start[::2], dest[::2]):
+            arc = airborne.slow_track(self.tw, self.role.actor.body, 1)
+            hops = max(1, math.ceil(rise / (arc.rise - movement.ARRIVAL_RADIUS)),
+                       math.ceil(length / (self.role.travel.limits.max_speed * airborne.FLIGHT_TIMEOUT / 2)))
+            for i in range(1, hops+1):
+                await self.jump_to(tuple(a + (b-a) * i / hops for a, b in zip(start, dest)), yaw)
+            self.assertLess(math.dist(self.role.actor.body.position, dest), .01)
+            return
         for i in range(1, steps + 1):
             self.now += length / steps / speed + .01
             xyz = [a + (b - a) * i / steps for a, b in zip(start, dest)]
@@ -173,6 +225,11 @@ class ShaolinJourney(OfflineTest):
         # SkillHelper.report_to_server:283 and _sync_hit:687. Shaolin's second
         # swing has two damage cues. The server checks area, damage and credit.
         actor, combat = self.role.actor, self.role.combat
+        # Walking to the next target can outlast a combo. Let the normal
+        # combat tick retire it and wait out the resulting basic attack CD.
+        if combat.combo and self.now >= combat.combo_until:
+            await self.peer.wait_for(lambda: not combat.combo)
+        self.now = max(self.now, combat.deadlines.get(self.basic, 0))
         xyz, yaw = list(actor.body.position), actor.body.yaw
         seq, skill = combat.last_tid + 1, combat.combo or self.basic
         others = [m for k, m in self.role.view.private_monsters.items()
@@ -308,11 +365,18 @@ class ShaolinJourney(OfflineTest):
             self.assertEqual(self.peer.raw.map_no, dest[0])
             await self.arrive()
             await self.rpc('loading_completed', {})
+        automatic = (not row.get('finish_npc_no') and not row.get('receiver_id')
+                     and (row.get('seller_stuff_no') or row.get('task_play_finish')))
         for key in rules.requirements(self.tw, row):
-            if not self.tasks[tid].get(key):
+            if not (self.tasks.get(tid) or self.peer.retired[tid]).get(key):
                 await self.objective(tid, row, key)
-                self.assertTrue(self.tasks[tid].get(key), (no, key, self.server.gaps.counts))
-        await self.rpc('finish_task', tid.encode())
+                current = self.tasks.get(tid) or self.peer.retired[tid]
+                self.assertTrue(current.get(key), (no, key, self.server.gaps.counts))
+        if automatic:
+            await self.peer.wait_for(lambda: self.peer.has_rpc(
+                'finish_task_back', lambda args: args[-1] == tid.encode()))
+        else:
+            await self.rpc('finish_task', tid.encode())
         if no == 15250:
             await self.movie(no)
         if self.role.pending:
@@ -321,10 +385,13 @@ class ShaolinJourney(OfflineTest):
         self.assertEqual(self.props['tasks_finish_map'][no], 1)
         self.completed.append(no)
         if no == 15250:
-            self.assertEqual(self.peer.raw.map_no, rules.school_landing(self.tw, 2)[0])
+            self.assertEqual(self.peer.raw.map_no, rules.school_landing(self.tw, self.school)[0])
             await self.rpc('loading_completed', {})
-            # Step off the arrival point to trigger the first school quest.
-            await self.walk(position_for_objective(self.tw, self.tw.get('tasks', 4000), rules.DIALOG)[1])
+            await self.step_ashore()
+
+    async def step_ashore(self):
+        # Step off the arrival point to trigger the first school quest.
+        await self.walk(position_for_objective(self.tw, self.tw.get('tasks', 4000), rules.DIALOG)[1])
 
     async def visit(self, scene, pos):
         if self.peer.raw.map_no == scene:
@@ -383,8 +450,12 @@ class ShaolinJourney(OfflineTest):
         reply = await self.rpc('npcshop_buy', goods['goods_no'], 1, back='rpc_npcshop')
         self.assertEqual(reply[1], 0, reply)
         self.assertNotIn(token, self.props[NORMAL_BAG])
-        self.assertEqual(self.tasks[tid]['seller_stuff_num'][item], 1)
-        again = await self.rpc('npcshop_buy', goods['goods_no'], 1, back='rpc_npcshop')
+        current = self.tasks.get(tid) or self.peer.retired[tid]
+        self.assertEqual(current['seller_stuff_num'][item], 1)
+        # Keep the first purchase's automatic task acknowledgement in the inbox.
+        await self.peer.call('npcshop_buy', goods['goods_no'], 1)
+        await self.peer.sync()
+        again = self.peer.expect_rpc('rpc_npcshop')
         self.assertNotEqual(again[1], 0)
 
     async def wear(self, tid, row):
@@ -400,7 +471,8 @@ class ShaolinJourney(OfflineTest):
         event, = await self.rpc('character_equip_face', slot, face, back='rpc_character_event')
         self.assertEqual((event['event'], event['error_code']), (9, 0))
         self.assertEqual(self.props['character']['equip_faces'][slot], face)
-        self.assertEqual(self.tasks[tid][rules.GAMEPLAY], 1)
+        current = self.tasks.get(tid) or self.peer.retired[tid]
+        self.assertEqual(current[rules.GAMEPLAY], 1)
 
     async def mingge(self, preset, idx, *, custom=False):
         self.custom = custom

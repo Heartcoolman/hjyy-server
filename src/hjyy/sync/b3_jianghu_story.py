@@ -11,7 +11,7 @@ from dataclasses import replace
 import re
 
 from .avatar import PRIVATE, SERVER, KEEP
-from .schema import Rule
+from .schema import ItemBag, Rule
 
 LOCAL = 'b3_jianghu_story'
 OWN = PRIVATE | KEEP
@@ -38,7 +38,7 @@ ROOTS = {
         'token_No': NUM, 'token_star': NUM, 'token_level': NUM})),
     'npc_album': Rule(dict, OWN, children={key: Rule(dict, OWN, keys=(int,), item=STAMP)
                                           for key in ('npc_photo_unlocked', 'npc_photo_notify')}),
-    'npc_recycle': Rule(dict, OWN, keys=(int,), item=Rule(dict, OWN, children={
+    'npc_recycle': ItemBag(dict, OWN, keys=(int,), item=Rule(dict, OWN, children={
         'recycle_num': NUM, 'refresh_time': LIMIT})),
     'npc_views': Rule(dict, OWN, children={
         'has_views': Rule(dict, OWN, keys=(str,), item=Rule(dict, OWN, children={

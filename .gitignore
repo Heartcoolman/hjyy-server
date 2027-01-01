@@ -1,4 +1,4 @@
-runtime/
+/runtime
 __pycache__/
 *.py[cod]
 .venv/
@@ -19,9 +19,7 @@ __pycache__/
 *.tar
 *.tar.*
 *.qcow2
-progress/published.json
-progress/.credentials*
-progress/.secrets*
+/progress
 .pytest_cache/
 .cache/
 *.db

@@ -207,7 +207,7 @@ def settle_season(arena, root):
     No archived rule connects that tournament to ordinary 华山论剑.
     """
     arena['season_score'] = max(0, arena['season_score'] + root['delta_score'])
-    arena['last_finish_time'] = root['last_finish_time']
+    arena['last_finish_time'] = max(arena.get('last_finish_time', 0), root['last_finish_time'])
 
 
 def record_school(root, school, won):
@@ -225,12 +225,22 @@ def pending_first_rewards(tw, root):
             and tier not in root['score_level_reward']]
 
 
-def refresh_day(root, tw, now):
-    """Start a new game day for the daily gift. Inference: refresh_config[1] 05:00."""
-    last = root['last_finish_time']
-    if last and game_day(tw, last) < game_day(tw, now):
-        root['day_finish_num'] = 0
-        root['has_reward'] = 0
+def refresh_day(root, tw, now, end=''):
+    """Advance the persisted daily boundary, including a login before the next duel."""
+    field = 'last_finish_time' + end
+    last = root[field]
+    if last:
+        previous, today = game_day(tw, last), game_day(tw, now)
+        if today < previous:
+            return False
+        if today > previous:
+            root['day_finish_num' + end] = root['has_reward' + end] = 0
+            root[field] = int(now)
+    return True
+
+
+def reward_operation(tw, pid, mode, now):
+    return f'lunjian:reward:{pid.hex()}:{mode}:{game_day(tw, now).isoformat()}'
 
 
 def next_week(now):
@@ -245,7 +255,7 @@ def next_week(now):
 
 def add_arena_score(arena, tw, value, now):
     """ArenaProp.add_arena_score(value, reason, limit_sid=2). Returns what was added."""
-    if now > arena['arena_score_refresh_time']:
+    if now >= arena['arena_score_refresh_time']:
         arena['arena_score_refresh_time'] = next_week(now)
         for name in ('week_arena_score', 'lunjian_week_arena_score',
                      'fair_lunjian_week_arena_score', 'buy_week_arena_score'):
@@ -257,10 +267,13 @@ def add_arena_score(arena, tw, value, now):
     return value
 
 
-def settle_root(root, won, now):
-    """Match counters. settle_score() owns score and its derived fields."""
-    root['day_finish_num'] += 1
-    root['last_finish_time'] = int(now)
+def settle_root(root, won, now, *, current=None):
+    """Match counters. Only refresh_day can authorize an out-of-order same-day result."""
+    if current is None:
+        current = int(now) >= root['last_finish_time']
+    if current:
+        root['day_finish_num'] += 1
+    root['last_finish_time'] = max(root['last_finish_time'], int(now))
     root['is_win'] = bool(won)
     if won:
         root['continuous_win'] += 1

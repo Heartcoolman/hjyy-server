@@ -60,7 +60,7 @@ bag_rule[2] 的 initial_num 为 15、num_cap 为 1,000。普通包有明确的 s
 
 - M2 第 268、276 行记载，`hexm/client/gui/controller/bag_new/stuff_decompose_float.py` 第 269 至 281 行在整叠出售分支读取 `stuff.wrap_count`。明文 `rpc_catalog_full.json` 中 `rpc_sell_stuff` 的三个上行调用点分别是这个模块第 279 行、`bag_batch_type.py` 第 977 行和 `stuff_service.py` 第 1396 行，三处均传两个位置参数。调用点目录没有给出实参表达式。可见已有材料支持客户端在该操作中读取这个属性，仍缺少它在 `NormalStuff` 中的定义、接收赋值过程和物品格角标的读取代码。M1 第 157 行的数量从 3 改为 2 是同步方案示例。
 - `stuff_items[313001]` 来自 `HD/bin_table/index135#0`，其中 `wraplimit=9999` 是模板的堆叠上限。`food_display=1` 也是模板值，没有证据将它与角标的 1 对应起来。补充表 `data/tw/supplements/tw-typed-stuffs/tables/stuff_mp_hp_food.json` 的第 1 行 `stuff_no_list` 包含 313001。此表确认食品分类，未说明如何读取角色实际持有的件数。已导出的 73 张主表及六张物品补表中，均没有名为 `wrap_count` 的列。
-- `runtime/HJYY-Dev/checks/entry-probe` 中七份脱敏 `.trace` 共 418 行，未记录 `NormalStuff`、`NormalStuffs`、`normal_stuffs_data` 或 `wrap_count`。`shape.trace` 第 3、7 行列出的 `capacity,count` 属于 `Tasks` 和 `JingMaiBag`。其中 `tasks_data` 是任务集合，与任务物品包 `task_stuffs_data` 不同。`total_size` 出现在容器长度方法的引用名里。M2 第 103 行另将 `total_count` 记为任务包的 Map。以上均未证明普通包有可直接写入的数量或已用格字段。
+- `checks/entry-probe` 中七份脱敏 `.trace` 共 418 行，未记录 `NormalStuff`、`NormalStuffs`、`normal_stuffs_data` 或 `wrap_count`。`shape.trace` 第 3、7 行列出的 `capacity,count` 属于 `Tasks` 和 `JingMaiBag`。其中 `tasks_data` 是任务集合，与任务物品包 `task_stuffs_data` 不同。`total_size` 出现在容器长度方法的引用名里。M2 第 103 行另将 `total_count` 记为任务包的 Map。以上均未证明普通包有可直接写入的数量或已用格字段。
 
 目前没有直接证据支持替换 `wrap_count`、增加同义字段、改用嵌套结构或写入新的包计数。要判断数量在哪一步发生偏差，仍需同一实例在客户端接收后的实际值及物品格读取该值的记录。底部计数和自动恢复面板各自的取值来源也需要单独核对。
 

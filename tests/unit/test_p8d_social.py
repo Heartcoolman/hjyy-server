@@ -1041,7 +1041,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual((ev['event'], ev['errcode'], ev['is_self']),
                              (p8_jieyi.EVENT_GET_DATA, 0, 0))
             self.assertEqual(ev['data']['jid'], jid.encode())
-            self.assertEqual(ev['data']['leader'], self.wire(a))
+            self.assertEqual(ev['data'], {'jid': jid.encode()})
             for bad in ('not-a-jid', '', 12, b''):
                 rows = await self.call(b, 'pull_jieyi_data', bad)
                 self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_PULL_DATA_HAS_NO_JID, bad)

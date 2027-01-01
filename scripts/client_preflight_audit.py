@@ -18,7 +18,7 @@ from hjyy.services.tw_contracts import EXPORT, property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import CATALOG
 from hjyy.sync.schema import View
-from scripts import preflight_client, preflight_server
+from scripts import preflight_server
 from tests.integration.preflight_realm import SAMPLE, snapshots
 
 PRIVATE = ('valentine', 'renwuzhi_draw_card', 'secret_book', 'jingmai_data', 'numerical_plan',
@@ -141,7 +141,7 @@ def history(directory, logs, catalog):
 
 
 async def run(sample, traces, detail, smoke=False):
-    from scripts import preflight_routing
+    from scripts import preflight_client, preflight_routing
     tw, catalog = TwData.load(), RpcCatalog.load(EXPORT)
     roots = property_schema()['root_entities']['avatar']['properties']
     counts, reads, signatures = preflight_client.scan(roots, catalog)
