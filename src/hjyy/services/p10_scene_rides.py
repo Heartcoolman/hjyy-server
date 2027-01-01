@@ -195,12 +195,12 @@ async def handle(world, player, data, name, args):
         await _depart(world, player, name, args)
 
 
-def follow(player, driver):
-    body, source = player.actor.body, driver.actor.body
-    if body.position != source.position or body.yaw != source.yaw:
-        body.position, body.yaw = tuple(source.position), float(source.yaw)
-        if player.travel:
-            player.travel.relocate(time.monotonic())
+async def follow(world, player, driver, *, source):
+    from hjyy.entities.player_avatar import apply_local_pose_locked
+    body = player.actor.body
+    if body.position != driver.position or body.yaw != driver.yaw:
+        await apply_local_pose_locked(world, player, driver.position, driver.yaw,
+                                      time.monotonic(), source=source)
 
 
 async def tick(world, player, data):
@@ -215,7 +215,7 @@ async def tick(world, player, data):
             row, seats = _mount(world, leader)
             if (row and mount['couple_riding_mount'] == row['model']
                     and mount['couple_riding_seat_pos'] < seats):
-                follow(player, leader)
+                await follow(world, player, leader.actor.body, source='couple_ride')
                 return
         receipts = await commit(world, [(player, dict(mount=_CLEAR))])
         player.actor.sync(sync_event('CoupleRideDown'), {})

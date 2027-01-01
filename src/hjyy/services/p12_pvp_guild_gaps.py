@@ -1732,8 +1732,7 @@ async def move_in_room(world, room, now):
                 await _show_emotion(world, room, member, now)
                 other = room.members.get(getattr(member, 'watching', None))
                 if other and not member.hp and other.hp and pvp._present(world, room, other):
-                    member.last_position = tuple(other.player.actor.body.position)
-                    player.actor.body.position = member.last_position
+                    await _watch_pose(world, member, other)
             elif pvp._can_act(world, room, member, now):
                 for row in getattr(room, 'zhulu_traps', ()):
                     if _in_trap(member, row):
@@ -1767,7 +1766,17 @@ def _fake_dead(world, room, member, raw, now):
     room.touch()
 
 
-def _watch(world, room, member, raw, equipment_query):
+async def _watch_pose(world, member, other):
+    from hjyy.entities.player_avatar import apply_local_pose_locked
+    target = other.player.actor.body
+    body = member.player.actor.body
+    if body.position != target.position or body.yaw != target.yaw:
+        await apply_local_pose_locked(world, member.player, target.position, target.yaw,
+                                      time.monotonic(), source='spectator')
+    member.last_position = tuple(member.player.actor.body.position)
+
+
+async def _watch(world, room, member, raw, equipment_query):
     # misc_service:118-121 spells gauanzhan. imp_pvp_guanzhan:21 and
     # peer_new_main:183-184 consume only a flat map, PeerEuipinfo:764-778
     # indexes No on each entry. battle_grounds_service:1027-1057/1092-1097.
@@ -1780,10 +1789,9 @@ def _watch(world, room, member, raw, equipment_query):
         fair.require(getattr(member, 'watching', None) == raw, 127151)
         return 'rpc_chiji_get_avatar_equips_back', {
             item['ID']: pvp._bag_item(item, i) for i, item in enumerate(other.worn.values(), 1)}
+    await _watch_pose(world, member, other)
     member.watching = raw
-    member.last_position = tuple(other.player.actor.body.position)
-    member.player.actor.body.position = member.last_position
-    return 'on_transform_updated', list(member.last_position), float(other.player.actor.body.yaw)
+    return 'on_transform_updated', list(member.last_position), member.player.actor.body.yaw
 
 
 async def _battle_action(world, room, member, name, args, now):
@@ -1801,8 +1809,8 @@ async def _battle_action(world, room, member, name, args, now):
         elif name == 'chiji_add_fake_dead_buff':
             _fake_dead(world, room, member, guild.parse_id(world, args[0]), now)
         else:
-            return _watch(world, room, member, guild.parse_id(world, args[0]),
-                          name == 'rpc_chiji_gauanzhan_equips')
+            return await _watch(world, room, member, guild.parse_id(world, args[0]),
+                                name == 'rpc_chiji_gauanzhan_equips')
         return
     fair.require(key in sync.FIELDS and key == pvp._key(name), 108037)
     if name.endswith('_report'):

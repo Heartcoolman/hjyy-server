@@ -172,14 +172,8 @@ async def tutorial_drop(session, name, args):
             pos, yaw = travel.previous_ground
             if not p11_spar._inside(pos, entry['tag']):
                 return
-        travel.limits.destination(pos, yaw)
-        source = body.position
-        await cancel_flight_locked(world, player, realtime=True)
-        air.on_land = True
-        ground.position, ground.yaw = pos, yaw
-        player.actor.activity.finish(cancelled=True)
-        player.actor.stop_run(now, landing=True)
-        travel.relocate(now, source=source, anchor=pos)
+        from hjyy.entities.player_avatar import apply_local_pose_locked
+        await apply_local_pose_locked(world, player, pos, yaw, now, source='tutorial_drop')
         travel.tutorial_recovery = player.view.epoch, ground.position
         player.actor.sync(sync_event('Revive'), dict(pos=list(ground.position), yaw=float(ground.yaw),
                                                       no_harm_text=True), observers=False)
@@ -256,7 +250,7 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
         return _reject(player, actions.JUMP, 'invalid_transition')
     end = not code or bool(code & LAND)
     tick = time.monotonic() if received_at is None else received_at
-    if air.active and not end and tick >= air.deadline:
+    if air.active and tick >= air.deadline:
         return _reject(player, actions.JUMP, 'expired_flight')
     # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
     # A transient contact can restart RUN before the first stable ground.
@@ -277,7 +271,7 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
     now = time.time()
     jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
     required = cost(tw, school, attrs, code)
-    if required <= 0 and (relaunch or old & FAST and old & FALL and code & START and code & STAGE == 1):
+    if required <= 0 and code & START and code & STAGE == 1 and not code & RUN:
         return _reject(player, actions.JUMP, 'invalid_transition')
     if jump['JP'] < required:
         _reject(player, actions.JUMP, 'not_enough_jp')
@@ -437,10 +431,10 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
                        water_change=wet)
 
 
-async def cancel_flight_locked(world, player, *, realtime=False):
+async def cancel_flight_locked(world, player, *, realtime=False, relocating=False, now=None):
     """End a flight before death or another server-side interruption."""
-    tick = time.monotonic()
-    interrupted = player.air.cancel(player, tick)
+    tick = time.monotonic() if now is None else now
+    interrupted = player.air.cancel(player, tick, relocating=relocating)
     if not interrupted and not player.air.jump_state:
         return False
     if player.actor.properties.has_root('mount'):

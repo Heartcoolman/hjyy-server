@@ -87,18 +87,34 @@ class Playback:
                 for frame in (actor, *actor['motion']):
                     if point := frame.get('position'):
                         points.append((event['graph'], point))
-            player.travel.movie_stop = self.epoch, stopped
-            player.travel.movie_tail = _MovieTail(self.generation, self.body_type, self.origin,
-                                                  tuple(points))
+            player.travel.finish_motion('movie', stopped, stopped + NORMAL_INTERVAL,
+                                        self.origin, owner=self, points=tuple(points))
         player.air.playback = None
 
 
-@dataclass(frozen=True, slots=True)
-class _MovieTail:
+@dataclass(slots=True)
+class _ActionEnd:
+    """One scoped finish. Echoes can only be discarded, never spent as motion."""
+    source: str
+    scope: tuple
     generation: int
-    body_type: int
     origin: tuple
-    points: tuple
+    at: float
+    until: float
+    owner: object
+    reason: str = 'stop'
+    point: tuple | None = None
+    points: tuple = ()
+    local: object | None = None
+    last_at: float | None = None
+    graph: str | None = None
+    consumed: bool = False
+
+    def current(self, travel, player, now):
+        return (not self.consumed and self.scope == travel._scope
+                and self.generation == travel.sequence and not player.pending
+                and self.at <= now <= self.until and not player.air.active
+                and (self.source == 'roll' or self.origin == player.actor.body.position))
 
     def match(self, point):
         # TimelineImp.setEntityPose:449–453. XZ comes from the timeline,
@@ -144,33 +160,42 @@ def slope_step(old, new, limit):
     return abs(new[1] - old[1]) <= min(limit, math.dist(old[::2], new[::2]))
 
 
-def _active_walls(player):
+def _wall_state(player):
     """Instance events own their gates. Never union defaults back into a live flow."""
     from . import lunjian_battle
 
     scene = player.actor.body.spaceno
     world = player.session.app.world
+    scope_key = scene, getattr(player, 'space_id', None)
+    switches = airwalls.ledger(world)
+    if not switches.is_default(scene, scope_key):
+        return switches.resolve(scene, scope_key), False
+    # Until their owners publish snapshots, read legacy switches live.
     manager = getattr(world, 'dungeons', None)
-    inst = manager.instance_for_player(player) if manager and getattr(player, 'space_id', None) else None
+    inst = manager.instance_for_player(player) if manager and scope_key[1] else None
     flow = inst.flow if inst else None
     if flow and getattr(flow, 'scene', None) == scene and flow.dynamic_airwalls:
-        return (flow.dynamic_airwalls[n] for n in flow.active_walls | flow.boss_walls
-                if n in flow.dynamic_airwalls)
-    walls = airwalls.initial(scene)
+        return tuple(flow.dynamic_airwalls[n] for n in flow.active_walls | flow.boss_walls
+                     if n in flow.dynamic_airwalls), False
+    walls = switches.resolve(scene, scope_key)
     battle = lunjian_battle.battle_for(world, player) if walls else None
     if (battle and battle.arena == scene and getattr(player, 'space_id', None)
             and battle.space_id == world.app.codec.wire(player.space_id)):
         if not battle.started:
             # Pre-match gates belong to the live arena too. An exact map
             # navigation edge must never treat these as default boundaries.
-            return iter(walls)
+            return walls, False
         removed = lunjian_battle._barriers(world.tw, scene)
-        return (wall for wall in walls if wall['serial_id'] not in removed)
-    return walls
+        return tuple(wall for wall in walls if wall['serial_id'] not in removed), False
+    return walls, True
+
+
+def _active_walls(player):
+    return _wall_state(player)[0]
 
 
 def blocked_segment(player, old, new, *, flight=None):
-    walls = _active_walls(player)
+    walls, is_default = _wall_state(player)
     hits = [wall for wall in walls if crosses_wall(wall, old, new)]
     if not hits:
         return False
@@ -179,7 +204,7 @@ def blocked_segment(player, old, new, *, flight=None):
     # Only an exact directed pair can do so, never a dungeon or arena gate.
     from .xianyu_roof import edges
     scene = player.actor.body.spaceno
-    if walls is airwalls.initial(scene):
+    if is_default:
         if flight is not None:
             # Some exact directed pairs fly over a boundary whose base is
             # above the straight chord. Check the actual authored curve,
@@ -328,26 +353,6 @@ class _LocalMove:
     consecutive: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class _LocalStop:
-    local: _LocalMove
-    at: float
-    point: tuple
-    origin: tuple
-
-
-@dataclass(slots=True)
-class _AirSkill:
-    scope: tuple
-    cast: object
-    origin: tuple
-    until: float
-    stop: tuple | None = None
-    discarded: float | None = None
-    repeats: int = 0
-    expired: bool = False
-
-
 @dataclass(slots=True)
 class _Action:
     """One server-approved Cast, including any delayed local movement."""
@@ -400,6 +405,7 @@ class _Action:
     local_track: tuple = ()
     held_pose: tuple | None = None
     reverse_setup: bool = False
+    approach: tuple | None = None
 
     @property
     def scene(self):
@@ -495,6 +501,44 @@ class _Action:
     def deviation(self, xyz):
         if self.target_position:
             return math.dist(self.target_position[::2], xyz[::2])
+
+    def phase(self, now):
+        if self.ended:
+            return 'frozen'
+        if self.outbound:
+            return 'return' if now >= self.return_window[0] else 'hold'
+        if self.outward_window and now < self.outward_window[0]:
+            return 'lead'
+        return 'outbound' if self.used else 'start'
+
+    def ordinary_prefix(self, player, old, xyz, yaw, now, rate):
+        """Classify a delayed approach before locking the translation axis.
+
+        StateSkill.enter and SyncMainPlayer flush independently. Only the
+        first tick can carry a step earned *before* this cast. A locked dash
+        with an authored destination cannot change its starting distance.
+        """
+        travel = player.travel
+        if (self.used or self.ended or self.approach or self.adjusted is not None
+                or self.origin != old or travel._last_pose != old or travel.relocation
+                or not player.air.on_land or not 0 <= now - self.start <= POSE_INTERVAL):
+            return False
+        dx, dz = xyz[0]-old[0], xyz[2]-old[2]
+        if self.kind == 'roll':
+            # A backwards ground step is not a forward translation key.
+            return self.heading is None and dx*math.sin(yaw) + dz*math.cos(yaw) < 0
+        if self.back_heading is None or math.hypot(dx, dz) > rate * POSE_INTERVAL:
+            return False
+        # A short step aligned to the old facing while turning into a new
+        # backstep. A collinear animation sample still spends its own cap.
+        bearing = math.atan2(dx, dz)
+        return (abs(math.remainder(bearing-self.back_heading, math.tau)) <= ARRIVAL_TURN
+                and abs(math.remainder(bearing-yaw-math.pi, math.tau)) > ARRIVAL_TURN)
+
+    def start_at(self, point):
+        # Called only after both movement guards and ordinary history pass.
+        self.approach, self.origin = self.origin, point
+        self.buffered = 0.
 
     def local_sample(self, player, xyz, now):
         """Match a private out-and-back pose, never grant a targetless dash."""
@@ -709,7 +753,6 @@ class Travel:
     _recovery: _Recovery | None = None
     _ground_anchor: tuple | None = None
     _floor_snap: tuple | None = None
-    _roll_return: _Action | None = None
     _history: deque = field(default_factory=deque)
     _excess: float = 0.
     _seen_cast: object | None = None
@@ -720,21 +763,17 @@ class Travel:
     _relocation_tail: _Relocation | None = None
     tutorial_recovery: tuple | None = None
     previous_ground: tuple | None = None
-    movie_stop: tuple[int, float] | None = None
-    _movie_sample: tuple | None = None
-    movie_tail: _MovieTail | None = None
+    _tail: _ActionEnd | None = None
     tail_match: str | None = None
     landing: Landing | None = None
     sequence: int = 0
     received_at: float | None = None  # diagnostic only, never replenishes credit
     _scope: tuple | None = None
     _local: _LocalMove | None = None
-    _local_stop: _LocalStop | None = None
     queue_reason: str | None = None
     horizontal_used: float = 0.
     vertical_used: float = 0.
     guide_stop: tuple | None = None
-    air_skill: _AirSkill | None = None
     guide_landing: object | None = None
 
     @property
@@ -749,8 +788,48 @@ class Travel:
     def queued(self):
         return self._action if self._action and self._action.kind == 'stride' else None
 
-    def clear_tail(self):
-        self.movie_stop = self.movie_tail = self._movie_sample = None
+    def finish_motion(self, source, at, until, origin, *, owner, **details):
+        self._tail = _ActionEnd(source, self._scope, self.sequence, origin, at, until,
+                                owner, **details)
+
+    def _ending(self, source):
+        if self._tail and self._tail.source == source and not self._tail.consumed:
+            return self._tail
+
+    @property
+    def _roll_return(self):
+        if tail := self._ending('roll'):
+            return tail.owner
+
+    @property
+    def air_skill(self):
+        return self._ending('air_skill')
+
+    @property
+    def movie_stop(self):
+        if tail := self._ending('movie'):
+            return tail.scope[0], tail.at
+
+    @movie_stop.setter
+    def movie_stop(self, stop):
+        # Legacy callers with only the epoch and STOP time have no archived
+        # branch. They may only match the speedless post-rejection path.
+        epoch, at = stop
+        self._tail = _ActionEnd('movie', (epoch,), self.sequence, (), at,
+                                at + NORMAL_INTERVAL, None)
+
+    def tail_diagnostic(self, now, xyz=None):
+        tail = self._tail
+        if not tail:
+            return {}
+        fields = dict(tail_source=tail.source, tail_reason=tail.reason, tail_epoch=tail.scope[0],
+                      tail_generation=tail.generation, tail_origin=tail.origin,
+                      tail_position=tail.point, tail_consumed=tail.consumed,
+                      tail_age_ms=round((now-tail.at)*1000, 3),
+                      tail_window_ms=round((tail.until-tail.at)*1000, 3))
+        if tail.point and xyz:
+            fields['tail_error'] = round(math.dist(xyz, tail.point), 6)
+        return fields
 
     def drop_queue(self, reason):
         if self.queued:
@@ -759,17 +838,16 @@ class Travel:
 
     @property
     def has_motion(self):
-        return any((self._action, self._previous, self.movie_stop, self._local,
-                    self.air_skill, self.guide_landing, self.landing))
+        return any((self._action, self._previous, self._tail and not self._tail.consumed,
+                    self._local, self.guide_landing, self.landing))
 
     def interrupt(self, reason):
         """Revoke motion grants without rearming the current Combat.Cast."""
         self.sequence += 1
         self.drop_queue(reason)
-        self.clear_tail()
+        self._tail = None
         self._action = self._previous = self.landing = None
-        self._floor_snap = self._roll_return = None
-        self._local_stop = None
+        self._floor_snap = None
         if reason != 'navigation':
             self._local = self._recovery = None
         self.horizontal_used = self.vertical_used = 0.
@@ -781,7 +859,7 @@ class Travel:
         # last checked heading, like _last_pose, is evidence, never credit.
         if reason != 'cancelled':
             self._approach = None
-        self.guide_stop = self.air_skill = self.guide_landing = None
+        self.guide_stop = self.guide_landing = None
 
     def bind(self, player):
         scope = player.view.epoch, player.actor.body.spaceno, getattr(player, 'space_id', None)
@@ -830,7 +908,9 @@ class Travel:
 
         self.bind(player)
         current = scope(player)
-        previous, self._local_stop = self._local_stop, None
+        previous = self._ending('local')
+        if previous:
+            self._tail = None
         if start:
             if (self._local and self._local.scope == current
                     and (self.in_local_move(now) or self._recovery)):
@@ -839,7 +919,8 @@ class Travel:
                 if self.queued and self.queued.handoff:
                     self.drop_queue('duplicate_local_start')
                 return
-            self.air_skill = None
+            if self.air_skill:
+                self._tail = None
             if self.guide_landing and (not self.guide_landing.stop or not current
                     or args[0] != player.session.app.codec.wire(current[1])):
                 self.guide_landing = None
@@ -856,9 +937,8 @@ class Travel:
                 return
             self.drop_queue('new_local_move')
             if current and args[0] == player.session.app.codec.wire(current[1]):
-                consecutive = bool(previous and previous.local.scope == current
-                                   and previous.origin == player.actor.body.position
-                                   and 0 <= now - previous.at <= POSE_INTERVAL)
+                consecutive = bool(previous and previous.owner.scope == current
+                                   and previous.current(self, player, now))
                 self._local = _LocalMove(current, now, now + DELIVERY_TIMEOUT, consecutive)
             return
         local, self._local = self._local, None
@@ -871,21 +951,26 @@ class Travel:
                 and not player.combat.cast and not self._action and not self.relocation
                 and not player.air.active and player.air.on_land and not self._recovery
                 and self._last_pose == player.actor.body.position):
-            self._local_stop = _LocalStop(local, now, tuple(point), self._last_pose)
+            self.finish_motion('local', now, now + POSE_INTERVAL, self._last_pose,
+                               owner=local, point=tuple(point))
         if (local and current == local.scope and self._recovery and type(point) is list
                 and position(tuple(point)) and math.dist(point, player.actor.body.position) <= ARRIVAL_RADIUS):
             self._recovery = None
         if self.guide_landing and not self.guide_landing.stopped(player, args, now):
             self.guide_landing = None
-        if self.air_skill:
-            skill = self.air_skill
-            point, change = args
-            if (current == skill.scope and now <= skill.until and not skill.stop
+        if skill := self.air_skill:
+            if (local and local is skill.local and current == local.scope
+                    and skill.current(self, player, now)
+                    and skill.reason == 'pending' and skill.owner is player.combat.cast
                     and type(change) in (bool, int) and change == 1
                     and type(point) is list and position(tuple(point))):
-                skill.stop = now, tuple(point)
+                # Two independent senders: fast physics until one tick after
+                # STOP, then the regular sender. Neither can extend this cap.
+                until = min(skill.until, now + POSE_INTERVAL) + NORMAL_INTERVAL + POSE_INTERVAL
+                self.finish_motion('air_skill', now, until, skill.origin, local=local,
+                                   owner=skill.owner, point=tuple(point))
             else:
-                self.air_skill = None
+                self._tail = None
         queue = self.queued
         if not queue:
             return
@@ -910,21 +995,21 @@ class Travel:
         self.bind(player)
         if not info.HasField('pos'):
             return None
-        stop, self._local_stop = self._local_stop, None
-        if stop and stop.local.consecutive and 0 <= now - stop.at <= POSE_INTERVAL:
-            # P2182–86/2205–09: two instantaneous local pairs while the
-            # map is open. Only suppress the single matching far STOP echo.
-            # Unidentified teleports still fail the ordinary distance check.
+        if stop := self._ending('local'):
+            # Only the first speedless echo can witness a consecutive local
+            # transition. Retain its coordinates for the next rejection log.
             from .xianyu_roof import scope
-            if (not info.speed and all(info.pos.HasField(k) for k in ('x', 'y', 'z'))
-                    and stop.local.scope == scope(player) and stop.origin == player.actor.body.position
-                    and not player.combat.cast and not player.air.active and player.air.on_land
+            live = stop.current(self, player, now)
+            stop.consumed = True
+            if (live and stop.owner.consecutive and stop.owner.scope == scope(player)
+                    and not info.speed and all(info.pos.HasField(k) for k in ('x', 'y', 'z'))
+                    and not player.combat.cast and player.air.on_land
                     and math.dist(xyz, stop.point) < 1e-4
                     and math.dist(xyz[::2], stop.origin[::2]) > self.limits.max_speed * DELIVERY_TIMEOUT
                     and not blocked_segment(player, stop.origin, xyz)):
                 return 'local_stop'
-        if (self.air_skill and info.pos.HasField('y') and not info.speed
-                and self.discard_air_skill_tail(player, xyz, now)):
+        if (self.air_skill and all(info.pos.HasField(k) for k in ('x', 'y', 'z'))
+                and not info.speed and self.discard_air_skill_tail(player, xyz, now)):
             return 'air_skill_tail'
         if (self._action and self._action.local_track and not info.speed
                 and all(info.pos.HasField(k) for k in ('x', 'y', 'z'))
@@ -937,43 +1022,30 @@ class Travel:
         return None
 
     def discard_air_skill_tail(self, player, xyz, now):
-        """A failed aerial combo can flush the same unsimulated STOP pose.
-
-        P3272–3294: never install the reported STOP or award displacement.
-        Require both local pairs and the same cast or its verified expiry.
-        """
+        """Match the STOP endpoint during fast flush or one delayed regular send."""
         from .xianyu_roof import scope
-        skill, self.air_skill = self.air_skill, None
-        if not skill or not skill.stop:
+        self.bind(player)
+        tail = self.air_skill
+        if not tail or tail.point is None:
             return False
-        stopped, point = skill.stop
-        # P2819–21: the regular sender can follow the two 40 ms reports
-        # just after cast expiry. Only their final echo may survive END.
-        repeat = skill.repeats == 2
-        cast = skill.cast
-        if repeat:
-            grace = NORMAL_INTERVAL + POSE_INTERVAL
-            same_cast = (cast is player.combat.cast or skill.expired and player.combat.cast is None
-                         and player.combat.last_ended ==
-                         (cast.epoch, cast.main, cast.row['id'], cast.tid))
-            timely = (0 < now - skill.discarded <= grace and now <= skill.until + grace
-                      and now - stopped <= self.limits.burst / self.limits.max_speed)
-        else:
-            same_cast = cast is player.combat.cast
-            timely = now <= skill.until and 0 <= now-stopped <= POSE_INTERVAL
-        valid = (skill.scope == scope(player) and same_cast and timely and math.dist(point, xyz) < 1e-4
-                 and not player.air.active and not player.air.on_land
-                 and skill.origin == player.actor.body.position
-                 and (skill.discarded is None or now > skill.discarded)
-                 and math.dist(skill.origin[::2], xyz[::2]) <= self.limits.burst
-                 and xyz[1] > skill.origin[1] + self.limits.burst)
-        # EW7 P7052–54: physics and the pose sender both flush the same
-        # STOP within one tick. Never refresh the tick or publish its height.
-        if valid and not repeat:
-            skill.repeats += 1
-            skill.discarded = now
-            self.air_skill = skill
-        return valid
+        cast = tail.owner
+        regular = now > tail.at + POSE_INTERVAL
+        live = cast is player.combat.cast
+        if regular and tail.reason == 'expired':
+            live = (not player.combat.cast and player.combat.last_ended ==
+                    (cast.epoch, cast.main, cast.row['id'], cast.tid))
+        previous = tail.last_at
+        timely = (previous is None and not regular or previous is not None
+                  and 0 < now - previous <= NORMAL_INTERVAL + POSE_INTERVAL)
+        valid = (live and timely and tail.current(self, player, now)
+                 and scope(player) == tail.local.scope and not player.air.on_land
+                 and math.dist(tail.point, xyz) < 1e-4
+                 and math.dist(tail.origin[::2], xyz[::2]) <= self.limits.burst
+                 and self.limits.burst < xyz[1]-tail.origin[1] <= self.limits.max_speed * DELIVERY_TIMEOUT)
+        tail.consumed = regular or not valid
+        if valid:
+            tail.last_at = now
+        return bool(valid)
 
     def record_landing(self, player, height, now):
         body = player.actor.body
@@ -982,45 +1054,42 @@ class Travel:
             self.landing = Landing(player.view.epoch, body.spaceno, height, now)
 
     def discard_movie_tail(self, player, info, now, *, known_only=False):
-        # clean_up:620 sends STOP before the queued UI callback (:629).
-        # P17428 is a full, speedless Android pose 32 ms later. Discard at
-        # most one repeated copy of that same sample in the next sender
-        # interval (SkillHelper:399, EW4 P16860–64). Never install either.
-        stop, previous, tail = self.movie_stop, self._movie_sample, self.movie_tail
-        if not stop:
-            return False
+        # CutsceneManager.clean_up:620. Match the archived actor branch before
+        # movement, or a bounded unidentified pose only after budget failure.
         self.bind(player)
-        self.clear_tail()
+        tail = self._ending('movie')
+        if not tail:
+            return False
+        if not tail.owner and tail.scope == (player.view.epoch,):
+            tail.scope, tail.origin = self._scope, player.actor.body.position
         self.tail_match = None
-        if not (stop and stop[0] == player.view.epoch and not player.pending
-                and not player.air.active and not player.air.scripted
-                and 0 <= now - stop[1] <= 0.12
+        if not (tail.current(self, player, now) and not player.air.scripted
                 and all(info.pos.HasField(k) for k in ('x', 'y', 'z'))
                 and info.dir.HasField('yaw') and info.HasField('stamp')
                 and info.HasField('sextra') and not info.HasField('speed')
                 and not info.HasField('guid') and not info.HasField('eid')):
+            tail.consumed = True
             return False
         point = info.pos.x, info.pos.y, info.pos.z
-        if tail and (tail.generation != self.sequence
-                     or tail.body_type != player.actor.body.body_type
-                     or tail.origin != player.actor.body.position
-                     or math.dist(point, tail.origin) <= ARRIVAL_RADIUS):
+        if tail.owner and (tail.owner.body_type != player.actor.body.body_type
+                           or math.dist(point, tail.origin) <= ARRIVAL_RADIUS):
+            tail.consumed = True
             return False
-        graph = tail.match(point) if tail else None
+        graph = tail.match(point)
         if known_only and not graph:
-            self.movie_stop, self._movie_sample, self.movie_tail = stop, previous, tail
             return False
-        if previous and previous[0] == stop:
-            # A short second frame must be another point on the same
-            # archived actor branch. Unknown samples keep the EW4 rule.
-            if graph and previous[3] in (None, graph) and now >= previous[1]:
+        if not graph and math.dist(point, tail.origin) > self.limits.max_speed * DELIVERY_TIMEOUT:
+            tail.consumed = True
+            return False
+        if tail.last_at is not None:
+            tail.consumed = True
+            if graph and tail.graph in (None, graph) and now >= tail.last_at:
                 self.tail_match = graph
                 return True
             self.tail_match = 'identical_sample'
-            return now - previous[1] >= POSE_INTERVAL and previous[2] == point
+            return now - tail.last_at >= POSE_INTERVAL and tail.point == point
         self.tail_match = graph or 'speedless_sample'
-        self.movie_stop, self.movie_tail = stop, tail
-        self._movie_sample = stop, now, point, graph
+        tail.last_at, tail.point, tail.graph = now, point, graph
         return True
 
     def begin_skill(self, tw, player, now, *, target=None, received_at=None):
@@ -1039,10 +1108,9 @@ class Travel:
         previous = self._action or self._previous
         first_handoff = previous is self._action
         self._action = self._previous = self.landing = None
-        self._floor_snap = self._roll_return = None
-        self._local_stop = None
-        self.guide_landing = self.guide_stop = self.air_skill = None
-        self.clear_tail()
+        self._floor_snap = None
+        self.guide_landing = self.guide_stop = None
+        self._tail = None
         self.horizontal_used = self.vertical_used = 0.
         row = cast.row
         flight = player.air.scripted or getattr(player, 'roof', None)
@@ -1066,8 +1134,8 @@ class Travel:
                 and tw.rows['school_to_jump_skill'].get(body.school, {}).get('skill_id') == number):
             from .story_navigation import GuideLanding
             self.guide_landing = GuideLanding(guided[0], cast, start)
-            self.air_skill = _AirSkill(local.scope, cast, body.position,
-                                       start + clip['duration'] + POSE_INTERVAL)
+            self.finish_motion('air_skill', start, start + clip['duration'] + POSE_INTERVAL,
+                               body.position, owner=cast, local=local, reason='pending')
         elif descent and descent.follows(player, cast, start):
             descent.cast = cast
             self.guide_landing = descent
@@ -1237,11 +1305,11 @@ class Travel:
 
     def end_skill(self, cast, now=None, *, expired=False):
         now = time.monotonic() if now is None else now
-        if self.air_skill and self.air_skill.cast is cast:
-            if expired and self.air_skill.repeats == 2:
-                self.air_skill.expired = True
+        if (tail := self.air_skill) and tail.owner is cast:
+            if expired and tail.last_at is not None:
+                tail.reason = 'expired'
             else:
-                self.air_skill = None
+                self._tail = None
         motion = self._action
         if not motion or motion.ended:
             return
@@ -1251,7 +1319,9 @@ class Travel:
         elif motion.cast is cast:
             if (motion.kind == 'roll' and motion.paid and motion.reverse_setup and motion.landed
                     and motion.start <= now <= motion.start + motion.duration):
-                self._roll_return = motion
+                until = motion.start + motion.duration + self.limits.burst / self.limits.max_speed
+                self.finish_motion('roll', now, until, motion.origin, owner=motion,
+                                   reason='landed', point=motion.origin)
             can_return = motion.outbound and motion.return_window[0] <= now <= motion.return_window[1]
             if (not motion.paid or motion.used >= motion.distance and not can_return
                     or not motion.start <= now <= motion.until):
@@ -1401,15 +1471,15 @@ class Travel:
             return False
         # P8593/9241: physics restores the exact pre-roll platform
         # after a clipped, paid descent. Never promote a reported STOP.
-        if sample > roll.start + roll.duration + self.limits.burst / self.limits.max_speed:
-            self._roll_return = None
+        if not self._tail.current(self, player, sample):
+            self._tail = None
             return False
         if (GROUND_CLEARANCE < dy <= self.limits.burst and distance > ARRIVAL_RADIUS
                 and math.dist(roll.origin[::2], xyz[::2]) < 1e-4
                 and abs(roll.origin[1]-xyz[1]) <= _support_delta()
                 and player.combat.last_ended == (roll.cast.epoch, roll.cast.main,
                                                  roll.cast.row['id'], roll.tid)):
-            self._roll_return = None
+            self._tail = None
             return True
         return False
 
@@ -1528,6 +1598,7 @@ class Travel:
             guided = True
         reverse = motion and motion.returning(old, xyz, sample)
         segments = ()
+        prefix = False
         stride = False
         if player and has_position and not riding and arrival_yaw is None and distance:
             if self.queued and not self.relocation and distance > available:
@@ -1536,6 +1607,15 @@ class Travel:
                     self.queue_reason = 'terminal_mismatch' if self.queued.stop else 'missing_evidence'
                     if self.queued.stop:
                         self.drop_queue('terminal_mismatch')
+            elif (motion and not self._previous
+                  and motion.ordinary_prefix(player, old, xyz, yaw, sample, maximum)):
+                # A pre-cast residual must fit ordinary credit at cast time.
+                # Do not reinterpret an overdraw as an animation key.
+                earned = max(0., motion.start - self.updated) * maximum
+                if distance > self.remaining + earned:
+                    raise MoveError('distance_limit', available=round(self.remaining + earned, 4),
+                                    distance=round(distance, 4), stage='approach')
+                prefix = True
             elif not reverse:
                 segments = self._segments(player, motion, old, xyz, yaw, sample, elapsed, available)
         authorized = bool(stride or segments or reverse)
@@ -1596,10 +1676,15 @@ class Travel:
                                 0. if authorized or guided else distance, elapsed * maximum)
         if axes:
             air.debit_stage(axes, distance, dy, sample, self)
-        if reverse:
+        if prefix:
+            motion.start_at(xyz)
+        elif reverse:
             self._action = None
         elif segments:
             for action, first, last in segments:
+                if (action is self._previous and motion and motion.kind == 'roll'
+                        and not motion.used and motion.origin == first):
+                    motion.start_at(last)
                 terminal = action is self._previous and not action.used and action.kind == 'skill'
                 action.debit(first, last, yaw, extended=distance > available,
                              previous_yaw=player.actor.body.yaw,
@@ -1630,7 +1715,6 @@ class Travel:
                 self._ground_anchor = old
         if player and has_position:
             self._floor_snap = None
-            self._local_stop = None
             if self.guide_landing and (air.on_land or not self.guide_landing.current(player, sample)):
                 self.guide_landing = None
             self._approach = None
@@ -1652,9 +1736,11 @@ class Travel:
                 self.tutorial_recovery = None
         if has_position:
             self._recovery = None
-        self.clear_tail()
-        self.horizontal_used += distance
-        self.vertical_used += abs(dy)
+        if not self._roll_return and (not self.air_skill or has_position):
+            self._tail = None
+        if not prefix:
+            self.horizontal_used += distance
+            self.vertical_used += abs(dy)
         self.updated, self.remaining = max(sample, self.updated), max(0., available - distance)
         return xyz
 

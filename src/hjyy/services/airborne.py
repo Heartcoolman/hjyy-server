@@ -78,6 +78,7 @@ class _JumpStage:
     descent_y: float | None = None
     spent_xz: float = 0.
     spent_y: float = 0.
+    supported_since: float | None = None
 
     def credit(self, now, rate, burst):
         dt = max(0., now - self.updated)
@@ -584,7 +585,7 @@ class Airborne:
 
     def land(self, player, now, *, stationary=False, land_cue=False, first_stage=False):
         """An end event may precede or follow the final movement samples."""
-        if not self.active:
+        if not self.active or now >= self.deadline:
             return False
         if (stationary and not self._off_ground and not self._lifted
                 and self._flight.position == self._ground.position):
@@ -624,6 +625,8 @@ class Airborne:
         if self.descent and not self.descent.contact(player, on_land, now):
             self.descent = None
         if not on_land:
+            if self._stage:
+                self._stage.supported_since = None
             self._off_ground |= self.active
             self._run_contact = None
             self._contact_pos = None
@@ -703,6 +706,8 @@ class Airborne:
         self._peak = max(self._peak, pos[1])
         self._off_ground |= not self.on_land
         self._lifted |= abs(pos[1] - self._takeoff[1]) > STABLE_HEIGHT
+        if self._stage and self.on_land and self._stage.supported_since is None:
+            self._stage.supported_since = now
         if not self.on_land:
             for path in self._routes:
                 if path.over_endpoint(pos):
@@ -748,9 +753,26 @@ class Airborne:
         return self._settle(player, now)
 
     def _settle(self, player, now):
+        if (not self._ended or now >= self.deadline or player.pending or self.playback
+                or player.actor.body is not self._flight):
+            return False
+        stage = self._stage
+        # StateJump.__cue_jump_land can end a paid clip without a measurable
+        # takeoff. Require consecutive checked contact, including after any
+        # loss of support. Restore the original body: tiny offsets must never
+        # accumulate into height, a new rollback point or more travel credit.
+        if (stage and self._land_cue and self.on_land and not self._lifted and self._stable
+                and not self._restarted and self._run_start is None
+                and stage.start == self._takeoff[0] and stage.supported_since is not None
+                and stage.supported_since < stage.updated <= now
+                and stage.spent_xz <= ARRIVAL_RADIUS and stage.spent_y <= STABLE_HEIGHT
+                and self._flight.position == player.travel._last_pose
+                and math.dist(self._ground.position, self._flight.position) <= STABLE_HEIGHT):
+            player.travel._last_pose = player.travel._ground_anchor = self._ground.position
+            self._restore(player, now)
+            return True
         supported = self._downhill_steps >= 2 and self._touched_down and self.on_land
-        if not (self._ended and self._lifted and (self._stable or supported) and now < self.deadline
-                and not player.pending and not self.playback and player.actor.body is self._flight
+        if not (self._lifted and (self._stable or supported)
                 and self._at_ground(player, now)):
             return False
         # Never copy the land_pos supplied by the action event. This pose
@@ -781,19 +803,20 @@ class Airborne:
         self.speed_limit = None
         self._guard_until = now + RECOVERY_GRACE
 
-    def cancel(self, player, now):
+    def cancel(self, player, now, *, relocating=False):
         """Restore the original body before applying a successful teleport."""
         if self.playback:
             self.playback.close(player)
         self._leave_navigation(player)
-        if player.travel:
+        if player.travel and not relocating:
             player.travel.interrupt('cancelled')
         if not self.active or player.actor.body is not self._flight:
             return False
         self._restore(player, now)
-        player.actor.activity.finish(cancelled=True)
-        player.actor.stop_run(now, landing=True)
-        player.travel.relocate(now)
+        if not relocating:
+            player.actor.activity.finish(cancelled=True)
+            player.actor.stop_run(now, landing=True)
+            player.travel.relocate(now)
         return True
 
     async def recover(self, player, now, reason):

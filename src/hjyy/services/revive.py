@@ -136,6 +136,7 @@ async def revive_ally_locked(world, caster, ally, now, *, hp_ratio=50, mp_ratio=
 
 async def _restore(world, player, now, name, pos, yaw, duration, hp_ratio, mp_ratio, debit=None):
     """dead_revive[1] or hit_points[31001] supplies the actual protection interval."""
+    from hjyy.entities.player_avatar import apply_local_pose_locked
     actor, combat = player.actor, player.combat
     travel = getattr(player, 'travel', None)
     if travel:
@@ -158,11 +159,7 @@ async def _restore(world, player, now, name, pos, yaw, duration, hp_ratio, mp_ra
     receipt = await combat.commit(world, player, now=now, effects=effects, battle=False,
                                   target=b'', manual=False, edit=restore)
     combat.dead = False
-    stamp = time.monotonic()
-    actor.body.position, actor.body.yaw = pos, yaw
-    actor.stop_run(stamp, landing=True)
-    if travel:
-        travel.relocate(stamp)
+    await apply_local_pose_locked(world, player, pos, yaw, time.monotonic(), source=name)
     actor.sync(sync_event('Revive'), dict(pos=list(pos), yaw=float(yaw)))
     await finish(world, player, receipt)
     player.session.log('protocol', event='avatar_revived', method=name, scene=scene)
