@@ -744,7 +744,7 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
             ('Monster', {'target_party': (0,), 'type': 1}, mob, True),
             ('Monster', {'target_party': (1,), 'type': 1}, mob, False),
             ('other', {'target_party': (1,), 'type': 1}, other, True),
-            ('other', {'target_party': (3,), 'type': 1}, other, True),
+            ('not_on_team', {'target_party': (3,), 'type': 1}, other, False),
             ('other', {'target_party': (0,), 'type': 1}, other, False),
             ('self4', {'target_party': (4,), 'type': 1}, p.actor, True),
             ('self1', {'target_party': (1,), 'type': 1}, p.actor, True),

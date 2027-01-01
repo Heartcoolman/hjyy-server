@@ -253,6 +253,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
                     elif 3 in party and 1 not in party and 4 not in party:
                         ally = _character(self.tw, school=school, guid=2)
                         world.add(ally)
+                        world.teams = SimpleNamespace(by_member=dict.fromkeys(
+                            (player.actor.entity.wire_id, ally.actor.entity.wire_id), object()))
                         target = ally.actor.entity.wire_id
                     else:
                         target = player.actor.entity.wire_id
@@ -679,6 +681,8 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
         caster = _character(tw, school=10, level=40, guid=1)
         ally = _character(tw, school=10, level=40, guid=2)
         world.add(caster, ally)
+        world.teams = SimpleNamespace(by_member=dict.fromkeys(
+            (caster.actor.entity.wire_id, ally.actor.entity.wire_id), object()))
         caster.combat.cast = Cast({'id': 1001001, 'name': ''}, None, 1001001, 1, 1, b'',
                                   now + 1000.0)
         error = battle_fields.create(

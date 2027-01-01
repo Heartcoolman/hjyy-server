@@ -405,6 +405,7 @@ class PendingBossHit:
     target: bytes = b''
     locked_in: bool = False  # already inside the area while its lock was busy
     index: int = 0           # victim order then, for buffs capped by target_num
+    victim: tuple | None = None  # actor generation and subscription, not just a stable wire PID
 
 
 @dataclass(slots=True)
@@ -750,7 +751,8 @@ def _victims(world, inst, mob, hit):
     if not hit.locked_in and hit.point.get('field', {}).get('magic_target_ptdmg') == 1:
         alive = [p for p in alive if p.session.entity.wire_id != hit.target]
     if hit.locked_in or hit.area is None:
-        return [p for p in alive if p.session.entity.wire_id == hit.target]
+        return [p for p in alive if p.session.entity.wire_id == hit.target
+                and (not hit.victim or hit.victim == (p.actor.guid, p.view.epoch))]
     # SkillHelper.do_hit:593–610 restricts a single-target cue to the
     # selected entity. It never spills over to another member in the fan.
     if hit.point.get('attack_range') == 1:
@@ -759,39 +761,50 @@ def _victims(world, inst, mob, hit):
 
 
 async def resolve(world, inst, mob, now, holder=None):
-    """Land due hits. `holder` is locked by the caller; busy allies wait a tick."""
-    from . import dungeon_mechanics
+    """A locked strike queues its other victims for the unlocked dungeon tick."""
+    from . import combat, dungeon_mechanics
     from .battle_hits import monster_hit
     body, state = mob.body, mob.body.boss_state
     due = sorted((h for h in state.pending_hits if h.due <= now), key=lambda h: h.due)
+    if not due:
+        return
     state.pending_hits = [h for h in state.pending_hits if h.due > now]
     epoch = state.epoch
+    work = []
     for hit in due:
-        skill = world.tw.get('skill', f'{hit.skill_id}_1')
         for order, player in enumerate(_victims(world, inst, mob, hit)):
-            index = hit.index if hit.locked_in else order
-            if state.epoch != epoch or body.died is not None or body.retired or body.returning:
-                return
-            if player is holder:
-                await monster_hit(world, player, mob, skill, hit.point, now, index=index)
-                dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
-            elif player.lock.locked():
-                state.pending_hits.append(replace(
-                    hit, target=player.session.entity.wire_id, locked_in=True,
-                    index=index))
+            event = replace(hit, target=player.session.entity.wire_id, locked_in=True,
+                            victim=(player.actor.guid, player.view.epoch),
+                            index=hit.index if hit.locked_in else order)
+            if player is not holder and (holder is not None or player.lock.locked()):
+                state.pending_hits.append(event)
             else:
-                try:
-                    async with player.lock:
-                        if (state.epoch == epoch and body.died is None and not body.retired
-                                and not body.returning and _watching(world, inst, mob, player)
-                                and world.players.get(player.actor.guid) is player
-                                and not player.combat.dead):
-                            await monster_hit(world, player, mob, skill, hit.point, now,
-                                              index=index)
-                            dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
-                except (ConnectionError, OSError, TimeoutError, MoveError, ValueError) as exc:
-                    player.session.log('protocol', event='boss_hit_failed',
-                                       skill=hit.skill_id, error=type(exc).__name__)
+                work.append((player, event))
+
+    async def apply():
+        for player, hit in work:
+            if (body.boss_state is not state or state.epoch != epoch or body.died is not None
+                    or body.retired or body.returning or getattr(inst, 'destroyed', False)):
+                return
+            if (world.players.get(player.actor.guid) is not player or player.combat.dead
+                    or hit.victim != (player.actor.guid, player.view.epoch)
+                    or not _watching(world, inst, mob, player)):
+                continue
+            skill = world.tw.get('skill', f'{hit.skill_id}_1')
+            try:
+                await monster_hit(world, player, mob, skill, hit.point, now, index=hit.index)
+                dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
+            except (ConnectionError, OSError, TimeoutError, MoveError, ValueError) as exc:
+                if player is holder:
+                    raise
+                player.session.log('protocol', event='boss_hit_failed',
+                                   skill=hit.skill_id, error=type(exc).__name__)
+
+    if holder is not None:
+        await apply()
+    elif work:
+        async with combat.participants(player for player, _ in work):
+            await apply()
 
 
 async def _notify(world, inst, mob, skill_id, holder):
@@ -805,11 +818,8 @@ async def _notify(world, inst, mob, skill_id, holder):
 
     for player in _members(world, inst, mob):
         try:
-            if player is holder or player.lock.locked():
-                await send(player)
-            else:
-                async with player.lock:
-                    await send(player)
+            # No character mutation. Delivery serializes the socket itself.
+            await send(player)
         except (ConnectionError, OSError, TimeoutError, MoveError):
             if player is holder:
                 raise

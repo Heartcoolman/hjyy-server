@@ -347,6 +347,7 @@ class DungeonFlow(EventEngine):
         self.point_pulses = {}
         self.deleted_traps = set()
         self.boss_walls = set()
+        self._wall_scope = None
         self.interactive = {sid for sid, x in self.interact_points.items() if x.get('is_loaded')}
         self.used_points = set()
         self.emitted_events = []       # history, never replay one-shot effects
@@ -473,14 +474,16 @@ class DungeonFlow(EventEngine):
         Server-only inference: a casualty alerts linked guards still in
         this active fight. No pull across waves, rooms or release bounds.
         """
-        if self.ended or self.scene != 2040 or self.quest != 4:
+        if self.ended:
             return
         for wait in self.armed.values():
+            if wait.get('No') != WAIT_KILL:
+                continue
             ids = wait.get('monsters_id_detected', ())
-            links = {self.monsters[i].get('link_id') for i in ids if i in self.killed}
+            links = {self.monsters[i].get('link_id') for i in ids if i in self.killed and i in self.monsters}
             for serial in ids:
-                link = self.monsters[serial].get('link_id')
-                if not link or link not in links or link not in ids or serial in self.killed:
+                link = self.monsters.get(serial, {}).get('link_id')
+                if not link or link not in links or serial in self.killed:
                     continue
                 mob = inst.by_serial.get(serial)
                 if mob is None or mob.guid not in player.view.members:
@@ -622,6 +625,10 @@ class DungeonFlow(EventEngine):
         if self.started:
             return
         self.started = True
+        if (fn := getattr(airwalls, 'ledger', None)) and getattr(inst, 'space_id', None):
+            raw = inst.space_id if len(inst.space_id) == 12 else world.app.codec.parse(inst.space_id)
+            self._wall_scope = fn(world), (self.scene, raw)
+            self._publish_walls()
         self.started_at = now_mono
         self.last_now = now_mono
         self.schedule_start(world, now_mono)
@@ -783,6 +790,8 @@ class DungeonFlow(EventEngine):
 
     def _after_event(self, world, inst, number, row, now):
         """Only completed gates can publish a new quest or arm its objects."""
+        if row['No'] in (MODEL_PUT, MODEL_REMOVE):
+            self._publish_walls()
         self._apply_action(world, inst, number, row, row['No'], now)
         quest = row.get('is_quest_updated')
         changed = bool(quest) and self._set_quest(world, inst, quest)
@@ -1047,11 +1056,25 @@ class DungeonFlow(EventEngine):
         return changed
 
     # -------------------------------------------------------------- boss/airwall
+    def _publish_walls(self):
+        if self._wall_scope:
+            switches, scope = self._wall_scope
+            switches.set_active(scope, tuple(self.dynamic_airwalls[n]
+                                             for n in sorted(self.active_walls | self.boss_walls)
+                                             if n in self.dynamic_airwalls))
+
+    def clear_walls(self):
+        if self._wall_scope:
+            switches, scope = self._wall_scope
+            switches.clear(scope)
+            self._wall_scope = None
+
     def _refresh_boss_walls(self):
         # AirwallService.get_air_wall_name_list_by_boss_no:40 tests membership
         # in dynamic_airwall.related_boss_no. Some gates cover two encounters.
         self.boss_walls = {serial for serial, wall in self.dynamic_airwalls.items()
                            if any(n in self.boss_battle_keys for n in wall.get('related_boss_no', ()))}
+        self._publish_walls()
 
     def quit_boss_battle(self, boss_no):
         key = self.boss_battle_keys.pop(boss_no, None)

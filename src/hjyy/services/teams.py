@@ -237,6 +237,7 @@ class Teams:
         return result
 
     async def deliver_locked(self, player):
+        from . import combat
         pid = player.session.entity.wire_id
         link = self.connections.get(pid)
         if not link or link.player is not player:
@@ -256,10 +257,16 @@ class Teams:
                     state['team'] = snapshot
                     return b'team'
 
-                receipt = await self.world.change_locked(player, uuid4().hex, apply)
-                # Membership is transient. A reconnect rebuilds it from the
-                # directory, never by replaying a former connection's events.
-                await self.world.app.db.delivered(receipt)
+                roster = any(current.get(key) != snapshot.get(key)
+                             for key in ('team_id', 'leader_id', 'members'))
+                if roster or not combat.live_edit(self.world, player, ('team',), apply):
+                    if combat.observing():
+                        # Keep membership changes and their notices ordered for
+                        # the normal directory tick, outside the combat RPC.
+                        link.queue.appendleft((snapshot, events))
+                        return
+                    receipt = await self.world.change_locked(player, uuid4().hex, apply)
+                    await self.world.app.db.delivered(receipt)
                 if self.active(pid) is not player:
                     return
                 await self.world.flush_owner(player)

@@ -45,7 +45,7 @@ import random
 import time
 from time import perf_counter
 from collections import defaultdict, deque
-from contextlib import AsyncExitStack
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -1807,6 +1807,13 @@ def _participants(world, player, name, args):
         item = world.dungeons.rescues.pending.get(pid_of(player))
         if item and item.rescuer:
             owners.update({p.actor.guid: p for p in (item.caller, item.rescuer)})
+    elif name in ('mf_hit', 'mf_hit_none'):
+        data = args if name == 'mf_hit_none' else args[-1] if args else None
+        if isinstance(data, (list, tuple)) and data and type(data[0]) is bytes:
+            link = world.p11_team.fields.by_owner.get(pid_of(player), {}).get(data[0])
+            if link and link.zone.index < len(link.zone.timers):
+                for peer in battle_fields.pulse_participants(world, player, link.zone):
+                    owners[peer.actor.guid] = peer
     elif name == 'mf_trigger_hit_by_skill':
         # The heal target is selected under these locks, never by a client ID.
         if team := world.teams.by_member.get(pid_of(player)):
@@ -1819,7 +1826,7 @@ def _participants(world, player, name, args):
             for key in targets:
                 if (peer := world.teams.active(key)) and peer.actor.guid in player.view.members:
                     owners[peer.actor.guid] = peer
-    return sorted(owners.values(), key=lambda p: p.actor.guid)
+    return tuple(owners.values())
 
 
 async def _request_locked(world, player, name, args):
@@ -1862,21 +1869,19 @@ async def request(session, name, args):
     if not player or player.session is not session:
         return False
     started = perf_counter()
-    participants = _participants(world, player, name, args)
-    async with AsyncExitStack() as stack:
-        for peer in participants:
-            await stack.enter_async_context(peer.lock)
-        locked = {p.actor.guid: p for p in participants}
-        if (any(world.teams.active(pid_of(p)) is not p for p in participants)
-                or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
-            return False
-        if name.startswith(('combat_', 'mf_')):
-            stack.enter_context(combat.observe(session, name, started))
-        accepted = await _request_locked(world, player, name, args)
-        if not accepted and not name.startswith('mf_'):
-            session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)
-    # Same order as P11. Do not hold a second character's lock during delivery.
-    async with player.lock:
-        if world.teams.active(pid_of(player)) is player:
-            await world.p11_team.deliver(player)
+    hot = name.startswith(('combat_', 'mf_'))
+    with combat.observe(session, name, started) if hot else nullcontext():
+        owners = _participants(world, player, name, args)
+        async with combat.participants(owners) as locked:
+            if (any(world.teams.active(pid_of(p)) is not p for p in owners)
+                    or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
+                return False
+            accepted = await _request_locked(world, player, name, args)
+            if not accepted and not name.startswith('mf_'):
+                session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)
+        # Delivery may need to wait for the owner again, never for a peer.
+        async with combat.participants((player,)):
+            if world.teams.active(pid_of(player)) is player:
+                with combat.measure_phase('push_ms'):
+                    await world.p11_team.deliver(player)
     return bool(accepted)

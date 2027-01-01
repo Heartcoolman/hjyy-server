@@ -49,6 +49,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import json
 import math
 import random
 import sqlite3
@@ -56,6 +57,7 @@ import time
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.storage.guild import atomic
 from hjyy.sync.live import FieldError, default_instance_data
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, day_play, level_cap, mail, p10_fuben_shop
@@ -484,6 +486,7 @@ class DungeonInstance:
     payouts: dict = field(default_factory=dict)
     opening_rolls: dict = field(default_factory=dict)
     pending_personal: dict = field(default_factory=dict)
+    pending_since: dict = field(default_factory=dict)
     clear_pending: set = field(default_factory=set)
     clear_time: int = 0
     summons: dict = field(default_factory=dict)
@@ -1789,8 +1792,70 @@ class DungeonManager:
                                                  boss_index=index)
             if result is not None:
                 inst.pending_personal.pop(key, None)
+                inst.pending_since.pop(key, None)
                 return
         inst.pending_personal[key] = number, reward, index
+        inst.pending_since.setdefault(key, int(time.time()))
+
+    async def _preserve_personal(self, inst):
+        """Transfer frozen drops to the existing durable kill queue before teardown."""
+        if not inst.pending_personal:
+            return
+        rows = []
+        pending = inst.pending_personal.copy()
+        for key, (number, reward, index) in pending.items():
+            pid, tag = key
+            owner = self.world.app.codec.parse(pid)
+            kind = 'boss' if index is not None else 'grant'
+            operation = f'dungeon:{kind}:{inst.space_id.hex()}:{tag}'
+            stamp = inst.pending_since.get(key, int(time.time()))
+            payload = json.dumps(dict(scene=inst.spaceno, boss=number, index=index, reward=reward,
+                                      stamp=stamp, tag=tag, space=inst.space_id.hex()))
+            rows.append((owner, operation, day_play.game_day(self.world.tw, stamp).toordinal(),
+                         payload, owner, operation))
+
+        def store(db):
+            db.executemany('''INSERT INTO kill_reward_pending(character_id,kill_id,game_day,awards)
+                SELECT ?,?,?,? WHERE NOT EXISTS (
+                    SELECT 1 FROM sync_results WHERE entity=? AND operation=?)
+                ON CONFLICT(character_id,kill_id) DO NOTHING''', rows)
+
+        await self.world.app.db.chat(atomic, store)
+        for key, value in pending.items():
+            if inst.pending_personal.get(key) is value:
+                del inst.pending_personal[key]
+                inst.pending_since.pop(key, None)
+
+    async def claim_personal_locked(self, player, operation, payload):
+        """Consume the original entitlement, counter and mail in a single revision."""
+        from .piaomiaolu import post_mail
+        drop = json.loads(payload)
+        scene, stamp = drop['scene'], drop['stamp']
+        owner = player.session.char.id
+        letters = []
+
+        def grant(state):
+            if drop['index'] is not None:
+                if not self.consume_boss(state, scene, drop['boss'], stamp):
+                    return b'dungeon_exhausted'
+                p10_fuben_shop.credit_boss(state, self.world.tw, scene, drop['index'], stamp)
+            if drop['reward'].get('stuffs'):
+                fields = self._letter_fields(scene, bytes.fromhex(drop['space']), owner,
+                                             drop['tag'], drop['reward'])
+                letters.append(mail.prepare_record(self.world.tw, owner, **fields))
+            return b'dungeon_mail'
+
+        def consume(db, entity, saved):
+            if db.execute('DELETE FROM kill_reward_pending WHERE character_id=? AND kill_id=?',
+                          (entity, operation)).rowcount != 1:
+                raise RuntimeError('Missing dungeon entitlement')
+            for letter in letters:
+                post_mail(db, letter)
+
+        receipt = await self.world.change_locked(player, operation, grant, extra_commit=consume)
+        await self.world.app.db.delivered(receipt)
+        await self._flush_reward_locked(player)
+        await self.sync_times_locked(player)
 
     def _is_rollable(self, stuff_no):
         try:
@@ -2022,8 +2087,11 @@ class DungeonManager:
                 await self._commit_clear(player, inst)
 
     def _letter(self, inst, character_id, tag, reward):
+        return self._letter_fields(inst.spaceno, inst.space_id, character_id, tag, reward)
+
+    def _letter_fields(self, scene, space, character_id, tag, reward):
         tpl = self.world.tw.get('fuben_emails', 1)
-        guide = self.world.tw.get('instance_guide', inst.spaceno)
+        guide = self.world.tw.get('instance_guide', scene)
         try:
             content = str(tpl['content']).format(
                 instance=guide.get('instance_name', ''), level=guide.get('level_limit', 0))
@@ -2033,7 +2101,7 @@ class DungeonManager:
                     sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
                     template_no=tpl.get('id', 1), reward=reward,
                     expire_days=tpl.get('remind_day', 30), source='dungeon',
-                    idempotency_key=f'dungeon:{inst.space_id.hex()}:{character_id.hex()}:{tag}')
+                    idempotency_key=f'dungeon:{space.hex()}:{character_id.hex()}:{tag}')
 
     def _prepare_letter(self, inst, owner, tag, reward):
         return mail.prepare_record(self.world.tw, owner, **self._letter(inst, owner, tag, reward))
@@ -2137,6 +2205,10 @@ class DungeonManager:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._loop_task = None
+        for inst in list(self.instances.values()):
+            await self._preserve_personal(inst)
+            if isinstance(inst.flow, dungeon_flow.DungeonFlow):
+                inst.flow.clear_walls()
 
     async def tick(self, now_mono=None, now_wall=None):
         """Advance votes, rolls, wipe resets and instance lifecycle timers."""
@@ -2391,7 +2463,13 @@ class DungeonManager:
         from . import dungeon_mechanics
         if inst.destroyed:
             return
+        while inst.pending_personal:
+            await self._preserve_personal(inst)
+            if inst.destroyed:
+                return
         inst.destroyed = True
+        if isinstance(inst.flow, dungeon_flow.DungeonFlow):
+            inst.flow.clear_walls()
         self.instances.pop(inst.space_id, None)
         if inst.team_id is not None and self.by_team.get(inst.team_id.hex()) == inst.space_id:
             self.by_team.pop(inst.team_id.hex(), None)
