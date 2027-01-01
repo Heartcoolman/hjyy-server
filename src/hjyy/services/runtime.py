@@ -268,6 +268,10 @@ class Player:
     combat: Combat = field(default_factory=Combat)
     watched_movies: set[int] = field(default_factory=set, repr=False)
     bath_session: bath.Session | None = None
+    bath_exit_echo: bool = False
+    check_task_completion: bool = True
+    task_completion_epoch: int | None = None
+    guild_effect_epoch: int | None = None
     perfume_expiry: int = 0
     b3_story: dict = field(default_factory=dict, repr=False)
     b3_scene_runtime: dict = field(default_factory=dict, repr=False)
@@ -372,14 +376,20 @@ class World:
                                                 immediate=True), name='bounty-jail-tick')
 
     async def stop_activities(self):
-        if self._war_task:
-            self._war_task.cancel()
-            await asyncio.gather(self._war_task, return_exceptions=True)
-            self._war_task = None
-        await pvp.close(self)
+        async def stop_group(task):
+            task.cancel()
+            result, = await asyncio.gather(task, return_exceptions=True)
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                raise result
+
+        # Preserve individual exceptions for Server.__aexit__, even on cancellation.
+        task, self._war_task = self._war_task, None
+        if task:
+            await self.app._stop_step(stop_group, task)
+        await self.app._stop_step(pvp.close, self)
         if self.festivals is not None:
-            await self.festivals.close()
-        await self.p11_pve.shutdown()
+            await self.app._stop_step(self.festivals.close)
+        await self.app._stop_step(self.p11_pve.shutdown)
 
     def _refresh_periods(self, data, now):
         p9_zongpai.refresh(data, self.tw, now)
@@ -652,6 +662,7 @@ class World:
                        for kind in (trade.PEDDLER, trade.MARKET)} if ordinary is not None else {})
             if schema is CATALOG:
                 from . import p10_scene_actions, p11_fair_lunjian
+                jieyi_view = await p8_jieyi.membership_view(self, char.id)
                 roster = await self.app.db.chat(p11_fair_lunjian.roster, char.id)
                 weather = p10_scene_actions.initial_weather(self, char.spaceno)
                 festival_view = await self.festivals.login_view(char.id)
@@ -698,6 +709,7 @@ class World:
                     data['team'] = empty_team()
                     if schema is CATALOG:
                         repaired |= restore_p8(data, tw)
+                        repaired |= p8_jieyi.restore_membership(data, jieyi_view)
                         # MoveProp listeners need an incremental run_mode change on the first tap.
                         data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())
@@ -1035,6 +1047,9 @@ class World:
                     if session.state != 'IN_GAME':
                         return
                     now = time.monotonic()
+                    expire_movie = getattr(player.air, 'expire_pending_movie', None)
+                    if expire_movie and (expired := expire_movie(player, now)):
+                        await chapter.movie_expired_locked(self, player, expired)
                     recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)
                     if player.task_arrival:
@@ -1053,6 +1068,8 @@ class World:
                             await b2_pvp_social.tick_locked(self, player, stamp)
                             await b2_xingdang_jail.tick_locked(self, player, stamp)
                             await self._load_world_monsters(player)
+                            if player.guild_effect_epoch != player.view.epoch and not player.combat.dead:
+                                await p12_pvp_guild_gaps.recover_effects_locked(self, player, stamp)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
@@ -1060,6 +1077,9 @@ class World:
                             await b3_scene_interact.tick_locked(self, player, now)
                             if player.bath_session or (player.perfume_expiry and player.perfume_expiry <= stamp):
                                 await bath.tick_locked(self, player)
+                            if (player.check_task_completion
+                                    or player.task_completion_epoch != player.view.epoch):
+                                await chapter.settle_ready_locked(self, player)
                             await recovery.tick(self, player)
                             if self.adventure_npc and player.actor.properties.has_root('adventure'):
                                 await adventure.expire_locked(self, player)
@@ -1283,6 +1303,8 @@ class World:
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)
                 raise
+            if self.app.config.catalog_items and hasattr(player, 'check_task_completion'):
+                player.check_task_completion = True
             identity = state.snapshot_root('base', View.OWNER)
             for key in ('level', 'school', 'body_type'):
                 if key in identity:

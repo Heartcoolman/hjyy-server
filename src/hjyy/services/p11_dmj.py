@@ -395,16 +395,17 @@ def reward(tw, data, numbers):
         # roll_reward also rolls gamescore. Split its real result once,
         # including scores in nested rewards, before serializing the mail.
         for kind, amount in pack.get('tokens', ()):
-            if kind in mail.TOKEN_FIELDS or kind == 1:  # rewards.blackcoin, money_consts
+            # money_consts.MONEY2ATTR_NAME precedes is_festival_coin. Retain
+            # the existing mail split but use the very same resolver as claim.
+            try:
+                wallet, field = mail.wallet(data['base'], tw, kind,
+                                            credit=kind not in mail.TOKEN_FIELDS)
+            except mail.MailError as exc:
+                raise TableError('rewards', number, reason='unsupported_score') from exc
+            if kind in mail.TOKEN_FIELDS or field == 'black_coin':
                 tokens[kind] = tokens.get(kind, 0) + amount
-            elif kind == 1255:
-                base = data['base']
-                base['guild_building_score'] = base.get('guild_building_score', 0) + amount
-            elif kind >= 1000 and kind in tw.rows['wealth_token_definition']:
-                coins = data['base'].setdefault('festival_coins', {})
-                coins[kind] = coins.get(kind, 0) + amount
             else:
-                raise TableError('rewards', number, reason='unsupported_score')
+                wallet[field] = wallet.get(field, 0) + amount
         for (low, high), extra in zip(row.get('reward_level_limit', ()), row.get('extra_reward_list', ())):
             if low <= data['base']['level'] <= high:
                 for child in extra:

@@ -24,6 +24,22 @@ def game_day(tw, now):
     return local.date() - timedelta(days=local.time() < _clock(tw))
 
 
+def advance_period(ledger, key, day, *, period=DAY):
+    """Advance an ordinal watermark, returning True only for a new period.
+
+    Weekly watermarks identify the Monday of the same TW game week. Never
+    overwrite an observed future date during a rollback or a login refresh.
+    """
+    if period == WEEK:
+        day -= (day - 1) % 7
+    elif period != DAY:
+        raise ValueError('Expected game day or week')
+    if ledger.get(key, 0) >= day:
+        return False
+    ledger[key] = day
+    return True
+
+
 def next_reset(tw, now, period):
     if period == PERMANENT:
         return None

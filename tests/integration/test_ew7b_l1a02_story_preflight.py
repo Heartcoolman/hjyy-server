@@ -109,7 +109,8 @@ class SchoolJourney(ShaolinJourney):
                 IDX_MAP[calculate_rpc_index('bath_do_event')] = 'bath_do_event'
                 reply, = await self.rpc('bath_enter', spot, back='bath_do_event')
                 self.assertEqual(reply, dict(event=bath.ENTER, errcode=bath.OK))
-                await self.peer.wait_for(lambda: self.tasks[tid].get(key) == 1, timeout=8)
+                await self.peer.wait_for(lambda: self.tasks.get(tid, {}).get(key) == 1
+                                         or self.props['tasks_finish_map'].get(row['no']), timeout=8)
                 self.assertFalse(self.props['bath']['is_bathing'])
                 return
             return await self.rpc('finish_task_gameplay', tid.encode(), play)

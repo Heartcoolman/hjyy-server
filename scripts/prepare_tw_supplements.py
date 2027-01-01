@@ -110,6 +110,9 @@ def _sources():
                     or source.get('source') != ('pyc_only' if script else 'bin_table')
                     or any(source.get(k) != entry[k] for k in fields)):
                 raise TableError(name, reason='source_mismatch')
+    # school_change_letter.check_agree_success and the task panel must agree.
+    if set(groups[tw_export.EW10C_SCLETTER.name]) != {'scletter_setting'}:
+        raise TableError('scletter_setting', reason='missing_contract')
     return groups
 
 

@@ -19,7 +19,7 @@ from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import ItemBag, Flag, Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
-LIVE_VERSION = 2
+LIVE_VERSION = 3
 INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
 CAPACITY = Rule(int, PRIVATE | KEEP)
 # avatar/jingmai.py:41-117. JingMaiBag/JingMai/JMPoint/JMLine are OWN_CLIENT|PERSISTENT.
@@ -57,6 +57,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
         # TW avatar/player_base.py:32–36, integer defaults, _flag_own (10).
+        'reversi_coins': Rule(int, PRIVATE | KEEP),  # avatar/player_base.py:158
         'today_max_base_exp': Rule(int, PRIVATE | KEEP),
         'today_max_server_exp': Rule(int, PRIVATE | KEEP),
         'yingfu_exp': Rule(int, PRIVATE | KEEP),
@@ -147,7 +148,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                                         item=Rule(int, PRIVATE | KEEP)) for key in (
                                'kill_special_monsters_num', 'normal_monsters_num',
                                'normal_stuffs_num', 'normal_stuffs_num_need',
-                               'need_stuffs_num', 'need_collection_stuff_num')},
+                               'need_stuffs_num', 'need_collection_stuff_num', 'task_play_finish_times')},
                        })),
     # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
     'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
@@ -189,7 +190,7 @@ DUNGEON_ROOTS = {
         'refresh_ts': Rule(int, SERVER | KEEP),
         'num_map': Rule(dict, SERVER | KEEP, keys=(int,), item=Rule(int, SERVER | KEEP)),
     }),
-    'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+    'votes': ItemBag(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
         'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(str, PRIVATE)),
         'extra': Rule(dict, PRIVATE, children={
             'spaceno': Rule(int, PRIVATE),
@@ -197,8 +198,8 @@ DUNGEON_ROOTS = {
         }),
         'ts': Rule(int, PRIVATE),
     })),
-    'roll_votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
-        'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+    'roll_votes': ItemBag(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+        'votes': ItemBag(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
             'roll_num': Rule(int, PRIVATE),
             'timestamp': Rule(float, PRIVATE),
             'vote_type': Rule(str, PRIVATE),
@@ -624,7 +625,19 @@ def migrate_v1(saved):
     saved.setdefault('tasks_finish_map', {})
 
 
-MIGRATIONS = {1: migrate_v1}
+def migrate_v2(saved):
+    # avatar/stuffs.py:185 ts_got is SERVER_ONLY. Before Store.load checks
+    # the persistent projection, remove just this retired checkpoint field.
+    if type(saved) is not dict:
+        raise FieldError((), 'invalid_checkpoint')
+    bag = saved.get('mentor_stuffs_data')
+    if type(bag) is dict:
+        for key, entry in bag.items():
+            if key != 'capacity' and type(entry) is dict:
+                entry.pop('ts_got', None)
+
+
+MIGRATIONS = {1: migrate_v1, 2: migrate_v2}
 
 
 def defaults(char, guid, server_id, *, stamina=None):

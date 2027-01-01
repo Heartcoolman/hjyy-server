@@ -23221,6 +23221,17 @@
         "file_sha256": "5712172baa45dcce48b12d23f7ea78d6ab0274bb3b0605cd5448a7efc56d02c5",
         "source": "pyc_static:tagged"
       }
+    },
+    "tw-typed-ew10c-scletter": {
+      "scletter_setting": {
+        "source_ref": "HD/bin_table/index218#80",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 16,
+        "bytes": 1061,
+        "sha256": "0e617edc8bb2c9a29d6dad09efa2956f110803c47c67105f8cfa29a1f4a15809",
+        "file_sha256": "8c7e9196c360a031a17e18b003c6681c75db59773c329d79b31c8d0ccb09a51d"
+      }
     }
   }
 }

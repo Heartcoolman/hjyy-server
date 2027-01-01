@@ -90,8 +90,12 @@ def requirements(tw, number, level):
     if (recycle is None and row.get('task_type') == 3 and row.get('school_no')
             and row.get('finish_npc_no') and not row.get('receiver_id')):
         recycle = 1
+    # A delivery to the finish NPC is settled with finish_task, not via
+    # state_hand_in_item (task_checker._check_hand_in_item_finish: receiver_id).
+    delivery = (row.get('need_stuffs_deliver') == 1 and row.get('finish_npc_no')
+                and not row.get('receiver_id'))
     manual = ('normal_stuffs_num' in result
-              or ('need_stuffs_num' in result and recycle == 0))
+              or ('need_stuffs_num' in result and recycle == 0 and not delivery))
     if (len(result) > 1 or manual != bool(row.get('receiver_id'))
             or manual and not all(positive(row.get(key))
                                   for key in ('receiver_id', 'receiver_space_id'))

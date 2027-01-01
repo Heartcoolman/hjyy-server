@@ -4,7 +4,18 @@ import math
 
 from hjyy.services import bath, chapter, chapter_rules as rules
 from tests.integration import test_ew6c_story_shops_growth as story
-from tests.integration.lv129_support import Loopback
+from hjyy.protocol.rpc_index import calculate_rpc_index
+from tests.integration.lv129_support import Loopback, coop
+
+
+def events(peer, tid):
+    return [(args[2], args[-1]) for name, args in peer.inbox
+            if name == 'task_event_from_server' and args[0] == tid.encode()]
+
+
+def track_events():
+    for name in ('task_event_from_server', 'finish_task_back'):
+        coop.IDX_MAP[calculate_rpc_index(name)] = name
 
 
 class BathFlow(Loopback):
@@ -79,7 +90,21 @@ class BathFlow(Loopback):
             await bath.tick_locked(self.world, role)
         await peer.wait_for(lambda: peer.props['bath']['current_perfume'] == 0)
 
+    async def test_cold_ew9_gameplay_snapshot_resumes_without_another_bath(self):
+        _, role = await self.new_peer(0, school=3, level=7)
+        tid = await self.checkpoint(role, 2832)
+        await self.edit(role, lambda d: d[chapter.TASKS][tid].update(finish_gameplay=1))
+        await self.restart()
+        peer, role = await self.resume(0)
+        self.assertEqual(peer.props[chapter.TASKS][tid][rules.PLAY_TIMES], {25: 1})
+        await peer.call('loading_completed', {})
+        await peer.wait_for(lambda: peer.raw.map_no == 8)
+        await peer.confirm_arrival()
+        await peer.wait_for(lambda: peer.props[chapter.FINISHED].get(2832))
+        self.assertTrue(self.active(role, 2370))
+
     async def test_public_school_landing_bath_and_cold_restart(self):
+        track_events()
         peer, role = await self.new_peer(0, school=3, level=7)
         tid = await self.checkpoint(role, 2832)
         await self.restart()
@@ -112,13 +137,19 @@ class BathFlow(Loopback):
         self.assertEqual(stop['event'], bath.INTERRUPT)
         self.assertEqual(peer.props['bath']['is_bathing'], 0)
         self.assertEqual(peer.props[chapter.TASKS][tid][rules.GAMEPLAY], 1)
+        self.assertEqual(peer.props[chapter.TASKS][tid][rules.PLAY_TIMES], {25: 1})
+        await peer.call('bath_interrupt')
+        await peer.wait_for(lambda: peer.props[chapter.FINISHED].get(2832))
+        follow = self.active(role, 2370)
+        await peer.wait_for(lambda: events(peer, follow))
+        self.assertEqual(events(peer, tid)[-2:], [
+            (chapter.MODIFY, [rules.GAMEPLAY.encode(), rules.PLAY_TIMES.encode()]),
+            (chapter.DELETE, [])])
+        self.assertEqual(events(peer, follow)[0], (chapter.INSERT, []))
+        self.assertFalse(peer.has_rpc('bath_do_event', lambda a: a[0]['errcode'] == bath.NOT_BATHING))
         await self.restart()
         peer, role = await self.resume(0)
-        await peer.call('loading_completed', {})
-        await peer.wait_for(lambda: peer.raw.map_no == 8)
-        await peer.confirm_arrival()
-        self.assertEqual(peer.props[chapter.TASKS][tid][rules.GAMEPLAY], 1)
-        await self.finish(peer, tid)
+        self.assertNotIn(tid, peer.props[chapter.TASKS])
         self.assertTrue(self.active(role, 2370))
 
 
@@ -166,6 +197,7 @@ class FaceFlow(Loopback):
         from hjyy.services import p8_mingge, shop
         from hjyy.services.task_items import NORMAL_BAG, item_entries
 
+        track_events()
         saved = []
         for index, no in enumerate((14803, 14815, 14823, 14833, 14844, 18160)):
             peer, role = await self.new_peer(index, school=6, level=10)
@@ -178,16 +210,27 @@ class FaceFlow(Loopback):
             await self.arrive(peer, role, 7, self.tw.get('spaces.s7.npc', 394)['position'])
             buy = await self.rpc(peer, 'npcshop_buy', goods, 1, back='rpc_npcshop')
             self.assertEqual(buy[1], shop.OK)
-            self.assertEqual(peer.props[chapter.TASKS][tid]['seller_stuff_num'][item], 1)
+            await peer.wait_for(lambda: peer.props[chapter.FINISHED].get(no))
+            follow, = row['post_task']
+            wear = self.active(role, follow)
+            self.assertNotIn(tid, peer.props[chapter.TASKS])
+            await peer.wait_for(lambda: events(peer, wear))
+            self.assertEqual(events(peer, tid)[-2:], [(chapter.MODIFY, [b'seller_stuff_num']),
+                                                     (chapter.DELETE, [])])
+            self.assertEqual(events(peer, wear)[0], (chapter.INSERT, []))
             iid, = [k for k, v in item_entries(peer.props[NORMAL_BAG]) if v['No'] == item]
             used = await self.rpc(peer, 'rpc_use_stuff', iid, back='rpc_stuff_operation_back')
             self.assertEqual(used[:2], [1, 0])
             self.assertNotIn(iid, peer.props[NORMAL_BAG])
-            self.assertEqual(peer.props[chapter.TASKS][tid]['seller_stuff_num'][item], 1)
+            self.assertEqual(self.active(role, follow), wear)
             slot = p8_mingge.face_slot(self.tw, face)
             await peer.call('character_equip_face', slot, face)
             await peer.wait_for(lambda: peer.props['character']['equip_faces'].get(slot) == face)
-            self.assertEqual(peer.props[chapter.TASKS][tid]['seller_stuff_num'][item], 1)
+            await peer.wait_for(lambda: peer.props[chapter.FINISHED].get(follow))
+            self.assertNotIn(wear, peer.props[chapter.TASKS])
+            self.assertEqual(events(peer, wear)[-2:], [
+                (chapter.MODIFY, [rules.GAMEPLAY.encode(), rules.PLAY_TIMES.encode()]),
+                (chapter.DELETE, [])])
             again = await self.rpc(peer, 'npcshop_buy', goods, 1, back='rpc_npcshop')
             self.assertEqual(again[1], shop.LIMIT)
             saved.append((tid, row['post_task'][0], item, goods))
@@ -195,13 +238,10 @@ class FaceFlow(Loopback):
         await self.restart()
         for index, (tid, follow, item, goods) in enumerate(saved):
             peer, role = await self.resume(index)
-            self.assertEqual(peer.props[chapter.TASKS][tid]['seller_stuff_num'][item], 1)
+            self.assertNotIn(tid, peer.props[chapter.TASKS])
+            self.assertTrue(peer.props[chapter.FINISHED][follow])
             self.assertEqual(peer.props['npcshop_data'][goods]['count'], 1)
             self.assertFalse(any(v['No'] == item for _, v in item_entries(peer.props[NORMAL_BAG])))
-            await self.finish(peer, tid)
-            key = self.active(role, follow)
-            self.assertEqual(peer.props[chapter.TASKS][key][rules.GAMEPLAY], 1)
-            await self.finish(peer, key)
 
 
 class ObjectiveFlow(Loopback):
@@ -220,7 +260,7 @@ class ObjectiveFlow(Loopback):
         await self.edit(role, lambda data: stage(data, 29054))
         tid = self.active(role, 29054)
         result = await self.rpc(peer, 'finish_task', tid, back='finish_task_back')
-        self.assertEqual(result[:2], [0, task_materials.MISMATCH])
+        self.assertEqual(result[:2], [0, task_materials.SPECIAL])
         self.assertEqual(self.active(role, 29054), tid)
         await self.edit(role, lambda data: stage(data, 29056))
         tid = self.active(role, 29056)
@@ -234,7 +274,7 @@ class ObjectiveFlow(Loopback):
         self.assertEqual(len(letters), 1)
         self.assertEqual(letters[0]['idempotency_key'], f'task:{owner}:{tid}:1571')
 
-    async def test_eight_reports_and_all_right_question(self):
+    async def test_eight_self_reports_rejected_and_all_right_question(self):
         from hjyy.services import p9_zongpai as school
         from tests.unit.test_p9b_zongpai_cap129 import paths
 
@@ -253,13 +293,12 @@ class ObjectiveFlow(Loopback):
         await self.edit(role, lambda data: stage(data, 15473, school.CHANGE))
         tid = self.active(role, 15473)
         play, = self.tw.get('tasks', 15473)['task_play_finish']
-        for count in range(1, 9):
-            await self.objective(peer, tid, 'finish_task_gameplay', rules.GAMEPLAY, play)
-            self.assertEqual(peer.props[chapter.TASKS][tid][rules.GAMEPLAY], count)
-            if count == 7:
-                attempt = await self.rpc(peer, 'finish_task', tid, back='finish_task_back')
-                self.assertEqual(attempt[:2], [0, rules.REQUIRED[rules.GAMEPLAY]])
-        await self.finish(peer, tid)
+        for _ in range(8):
+            await peer.call('finish_task_gameplay', tid, play)
+        attempt = await self.rpc(peer, 'finish_task', tid, back='finish_task_back')
+        self.assertEqual(attempt[:2], [0, rules.REQUIRED[rules.GAMEPLAY]])
+        self.assertNotIn(rules.GAMEPLAY, peer.props[chapter.TASKS][tid])
+        self.assertNotIn(rules.PLAY_TIMES, peer.props[chapter.TASKS][tid])
         peer, role = await self.new_peer(1, school=3, level=89)
         await self.edit(role, lambda data: stage(data, 21447, school.ZONG))
         tid = self.active(role, 21447)

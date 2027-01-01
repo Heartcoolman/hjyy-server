@@ -22,7 +22,7 @@ from hjyy.sync.schema import View
 from hjyy.protocol.prop_codec import decode, encode
 from hjyy.sync.b3_collect_look import LOCAL
 from hjyy.sync.live import FieldError
-from . import asset_safety, character, consumables, day_play, dyeing, item_routing, p9_zongpai, trade, tw_export
+from . import asset_safety, character, consumables, day_play, dyeing, economy_core, item_routing, p9_zongpai, trade, tw_export
 from .outfits import Outfits, view_safe
 from .tables import TableError, positive
 
@@ -830,8 +830,8 @@ def clue_gift(tw, source, target, ledger, name, ident, now):
         cfg = tw.get('tianjige_ming_sheng_config', 1)
         require(tw.get('tianjige_ming_sheng_clue_data', ident).get('help'))
         today = day_play.game_day(tw, now).toordinal()
-        if ledger.get('clue_day') != today:
-            ledger.update(clue_day=today, gift_count=0)
+        if economy_core.advance_period(ledger, 'clue_day', today):
+            ledger['gift_count'] = 0
         require(ledger['gift_count'] < cfg['daygift_limit'])
         ledger['gift_count'] += 1
         source.setdefault('ming_sheng_clues_give', {})[ident] = now

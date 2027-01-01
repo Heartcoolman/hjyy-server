@@ -35,8 +35,8 @@ Inference
   server receipt identity.stock_account and copied out at login.
 
 Gaps
-- No property class for elite_chef_shop or identity_equips_data was found;
-  only the fields this wave writes are declared.
+- sale.EliteChefShop inherits the stall item bag. Project Item.ID from sid.
+  Only the fields this wave writes are declared for identity_equips_data.
 - A dish keeps only the bag item fields while listed; its `_extra` is not in the
   integrated item schema.
 - Fields named below as server receipts have no client counterpart.
@@ -47,7 +47,7 @@ import re
 
 from . import equipment
 from .avatar import ITEM, KEEP, PRIVATE, SERVER
-from .schema import Rule
+from .schema import ItemBag, Rule
 
 _OWNER = PRIVATE | KEEP
 _STORE = SERVER | KEEP
@@ -162,7 +162,7 @@ CHIVALROUS = _record(xiayi=_int())
 
 _SALE = replace(ITEM, children={**ITEM.children, 'bind': _int(), 'price': _int(), 'ts': _int(),
                                 'sid': _str()})
-ELITE_CHEF_SHOP = _map(_SALE, str)
+ELITE_CHEF_SHOP = ItemBag(dict, _OWNER, keys=(str,), item=_SALE)
 
 _EQUIP = equipment.roots(_INSTANCE)[equipment.BAG].item
 # Equipment instance fields survive the move out of equip_stuffs_data and back.
