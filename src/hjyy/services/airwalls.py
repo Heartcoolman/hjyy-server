@@ -106,6 +106,12 @@ def ledger(world):
     return switches
 
 
+def blocked_segment(world, scene, space_id, old, new):
+    """Physical gates only. No player navigation, interaction or skill exceptions."""
+    walls = ledger(world).resolve(scene, (scene, space_id))
+    return any(crosses_wall(wall, old, new) for wall in walls)
+
+
 @dataclass(frozen=True, slots=True)
 class Box:
     center: tuple

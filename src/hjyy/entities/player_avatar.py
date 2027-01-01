@@ -72,7 +72,7 @@ async def enter(session, char):
 
 
 async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
-                                  notify_self=False, reset_travel=True):
+                                  notify_self=False, reset_travel=True, await_confirmation=True):
     """Commit an authoritative same-scene pose under the owner's lock.
 
     SyncMainPlayer.on_sync_server_position and SyncRevive use different
@@ -101,7 +101,8 @@ async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
     actor.stop_run(now, landing=True)
     if travel:
         if reset_travel:
-            travel.relocate(now, source=before, anchor=xyz)
+            travel.relocate(now, source=before, anchor=xyz,
+                            await_confirmation=notify_self or await_confirmation)
         else:
             travel.interrupt('cancelled')
     if collection := getattr(player.view, 'collection', None):

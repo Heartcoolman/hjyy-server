@@ -9,18 +9,25 @@ from functools import cache
 from hashlib import sha256
 import json
 import math
+from typing import TYPE_CHECKING
 
 from hjyy.config import ROOT
 from hjyy.storage.models import Character
 from . import xianyu_roof
-from .movement import (ARRIVAL_RADIUS, MOVIE_TIMEOUT, Motion, MoveError, Playback, _model,
-                       movement_delivery, slope_step)
+from .movement import (ARRIVAL_RADIUS, DELIVERY_TIMEOUT, MOVIE_TIMEOUT, NORMAL_INTERVAL,
+                       Motion, MoveError, Playback, _model, movement_delivery, slope_step)
 from .tables import BUILD, TableError, _freeze, unique
+
+if TYPE_CHECKING:
+    from .chapter import StoryMovie
 
 
 FLIGHT_TIMEOUT = 4.0
 RECOVERY_GRACE = 1.0
 STABLE_HEIGHT = 0.08
+# task_play_fetch_animation -> CutsceneManager.start:159. EW9 pure
+# P126–209 took 4.72 s. Allow one delivery and one loading window.
+MOVIE_START_TIMEOUT = 2 * DELIVERY_TIMEOUT
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +222,7 @@ class Airborne:
     descent: xianyu_roof.LandingDescent | None = None
     qfly_landing: xianyu_roof.QflyLanding | None = None
     playback: Playback | None = None
+    _pending_movie: tuple[StoryMovie, float] | None = None
     _level_since: tuple | None = None
 
     def mode(self, player, now):
@@ -232,7 +240,29 @@ class Airborne:
             return Motion.NAVIGATION
         return Motion.GROUND
 
-    def expire_playback(self, player, now):
+    def arm_pending_movie(self, player, movie: StoryMovie, now: float) -> None:
+        if self._pending_movie and self._pending_movie[0] is movie:
+            return
+        player.story_movie = movie
+        self._pending_movie = movie, now + MOVIE_START_TIMEOUT
+
+    def can_start_movie(self, movie, now):
+        pending = self._pending_movie
+        return (movie.client_id is None and not self.playback and
+                (not pending or pending[0] is movie and
+                 pending[1] - MOVIE_START_TIMEOUT <= now < pending[1]))
+
+    def expire_pending_movie(self, player, now: float) -> StoryMovie | None:
+        if self._pending_movie:
+            movie, deadline = self._pending_movie
+            if player.story_movie is not movie or movie.client_id is not None:
+                self._pending_movie = None
+            elif now >= deadline:
+                self._pending_movie = player.story_movie = None
+                return movie
+        return None
+
+    def expire_playback(self, player, now) -> StoryMovie | None:
         movie = self.playback
         if movie and not movie.live(player, now):
             movie.close(player)
@@ -241,6 +271,8 @@ class Airborne:
             if (movie.flow is None and task and task.epoch == movie.epoch
                     and task.number == movie.number and task.client_id == movie.callback):
                 player.story_movie = None
+                return task
+        return None
 
     def stop_playback(self, player, number, callback, now, *, flow=None):
         self.expire_playback(player, now)
@@ -252,6 +284,8 @@ class Airborne:
         return True
 
     def play(self, player, number, callback, now, *, flow=None):
+        if flow is None:
+            self._pending_movie = None
         player.travel.bind(player)
         player.travel.interrupt('movie')
         body = player.actor.body
@@ -820,9 +854,22 @@ class Airborne:
         return True
 
     async def recover(self, player, now, reason):
+        from .p10_scene import root
+
+        echo = None
+        if (reason == 'jump_timeout' and self.active and self._stable and self._land_cue
+                and self._off_ground and self._ended and self._flight is player.actor.body
+                and self._flight.position == player.travel._last_pose
+                and root(player, 'jump').get('InDeepWater')):
+            x, y, z = self._ground.position
+            if 0 < y - self._flight.position[1] <= player.travel.limits.burst:
+                echo = x, self._flight.position[1], z
         if not self.cancel(player, now):
             return False
         body = player.actor.body
+        if echo:
+            player.travel.finish_motion(reason, now, now + NORMAL_INTERVAL, body.position,
+                                        owner=self, point=echo, reason='water')
         async with movement_delivery(player.session):
             await player.session.reply('on_transform_updated', list(body.position), body.yaw)
         player.session.log('protocol', event='jump_recovery', reason=reason,
