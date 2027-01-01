@@ -540,12 +540,17 @@ def _outcome(world, data, won, opponent, now):
     tw = world.tw
     root, arena = data[ROOT], data[ARENA]
     arena['is_in_battle'] = False
-    rules.refresh_day(root, tw, now)
-    rules.settle_root(root, won, now)
+    current = rules.refresh_day(root, tw, now)
+    rules.settle_root(root, won, now, current=current)
     report = dict(won=won, begin_score=root['score'], begin_arena_score=arena['arena_score'])
     rules.settle_score(root, tw, opponent['score'], won)
     rules.settle_season(arena, root)
     rules.record_school(root, opponent['school'], won)
+    if not current:
+        # A delayed verdict can change standing, never today's participation or prizes.
+        report.update(end_score=root['score'], end_arena_score=arena['arena_score'],
+                      first_rewards=[], gaps=[])
+        return report
     rules.add_arena_score(arena, tw, rules.config(tw)['win_arena_score' if won
                                                       else 'fail_arena_score'], now)
     report.update(end_score=root['score'], end_arena_score=arena['arena_score'])

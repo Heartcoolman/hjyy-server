@@ -508,6 +508,7 @@ class Combat:
     # For a replaced attack it differs from both the learned slot and last hit.
     started_skill: int | None = None
     fields: list = field(default_factory=list)
+    room_pushes: dict = field(default_factory=dict)
     effects: dict = field(default_factory=dict)
     # TW record_hp effects and their delayed successors are change_space_delete.
     # Never carry a queued restore into a new instance or a fresh character.
@@ -695,6 +696,7 @@ class Combat:
 
     def enter_scene(self, tw, scene):
         self.recorded_life.clear()
+        self.room_pushes.clear()
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
 
     @staticmethod
@@ -1407,6 +1409,9 @@ class Combat:
 
     async def tick_unlocked(self, player):
         from . import battle_fields
+        if self.room_pushes:
+            from . import p11_battlefield
+            await p11_battlefield.push_pending(player.session.app.world, player)
         if any(zone.pending for zone in self.fields):
             await battle_fields.dispatch_pending(player.session.app.world, player, time.time())
 
