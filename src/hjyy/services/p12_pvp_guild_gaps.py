@@ -672,7 +672,63 @@ def revival_point(tw, scene, value):
     raise guild.GuildError(wars.WRONG_SPACE)
 
 
-def _skill(db, tw, codec, pid, scene, guest, skill, now):
+def _record_effects(data, tw, war, scene, members, numbers, now, *, level=False):
+    """Store immutable beneficiaries and absolute expiry in the paid side state.
+
+    guild_special_skill.guild_skill_buff uses buffs.rm_param. The level_buff
+    from guild_battle2_base is scoped to this battle. No new client fields.
+    """
+    _check(members and now < war['ends'], wars.FORCE_TIME)
+    grants = data.setdefault('effect_grants', {})
+    for no in list(grants):
+        if grants[no]['ends'] <= now or level and grants[no]['level']:
+            del grants[no]
+    effects = {}
+    for no in numbers:
+        battle_effects.apply(effects, tw, no, now, scene, battle=True,
+                             duration=war['ends'] - now if level else None)
+        _check(no in effects and effects[no].duration > 0, guild.NUM_INVALID)
+        grants[no] = dict(start=now, scene=scene, level=level, members=sorted(members),
+                          ends=min(war['ends'], now + effects[no].duration))
+
+
+def _active_grants(db, pid, scene, space, binding, now):
+    if not _installed(db):
+        return []
+    rows = db.execute('''SELECT s.war,s.gid,w.kind,w.map_id,s.data FROM p12_force_state s
+        JOIN guild_conflicts w ON w.id=s.war JOIN guild_members m ON m.gid=s.gid
+        WHERE m.pid=? AND w.closed=0 AND w.starts<=? AND w.ends>? AND w.scene IN (0,?)''',
+                      (pid, now, now, scene))
+    found = []
+    for war, gid, kind, instance, raw in rows:
+        if kind == 'force' and (instance != space or binding != (gid, war)):
+            continue
+        grants = _unpack(json.loads(raw)).get('effect_grants', {})
+        for no, grant in grants.items():
+            if (grant['scene'] == scene and pid in grant['members']
+                    and grant['start'] <= now < grant['ends']):
+                found.append((grant['start'], no, grant['ends']))
+    return sorted(found)
+
+
+async def recover_effects_locked(world, player, now):
+    """Replay a committed grant on entry, never re-charge or extend it."""
+    if player.pending or player.combat.dead:
+        return
+    pid, scene = player.session.char.id, player.actor.body.spaceno
+    binding = wars._hub(world).participants.get(pid)
+    grants = await world.app.db.chat(_active_grants, pid, scene, player.space_id, binding, now)
+    effects = player.combat.effects.copy()
+    for start, no, end in grants:
+        if no not in effects or effects[no].start < start:
+            battle_effects.apply(effects, world.tw, no, start, scene, battle=True, duration=end - start)
+    if effects != player.combat.effects:
+        await player.combat.commit(world, player, effects=effects, realtime=True, now=now)
+        await world.flush_owner(player)
+    player.guild_effect_epoch = player.view.epoch
+
+
+def _skill(db, tw, codec, pid, scene, guest, skill, now, eligible):
     """guild_declare_service:295-329; avatar/guild:2884-2885,2970-2971.
 
     The request does not grant a hire or a skill. Only an existing GuildObj
@@ -689,7 +745,10 @@ def _skill(db, tw, codec, pid, scene, guest, skill, now):
     info = guild.syn_data(db, codec, tw, pid, set(), now)['__cc_guild__']
     hired = info.get('force_info', {}).get('guest', {}).get(guest, {})
     _check(hired.get('visible') and hired.get('is_hire'), 109096)
-    _check(hired.get('guest_special_type') == 3 and skill in hired.get('guild_skill', ()), 110096)
+    # b2_guild_force._guests stores only mutable hire state. Skill ownership
+    # is declared on the corresponding guild_force_follower_info row.
+    follower = tw.rows['guild_force_follower_info'].get(guest, {})
+    _check(follower.get('guest_special_type') == 3 and skill in follower.get('guild_skill', ()), 110096)
     level = hired.get('level')
     row = tw.get('guild_special_skill', skill)
     costs = row.get('guild_skill_cost', ())
@@ -700,7 +759,12 @@ def _skill(db, tw, codec, pid, scene, guest, skill, now):
     _debit(db, gid, costs[level - 1], wars.SHORT_FUNDS)
     db.execute('INSERT OR REPLACE INTO p12_war_skills VALUES(?,?,?,?,?,?)',
                (gid, skill, guest, level, now, battle['id']))
-    return row['guild_skill_buff']
+    recipients = eligible.intersection(store.member_ids(db, gid))
+    _check(pid in recipients, guild.NEED_REFRESH)
+    data = _force_data(db, battle, gid)
+    _record_effects(data, tw, battle, scene, recipients, row['guild_skill_buff'], now)
+    db.execute('INSERT OR REPLACE INTO p12_force_state VALUES(?,?,?)', (battle['id'], gid, _dump(data)))
+    return recipients
 
 
 async def _notify_guilds(world, groups, skip=()):
@@ -765,7 +829,14 @@ async def declaration(session, name, args):
                     info = await guild.viewer_data(world, pid)
                 elif action == 'use_guild_skill':
                     _check(not player.combat.dead, 233262)
-                    buffs = await db.chat(store.atomic, _skill, tw, codec, pid, scene, *args, now)
+                    online = guild.online(world)
+                    eligible = {who for who, peer in online.items()
+                                if not peer.pending and not peer.combat.dead
+                                and peer.actor.body.spaceno == scene
+                                and getattr(peer, 'space_id', None) == getattr(player, 'space_id', None)}
+                    buffs = await db.chat(store.atomic, _skill, tw, codec, pid, scene, *args, now, eligible)
+                    for who in buffs:
+                        online[who].guild_effect_epoch = None
                     info = await guild.viewer_data(world, pid)
                 elif action == 'enter_alliance_battle':
                     ally, foe = (guild.parse_id(world, value) for value in args)
@@ -804,7 +875,7 @@ async def declaration(session, name, args):
                 await guild.send(world, peers[member_id], 'rpc_notify_guild_declare_war_alliance_invite_war',
                                  0, invitation)
         if buffs:
-            for member_id in await db.chat(store.member_ids, gid):
+            for member_id in buffs:
                 peer = peers.get(member_id)
                 if not peer:
                     continue
@@ -812,12 +883,7 @@ async def declaration(session, name, args):
                     if (not guild.present(world, peer) or peer.pending or peer.combat.dead
                             or peer.actor.body.spaceno != scene or peer.space_id != player.space_id):
                         continue
-                    effects = peer.combat.effects.copy()
-                    for no in buffs:
-                        battle_effects.apply(effects, tw, no, now, scene, battle=True)
-                    receipt = await peer.combat.commit(world, peer, effects=effects)
-                    if receipt:
-                        await db.delivered(receipt)
+                    await recover_effects_locked(world, peer, now)
                     await pvp._push(world, peer, (WAR_PREFIX + 'guild_skill_notify', 0,
                                                   await guild.viewer_data(world, member_id)))
 
@@ -1216,6 +1282,10 @@ def _force_write(db, tw, codec, pid, binding, roster, teams, leaders, action, ar
             _use_material(tw, codec, war, gid, data, points, position, args, now)
     elif action in ('up_level', 'buy_material'):
         _force_buy(tw, data, action, args, now)
+        if action == 'up_level':
+            no = tw.get('guild_battle2_base', 1)['level_buff'][data['level'] - 1]
+            _record_effects(data, tw, war, war['scene'], {codec.parse(key) for key in roster},
+                            (no,), now, level=True)
     elif action == FORCE_GUEST:
         _force_guest(tw, war, title, args[0], data, now)
     else:
@@ -1264,6 +1334,9 @@ async def force(session, name, args):
                 targets, command, updates = await db.chat(
                     store.atomic, _force_write, tw, codec, pid, binding, set(roster), teams, leaders,
                     action, args, tuple(player.actor.body.position), now)
+                if action == 'up_level':
+                    for peer in roster.values():
+                        peer.guild_effect_epoch = None
             except guild.GuildError as exc:
                 await _force_error(world, player, action, exc.code)
                 return
@@ -1283,14 +1356,7 @@ async def force(session, name, args):
                         await pvp._push(world, peer, ('rpc_guild_battle_receive_command_notice', command))
                 else:
                     if action == 'up_level':
-                        level = updates['level'][codec.wire(member[0])]
-                        no = tw.get('guild_battle2_base', 1)['level_buff'][level - 1]
-                        effects = peer.combat.effects.copy()
-                        battle_effects.apply(effects, tw, no, now, war['scene'], battle=True,
-                                             duration=war['ends'] - now)
-                        receipt = await peer.combat.commit(world, peer, effects=effects)
-                        if receipt:
-                            await db.delivered(receipt)
+                        await recover_effects_locked(world, peer, now)
                     await pvp._push(world, peer, ('rpc_guild_force_battle_service', updates))
 
 

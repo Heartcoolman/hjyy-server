@@ -8,8 +8,10 @@ from hjyy.services.chat_contract import FRIENDS, JINGMAI_PLANS
 from hjyy.services.tables import TableError
 from .schema import Flag, View
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
-from . import p9p11
+from . import p9p11, p10_inventory
 from .avatar import catalog_extensions
+
+_STACKS = frozenset(root for root, _ in p10_inventory.STACK_TABS.values())
 
 _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
@@ -136,7 +138,7 @@ def _nested(rule, refs, root, path='', *, explicit=True):
     if value and rule.item and rule.item.allows(View.OWNER):
         _nested(rule.item, (value,), root, path + '[]', explicit=explicit)
     for field, child in rule.children.items():
-        if not child.allows(View.OWNER):
+        if not child.allows(View.OWNER) and not (root in _STACKS and child.allows(View.STORE)):
             continue
         name = f'{path}.{field}' if path else field
         if not path and root == 'base' and field == 'GraphParameters' and child.kind is dict:
@@ -146,6 +148,12 @@ def _nested(rule, refs, root, path='', *, explicit=True):
         prop, nested = fields.get(field, (None, None))
         # CustomMapType and engine Item accessors have no Property declaration.
         if prop is None and (path or not explicit):
+            # Dynamic stack rules also contain engine accessors. A field
+            # missing on a concrete item cannot gain owner visibility simply
+            # because another stack type happens to define it.
+            if root in _STACKS and path == '[]' and field not in (
+                    'ID', 'No', 'wrap_count', 'stuff_add_ts'):
+                raise TableError(root, field=name, reason='unknown_declaration')
             continue
         _check(prop, child, root, name, persistence=explicit, derived=not path and (
             root == 'attr' or (root, field) == ('base', 'max_xiuwei')))
@@ -208,7 +216,12 @@ def verify_permissions(schema):
         elif key not in ('base', 'attr', 'jump', 'combat', 'buffs_data',
                        'gameplay_opening', 'team', 'title', 'fall'):
             _check(owner[key], rule, key)
-        if key in _GROUPS:
+        if key in _STACKS:
+            ref = _resolve('avatar/__init__', owner[key]['default']['$ref'])
+            if not ref or not _declaration(ref)[1]:
+                raise TableError(key, reason='unknown_item_declaration')
+            _nested(rule, (ref,), key)
+        elif key in _GROUPS:
             _nested(rule, _GROUPS[key], key)
         else:
             # Follow all resolvable wire declarations, even in roots not yet

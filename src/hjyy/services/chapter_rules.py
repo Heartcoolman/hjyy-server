@@ -20,6 +20,9 @@ DEBATE = 'finish_debate'
 FOLLOW = 'finish_follow_npc'
 PINTU = 'finish_pintu'
 GAMEPLAY = 'finish_gameplay'
+# mini_task_panel/task_request_data/const.py:87 -> normal.py:24–32,43–59.
+# The UI indexes this map by gameplay number, never by task or UI index.
+PLAY_TIMES = 'task_play_finish_times'
 NORMAL_Q = 'finish_normal_question'
 COLLECT = 'need_collection_stuff_num'
 HAND_IN = 'finish_hand_in_npc'
@@ -172,7 +175,7 @@ def _objectives(tw, row):
 
 # common/consts/task_const.py:431–492 maps these events to the single
 # task_play_finish column. The client reports other UI games directly.
-PLAY_EVENTS = {'E_BATH_TASK_FINISH': 25, 'E_EQUIP_CHARACTER_FACE': 20}
+PLAY_EVENTS = {'E_BATH_TASK_FINISH': 25, 'E_EQUIP_CHARACTER_FACE': 20, 'E_TASK_AGREE': 27}
 
 
 def play_quota(row):
@@ -190,6 +193,7 @@ def advance_play(item, row, game):
     if count >= play_quota(row):
         return False
     item[GAMEPLAY] = count + 1
+    item[PLAY_TIMES] = {game: count + 1}
     return True
 
 
@@ -222,6 +226,12 @@ def has_monster_camera(row):
 def validate(tw, item, row):
     fields = set(item) - {'No', 'ID', 'state', AFTER_TASKS} - DERIVED_MAPS
     # Camera playback is optional. It cannot count towards the kill objective.
+    if PLAY_TIMES in fields:
+        games = row.get('task_play_finish', ())
+        if (len(games) != 1 or GAMEPLAY not in fields
+                or item[PLAY_TIMES] != {games[0]: item[GAMEPLAY]}):
+            raise FieldError(('tasks_data',), 'invalid_play_times')
+        fields.remove(PLAY_TIMES)
     if MONSTER_SHOW in fields:
         if item[MONSTER_SHOW] is not True or item['state'] != 3 or not has_monster_camera(row):
             raise FieldError(('tasks_data',), 'invalid_monster_camera')

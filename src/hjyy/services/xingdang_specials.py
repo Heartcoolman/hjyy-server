@@ -68,7 +68,7 @@ from datetime import datetime, timedelta
 from math import ceil
 from uuid import uuid4
 
-from hjyy.services import day_play, item_routing, xingdang_growth as growth
+from hjyy.services import day_play, economy_core, item_routing, xingdang_growth as growth
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.services.cycled_tasks import _consume
@@ -207,8 +207,8 @@ def give(data, tw, number, count, bound_count, bound):
 
 def antique_of(data, tw, now):
     state = data.setdefault('antique', {})
-    if state.get('day') != _day(tw, now):
-        state.update(day=_day(tw, now), today_total_bury_num=0, today_total_dig_num=0)
+    if economy_core.advance_period(state, 'day', _day(tw, now)):
+        state.update(today_total_bury_num=0, today_total_dig_num=0)
     return state
 
 
@@ -277,10 +277,11 @@ def hand_antiques(data, tw, handed, *, bound):
 
 def daily_material(data, tw, now, *, bound):
     state = antique_of(data, tw, now)
-    if state.get('dunhuang_day') == state['day']:
+    today = _day(tw, now)
+    if state.get('dunhuang_day', 0) >= today or state['day'] > today:
         return ERR_ANTIQUE_HAVE_GET_DAILY_MATERIAL, {}
     reward_id = tw.rows['antique_dunhuang_config'][1]['gudong_cailiao_reward']
-    stuffs, unpaid = growth.reward(data, tw, reward_id, bound=bound)
+    stuffs, unpaid = growth.reward(data, tw, reward_id, bound=bound, now=now)
     state['dunhuang_day'] = state['day']
     return OK, {'stuffs': stuffs, 'unpaid': unpaid}
 
@@ -854,7 +855,7 @@ def turtle_feed(data, tw, now):
     turtle = _turtle(data)
     if turtle is None:
         return ERR_NOT_TURTLE, {}
-    fed_today = _day(tw, turtle.get('last_check_progress_ts', 0)) == _day(tw, now)
+    fed_today = _day(tw, turtle.get('last_check_progress_ts', 0)) >= _day(tw, now)
     if fed_today and turtle.get('today_feed'):
         raise Unsupported('turtle_already_fed_today')
     levels = tw.rows['trader_turtle_level']
@@ -933,8 +934,14 @@ def turtle_select_mesh(data, tw, choice):
 
 def haoxia_of(data, tw, now):
     state = data.setdefault('haoxia', {})
-    if state.get('day') != _day(tw, now):
-        state.update(day=_day(tw, now), task_num_today=0, pvp_cnt_today=0)
+    today = _day(tw, now)
+    if 'week' not in state:
+        # EW9 stored only a day. Adopt that week without erasing a prior score.
+        economy_core.advance_period(state, 'week', state.get('day', today), period=economy_core.WEEK)
+    if economy_core.advance_period(state, 'day', today):
+        state.update(task_num_today=0, pvp_cnt_today=0)
+    if economy_core.advance_period(state, 'week', today, period=economy_core.WEEK):
+        state['haoxia_value_week'] = 0
     return state
 
 

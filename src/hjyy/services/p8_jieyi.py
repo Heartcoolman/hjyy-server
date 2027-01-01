@@ -341,6 +341,24 @@ async def _load_directory(world):
             state.saved = _document(state)
 
 
+async def membership_view(world, raw):
+    # The directory is committed even when the kicked avatar has no live mirror.
+    await _load_directory(world)
+    state = _state(world)
+    async with state.lock:
+        team = state.teams.get(state.by_member.get(raw))
+        return _team_view(world, team) if team and raw in team['members'] else None
+
+
+def restore_membership(data, view):
+    previous = data.get('jieyi_data', {})
+    if view is None and not previous.get('jid'):
+        return False
+    data['jieyi_data'] = view if view is not None else p8_social.defaults()['jieyi_data']
+    p8_social.project_season(data)
+    return previous != data['jieyi_data']
+
+
 async def _persist(world, change=None):
     """Save before delivery, atomically with a paid member edit when present."""
     state = _state(world)
@@ -2422,7 +2440,15 @@ async def _op_pull_jieyi_data(world, session, args):
         if team is None:
             await _respond(session, ev, E_PULL_DATA_HAS_NO_JID, {})
             return
-        await _respond(session, ev, 0, _team_view(world, team), is_self=False)
+        # other_avatar/jieyi.Jieyi: only jid is public. Even the owner's
+        # response must omit PERSISTENT-only refresh_time.
+        view = _team_view(world, team)
+        if session.char.id in team['members']:
+            view = p8_social.ROOTS['jieyi_data'].project(view, View.OWNER)
+        else:
+            fields = p8_social.ROOTS['jieyi_data'].children
+            view = {key: value for key, value in view.items() if fields[key].allows(View.OBSERVER)}
+        await _respond(session, ev, 0, view, is_self=False)
 
 
 # ---------------------------------------------------------------------------

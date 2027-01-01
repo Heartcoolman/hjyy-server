@@ -37,12 +37,19 @@ class Traveller(FieldPeer):
 
     def __init__(self, raw):
         self.echo = asyncio.Event()
+        self.retired = {}
         super().__init__(raw)
 
     def _handle(self, method, msg):
         super()._handle(method, msg)
         if method == 11:
             name, args = self.inbox[-1]
+            if name == 'task_event_from_server' and args[2] == chapter.DELETE:
+                # The final progress is visible to the client's DELETE handler
+                # before the immediately following removal packet.
+                tid = args[0].decode()
+                if tid in self.props['tasks_data']:
+                    self.retired[tid] = self.props['tasks_data'][tid]
             if name == 'client_sync' and args[0] == 900001:
                 self.echo.set()
 
@@ -358,11 +365,18 @@ class ShaolinJourney(OfflineTest):
             self.assertEqual(self.peer.raw.map_no, dest[0])
             await self.arrive()
             await self.rpc('loading_completed', {})
+        automatic = (not row.get('finish_npc_no') and not row.get('receiver_id')
+                     and (row.get('seller_stuff_no') or row.get('task_play_finish')))
         for key in rules.requirements(self.tw, row):
-            if not self.tasks[tid].get(key):
+            if not (self.tasks.get(tid) or self.peer.retired[tid]).get(key):
                 await self.objective(tid, row, key)
-                self.assertTrue(self.tasks[tid].get(key), (no, key, self.server.gaps.counts))
-        await self.rpc('finish_task', tid.encode())
+                current = self.tasks.get(tid) or self.peer.retired[tid]
+                self.assertTrue(current.get(key), (no, key, self.server.gaps.counts))
+        if automatic:
+            await self.peer.wait_for(lambda: self.peer.has_rpc(
+                'finish_task_back', lambda args: args[-1] == tid.encode()))
+        else:
+            await self.rpc('finish_task', tid.encode())
         if no == 15250:
             await self.movie(no)
         if self.role.pending:
@@ -436,8 +450,12 @@ class ShaolinJourney(OfflineTest):
         reply = await self.rpc('npcshop_buy', goods['goods_no'], 1, back='rpc_npcshop')
         self.assertEqual(reply[1], 0, reply)
         self.assertNotIn(token, self.props[NORMAL_BAG])
-        self.assertEqual(self.tasks[tid]['seller_stuff_num'][item], 1)
-        again = await self.rpc('npcshop_buy', goods['goods_no'], 1, back='rpc_npcshop')
+        current = self.tasks.get(tid) or self.peer.retired[tid]
+        self.assertEqual(current['seller_stuff_num'][item], 1)
+        # Keep the first purchase's automatic task acknowledgement in the inbox.
+        await self.peer.call('npcshop_buy', goods['goods_no'], 1)
+        await self.peer.sync()
+        again = self.peer.expect_rpc('rpc_npcshop')
         self.assertNotEqual(again[1], 0)
 
     async def wear(self, tid, row):
@@ -453,7 +471,8 @@ class ShaolinJourney(OfflineTest):
         event, = await self.rpc('character_equip_face', slot, face, back='rpc_character_event')
         self.assertEqual((event['event'], event['error_code']), (9, 0))
         self.assertEqual(self.props['character']['equip_faces'][slot], face)
-        self.assertEqual(self.tasks[tid][rules.GAMEPLAY], 1)
+        current = self.tasks.get(tid) or self.peer.retired[tid]
+        self.assertEqual(current[rules.GAMEPLAY], 1)
 
     async def mingge(self, preset, idx, *, custom=False):
         self.custom = custom

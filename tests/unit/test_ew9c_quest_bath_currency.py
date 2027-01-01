@@ -91,9 +91,8 @@ class Contracts(unittest.TestCase):
             self.assertFalse(chapter.valid_answer_percent(ratio, quiz))
         self.assertTrue(chapter.valid_answer_percent(1., quiz))
         self.assertIn(rules.NORMAL_Q, rules.missing(self.tw, quiz, {rules.NORMAL_Q: 0}))
-        with self.assertRaises(TableError) as caught:
-            chapter._material_targets(self.tw, self.rows[29054], 120)
-        self.assertEqual(caught.exception.key, 29054)
+        self.assertEqual(chapter._material_targets(self.tw, self.rows[29054], 120),
+                         {'need_stuffs_num': {414006: 1}})
 
     def test_wallet_ownership_and_unregistered_tokens(self):
         _, tokens = guild_rewards.roll(self.tw, 91089, 129)

@@ -10,8 +10,9 @@ SERVER_DRAFT_POLICY: switch_day is private bookkeeping for the TW reset.
 The transient server_level comes from the realm, never a stored player value.
 Do not seed empty school keys in bqk_data. The TW armory tests its length.
 """
+from . import scletter
 from .avatar import KEEP, PRIVATE, SERVER
-from .schema import Flag, Rule
+from .schema import Flag, ItemBag, Rule
 
 _OWN = PRIVATE | KEEP
 _INT = Rule(int, _OWN)
@@ -41,17 +42,18 @@ _ZONGPAI = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'skill_zongpai_pack_info': _map(_PACK),
 })
 _RING = Rule(dict, _OWN, children={
-    'point_data': _map(Rule(dict, _OWN, children={'unlocked': _INT})),
+    'point_data': ItemBag(dict, _OWN, keys=(int,),
+                          item=Rule(dict, _OWN, children={'unlocked': _INT})),
     'unlock_data': Rule(dict, _OWN, children={
         'pj_open': _INT, 'exp': _INT, 'unlocked': _INT,
         'self_canwu_exp': _HIDDEN_INT,
     }),
 })
-_JIANPU = _map(_RING, unlocked=_INT)
+_JIANPU = ItemBag(dict, _OWN, keys=(int,), item=_RING, children={'unlocked': _INT})
 _BAG = _map(_map(_JIANPU), pinjian_open_time=_INT, bqk_status=_INT,
             attrs=Rule(dict, SERVER, keys=(str,), item=Rule(int, SERVER)))
 
-ROOTS = {'zongpai': _ZONGPAI, 'bqk_data': _BAG}
+ROOTS = {'zongpai': _ZONGPAI, 'bqk_data': _BAG, scletter.ROOT: scletter.RULE}
 PERMISSIONS_GROUPS = {
     'zongpai': ('avatar/zongpai.ZongPai',),
     'bqk_data': ('avatar/bingqiku.School2JIanpuBag',),

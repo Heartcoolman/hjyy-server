@@ -1160,7 +1160,7 @@ async def expire_locked(world, player):
             await confirm_locked(world, player, idx, 0)
 
 
-async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
+async def request_locked(world, player, name, tid, item, stuffs=None, *extra, automatic=False):
     if not _ready(world, player):
         return 'task_conditions'
     props, body = player.actor.properties, player.actor.body
@@ -1216,7 +1216,7 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
         code = 119 if getattr(exc, 'reason', '') in ('bag_full', 'over_limit') else chapter.STATE_ERROR
         return await chapter._failure(player.session, name, tid, item['No'], code)
     event, fields, final = result
-    await chapter.notify_locked(world, player, receipt, tid, item['No'], event, client=True, keys=fields)
+    await chapter.notify_locked(world, player, receipt, tid, item['No'], event, client=not automatic, keys=fields)
     if final:
         async with movement_delivery(player.session):
             await player.session.reply(*final)

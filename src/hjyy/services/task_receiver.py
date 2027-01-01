@@ -116,7 +116,8 @@ def validate(state, tw, tid):
 
 
 def refresh(state, tw):
-    from . import chapter, cycled_tasks
+    from . import chapter, cycled_tasks, scletter
+    scletter.reconcile(state, tw)
     for tid, item in chapter.instances(state['tasks_data']):
         if item.get('No') in numbers(tw):
             item.update(materials.progress(state, tw, tid))
@@ -139,3 +140,9 @@ def refresh(state, tw):
                 item[rules.GAMEPLAY] = 1
             else:
                 item.pop(rules.GAMEPLAY, None)
+        # Backfill EW9 owner snapshots and keep an unequip from leaving a stale 1/1.
+        games = row.get('task_play_finish', ())
+        if len(games) == 1 and item.get(rules.GAMEPLAY):
+            item[rules.PLAY_TIMES] = {games[0]: item[rules.GAMEPLAY]}
+        else:
+            item.pop(rules.PLAY_TIMES, None)

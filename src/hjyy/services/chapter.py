@@ -534,6 +534,8 @@ def completed_updates(props, delivery, remaining):
 async def _announce(player, tw, tid, number, event, keys=(), *, client=False, replay=False):
     session = player.session
     data = {'task_no': number}
+    if rules.GAMEPLAY in keys and rules.PLAY_TIMES not in keys:
+        keys = (*keys, rules.PLAY_TIMES)
     if event != DELETE:  # DELETE accompanies the transient STATE_DONE above.
         await session.reply('task_event_from_server', tid, data, event, list(keys))
     if event == INSERT:
@@ -543,7 +545,11 @@ async def _announce(player, tw, tid, number, event, keys=(), *, client=False, re
             await session.reply('task_play_fetch_animation', data)
             movie = {GLIDER: GLIDER_SCENE, rules.END: rules.END}.get(number)
             if movie and tw.get('tasks', number).get('animation_no') == (movie,):
-                player.story_movie = StoryMovie(movie, tid, player.view.epoch)
+                pending = StoryMovie(movie, tid, player.view.epoch)
+                if hasattr(player.air, 'arm_pending_movie'):
+                    player.air.arm_pending_movie(player, pending, time.monotonic())
+                else:
+                    player.story_movie = pending
     elif event == DELETE:
         await session.reply('finish_task_back', True, OK, data, tid)
 
@@ -869,6 +875,57 @@ async def recover_locked(world, player):
         if hub and await _teleport_locked(world, player, *hub, reason='chapter_resume'):
             return
     await world.visits.leave_ship(player)
+
+
+async def movie_expired_locked(world, player, movie):
+    # Only the ordinary exit may move a player, and only after a real hand-in.
+    if (movie.epoch != player.view.epoch or player.pending or player.story_movie
+            or player.actor.body.spaceno != rules.SHIP or not world.app.config.auto_chapter
+            or player.session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player):
+        return
+    props = player.actor.properties
+    if (movie.number == rules.END and movie.tid not in props.snapshot_root(TASKS, View.OWNER)
+            and props.snapshot_root(FINISHED, View.OWNER).get(rules.END) is True):
+        await world.visits.leave_ship(player)
+
+
+async def settle_ready_locked(world, player):
+    """TW task_checker:10–15 gates NPC turn-in on finish_npc_no.
+    StateNavigate:844 can issue a manual fallback, but the shop and gameplay
+    panels need not navigate again. Reuse the locked hand-in, including its
+    ownership, location, graph, reward and transaction checks. Never synthesize
+    a client objective. Only rescan after an edit or a restored checkpoint.
+    """
+    if (player.pending or player.air.active or player.story_movie or player.combat.dead
+            or player.session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player):
+        return
+    props = player.actor.properties
+    player.check_task_completion = False
+    player.task_completion_epoch = player.view.epoch
+    owned = props.snapshot_root(TASKS, View.OWNER)
+    for tid, item in instances(owned):
+        if (item.get('state') != DOING or item.get('ID') != tid
+                or not (item.get(rules.PLAY_TIMES) or any(item.get('seller_stuff_num', {}).values()))):
+            continue
+        row = world.tw.get('tasks', item['No'])
+        school = 'cycle_number' in item and tid in cycled_tasks.school_ids(world.tw)
+        if (row.get('finish_npc_no') or row.get('receiver_id') or row.get('complete_qiyu_group')
+                or row.get('change_school') or not school and _dedicated(world.tw, item)
+                or row.get('parallel_universes', player.actor.body.spaceno) != player.actor.body.spaceno
+                or _missing(world.tw, row, item)):
+            continue
+        if school and not cycle_ready(world.tw, item, row, player.actor.body):
+            continue
+        if row.get('seller_stuff_no'):
+            snapshot = props.snapshot(View.OWNER)
+            if school:
+                snapshot[cycled_tasks.CYCLED] = props.snapshot_root(cycled_tasks.CYCLED, View.STORE)
+            if task_materials.check(snapshot, world.tw, tid):
+                continue
+        await request_locked(world, player, 'finish_task', tid.encode('ascii'), automatic=True)
+        if player.pending or player.check_task_completion:
+            # Re-evaluate successors from the newly committed snapshot next tick.
+            return
 
 
 async def replay_locked(world, player):
@@ -1725,7 +1782,7 @@ async def _finish_mowen_guide(world, player):
             return await request_locked(world, player, 'finish_task', tid.encode('ascii'))
 
 
-async def request_locked(world, player, name, value, stuffs=None, *extra):
+async def request_locked(world, player, name, value, stuffs=None, *extra, automatic=False):
     """Validate ownership, current map, active objective and location before any write."""
     if player.pending:
         return 'transition'
@@ -1734,6 +1791,10 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     owned = props.snapshot_root(TASKS, View.OWNER)
     tid = instance_key(value, owned)
     item = owned.get(tid) if tid else None
+    if name == 'finish_task_gameplay' and item:
+        games = tw.get('tasks', item['No']).get('task_play_finish', ())
+        if any(game in rules.PLAY_EVENTS.values() for game in games):
+            return await _failure(session, name, tid, item['No'], rules.REQUIRED[rules.GAMEPLAY])
     if tid and len(tid) <= 3 and props.has_root('cycled_tasks_data'):
         return await _cycle_request(world, player, name, tid, item, stuffs, *extra)
     if not item:
@@ -1753,7 +1814,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             await _finish_mowen_guide(world, player)
         return result
     if local.owns(tw, number):
-        return await local.request_locked(world, player, name, tid, item, stuffs, *extra)
+        return await local.request_locked(world, player, name, tid, item, stuffs, *extra, automatic=automatic)
     if number == MOWEN_GUIDE and name == 'finish_task' and not beginner_treasury.mowen_complete(
             tw, props.snapshot_root(p8_renwuzhi.TASK_ROOT, View.OWNER)):
         return await _failure(session, name, tid, number, STATE_ERROR)
@@ -2067,7 +2128,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
         await world.transform_locked(player, destination, body.yaw, source='chapter')
 
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
-                        client=True)
+                        client=not automatic)
     if fetching and not strict_legacy:
         await enter_drama_locked(world, player, 'task_fetch', tid=tid)
     if not fetching and MOWEN_GUIDE in row.get('post_task', ()):

@@ -2230,7 +2230,7 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
             receipt = await world.change_locked(player, 'persona.debate.' + tid, answer)
             await chapter.notify_locked(world, player, receipt, tid, number, chapter.MODIFY, keys=(key,))
             return
-        if key == rules.NORMAL_Q and not chapter.valid_answer_percent(stuffs):
+        if key == rules.NORMAL_Q and not chapter.valid_answer_percent(stuffs, row):
             return 'invalid_answer'
         if key == rules.CUTSCENE and len(missing) != 1:
             return 'premature_animation'

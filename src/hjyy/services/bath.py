@@ -5,7 +5,7 @@ time. A session is local to the avatar's live view. A task completes after
 TASK_DURATION, ordinary bathing runs to bath_place.total_time. Random buff
 selection has no reviewed server rule and is not inferred from the pools.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import time
 from uuid import uuid4
@@ -17,10 +17,13 @@ from .p10_scene import active, root
 from .task_items import item_entries
 from .tables import positive
 from .tw_data import generation_index
+from .tw_contracts import sync_event
 
 # bath_consts.py:14–17,20–40. Event and error namespaces are independent.
 TASK_DURATION, COKE, PERFUME = 5, 2, 3
-ENTER, USE, INTERRUPT, EQUIP, END, COOL = range(1, 7)
+# BathSpotService:133–136 uses INTERRUPT for the unconditional exit,
+# including a task timer. Event 5 is ADD_BUFF, conditional on should_warn.
+ENTER, USE, INTERRUPT, EQUIP, ADD_BUFF, COOL = range(1, 7)
 OK, IN_CD, SPACE, REGION, BAD_PERFUME = range(5)
 ALREADY, PERFUME_CD, NOT_BATHING, LACK, NO_CD, BAD_COKE, COKE_CD = range(7, 14)
 EVENT = 'E_BATH_TASK_FINISH'
@@ -32,6 +35,7 @@ class Session:
     epoch: int
     deadline: float
     targets: tuple
+    observer_active: bool = False
 
 
 def region(tw, spot, body, in_water):
@@ -122,13 +126,19 @@ async def _enter(world, player, spot, now):
         return b'begin'
 
     await _save(world, player, begin)
+    player.bath_exit_echo = False
     player.bath_session = Session(spot, player.view.epoch, time.monotonic() + duration, targets)
     await _reply(player, ENTER)
 
 
-async def _leave(world, player, *, complete=False):
+async def _leave(world, player, *, complete=False, requested=False):
     bath = player.bath_session
     if not bath:
+        # StateBath.leave:111–112 invokes the service callback even when
+        # BathSpotService._exit_bath_state:163–165 initiated the exit.
+        if player.bath_exit_echo:
+            player.bath_exit_echo = False
+            return
         return await _reply(player, INTERRUPT, NOT_BATHING)
     marked = []
 
@@ -150,6 +160,9 @@ async def _leave(world, player, *, complete=False):
 
     receipt = await world.change_locked(player, 'bath.' + uuid4().hex, finish)
     player.bath_session = None
+    player.bath_exit_echo = not requested
+    if bath.observer_active and bath.epoch == player.view.epoch:
+        player.actor.sync(sync_event('BathEnd'), {}, owner=False)
     await world.flush_owner(player)
     await _reply(player, INTERRUPT)
     for tid, number in marked:
@@ -174,6 +187,47 @@ async def tick_locked(world, player):
         await _leave(world, player, complete=True)
 
 
+async def observer_sync(session, event, data):
+    """state_bath:56–59,88–91,111. Only the animation is client-selected."""
+    if event not in (sync_event('Bath'), sync_event('BathEnd')):
+        return False
+    world = session.app.world
+    player = world.players.get(session.entity.guid)
+    if player is None or player.session is not session:
+        return True
+    async with player.lock:
+        if not active(world, player):
+            return True
+        bath = player.bath_session
+        if event == sync_event('BathEnd'):
+            if data == {} and (bath or player.bath_exit_echo):
+                # The authoritative exit also broadcasts an end for interrupted clients.
+                if bath and bath.observer_active and bath.epoch == player.view.epoch:
+                    player.actor.sync(event, {}, owner=False)
+                    player.bath_session = replace(bath, observer_active=False)
+                return True
+        elif (bath and bath.epoch == player.view.epoch and type(data) is dict
+              and set(data) == {'anim', '_pos_', '_yaw_'}
+              and type(data['_yaw_']) in (int, float) and math.isfinite(data['_yaw_'])
+              and type(data['_pos_']) in (list, tuple) and len(data['_pos_']) == 3
+              and all(type(x) in (int, float) and math.isfinite(x) for x in data['_pos_'])):
+            rows = world.tw.rows['bath_perfume']
+            current = rows.get(root(player, 'bath').get('current_perfume'), {})
+            allowed = (current.get('bath_anim') or rows[0]['bath_anim'],
+                       *(current.get('ex_anim') or rows[0]['ex_anim']))
+            anim = data['anim']
+            if type(anim) is bytes:
+                anim = anim.decode('ascii', errors='replace')
+            if anim in allowed and not _check(world, player, bath.spot):
+                body = player.actor.body
+                player.bath_session = replace(bath, observer_active=True)
+                player.actor.sync(event, dict(anim=anim, _pos_=list(body.position),
+                                              _yaw_=body.yaw), owner=False)
+                return True
+        session.log('protocol', event='observer_sync_rejected', reason='bath_payload', sync=event)
+        return True
+
+
 async def request(session, name, args):
     world = session.app.world
     player = world.players.get(session.entity.guid)
@@ -186,7 +240,7 @@ async def request(session, name, args):
         if name == 'bath_enter':
             return await _enter(world, player, args[0], now)
         if name == 'bath_interrupt':
-            return await _leave(world, player)
+            return await _leave(world, player, requested=True)
         event = {'bath_equip_perfume': EQUIP, 'bath_perfume_request': USE,
                  'bath_request_use_coke': COOL}[name]
         if event == USE:
