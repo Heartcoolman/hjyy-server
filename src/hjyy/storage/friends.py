@@ -3,18 +3,28 @@ from dataclasses import dataclass
 
 from hjyy.services import chat_contract as c
 
+# Local resource policy. Leave room below SQLite's 999-variable legacy limit.
+PROFILE_LIMIT = 512
+
 
 def profiles(db, host, ids):
     # CommonPopPlayerInfo:1046 and friend_util:264. Never expose the account,
     # position, appearance, inventory or the owner's other contacts.
-    result = {}
-    for pid in ids:
-        row = db.execute('''SELECT nickname,level,school,body_type,server_id AS server_hostnum
-                            FROM avatars WHERE id=? AND server_id=? AND remove_ts=0''',
-                         (pid, host)).fetchone()
-        if row:
-            result[pid] = dict(row)
-    return result
+    if not ids:
+        return {}
+    if len(ids) > PROFILE_LIMIT:
+        raise ValueError('profile batch limit exceeded')
+    ids = tuple(dict.fromkeys(ids))
+    placeholders = ','.join('?' for _ in ids)
+    rows = db.execute(f'''SELECT id,nickname,level,school,body_type,server_id AS server_hostnum
+                          FROM avatars WHERE server_id=? AND remove_ts=0
+                          AND id IN ({placeholders})''', (host, *ids))
+    found = {}
+    for row in rows:
+        base = dict(row)
+        pid = base.pop('id')
+        found[pid] = base
+    return {pid: found[pid] for pid in ids if pid in found}
 
 
 def friend_ids(db, pid):

@@ -1,6 +1,7 @@
 """Lifecycle and loopback-only TCP listener for a local Gate and Game instance."""
 import asyncio
 from collections import Counter, deque
+from inspect import isawaitable
 from itertools import count
 import socket
 import time
@@ -66,11 +67,14 @@ class Server:
                                                        family=socket.AF_INET)
         except BaseException as exc:
             if hasattr(self, 'gaps') and isinstance(exc, ValueError):
-                self.gaps.error(exc)
+                await self._stop_step(self.gaps.error, exc)
+            self._stopping.set()
             if self.world:
-                await self.world.stop_activities()
-            await self.db.close()
-            self.logs.close()
+                await self._stop_step(self.world.stop_activities)
+            await self._stop_step(self.db.close)
+            await self._stop_step(self.logs.close)
+            if self._errors:
+                raise BaseExceptionGroup('Server startup and cleanup failed', [exc, *self._errors])
             raise
         self.port = self.listener.sockets[0].getsockname()[1]
         self._timers = [asyncio.create_task(
@@ -122,8 +126,14 @@ class Server:
 
     async def periodic(self, name, interval, tick, *, immediate=False):
         """One worker per timer. Never overlap retries of an unfinished tick."""
-        status = self.timers[name] = dict(last_success=None, last_failure=None,
+        status = self.timers[name] = dict(alive=True, last_success=None, last_failure=None,
                                           last_error=None, failures=0)
+        try:
+            await self._run_timer(name, interval, tick, status, immediate)
+        finally:
+            status['alive'] = False
+
+    async def _run_timer(self, name, interval, tick, status, immediate):
         delay = 0 if immediate else interval
         while not self._stopping.is_set():
             if delay:
@@ -147,33 +157,47 @@ class Server:
                 status.update(last_success=time.time(), failures=0)
                 delay = interval
 
+    def timer_status(self):
+        return {name: status.copy() for name, status in self.timers.items()}
+
     def snapshot(self):
         active = self.space.occupants
         return dict(sessions=len(self._sessions), online=len(active),
                     positions={self.codec.text(pid): c.position for pid, c in active.items()},
                     counters=self.counters.copy(),
-                    timers={name: status.copy() for name, status in self.timers.items()})
+                    timers=self.timer_status())
+
+    async def _stop_step(self, action, *args, **kwargs):
+        """Run each cleanup even when a previous one failed or was cancelled."""
+        try:
+            result = action(*args, **kwargs)
+            if isawaitable(result):
+                await result
+        except BaseException as error:
+            self._errors.append(error)
+
+    async def _join(self, tasks):
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        self._errors.extend(error for error in results if isinstance(error, BaseException))
 
     async def __aexit__(self, exc_type, exc, tb):
         self._stopping.set()
-        self.listener.close()
+        await self._stop_step(self.listener.close)
         # Close connections first. Server.wait_closed also waits on existing transports.
         active = list(self._sessions.items())
-        try:
-            await asyncio.gather(*(s.conn.close() for s, _ in active))
-            await asyncio.gather(*(task for _, task in active))
-            await self.listener.wait_closed()
-            await asyncio.gather(*self._timers)
-        finally:
-            if self.world is not None:
-                from .services import kill_rewards, lunjian_battle
-                await self.world.stop_activities()
-                await lunjian_battle.close(self.world)
-                await kill_rewards.drain(self.world)
-                await self.world.piaomiaolu.shutdown()
-                await self.world.dungeons.shutdown()
-            await self.db.close()
-            self.logs.write('server', event='stopped', counters=dict(self.counters))
-            self.logs.close()
+        await self._stop_step(self._join, (s.conn.close() for s, _ in active))
+        await self._stop_step(self._join, (task for _, task in active))
+        await self._stop_step(self.listener.wait_closed)
+        await self._stop_step(self._join, self._timers)
+        if self.world is not None:
+            from .services import kill_rewards, lunjian_battle
+            await self._stop_step(self.world.stop_activities)
+            await self._stop_step(lunjian_battle.close, self.world)
+            await self._stop_step(kill_rewards.drain, self.world)
+            await self._stop_step(self.world.piaomiaolu.shutdown)
+            await self._stop_step(self.world.dungeons.shutdown)
+        await self._stop_step(self.db.close)
+        await self._stop_step(self.logs.write, 'server', event='stopped', counters=dict(self.counters))
+        await self._stop_step(self.logs.close)
         if self._errors:
-            raise ExceptionGroup('Unexpected server exceptions', tuple(self._errors))
+            raise BaseExceptionGroup('Unexpected server exceptions', tuple(self._errors))

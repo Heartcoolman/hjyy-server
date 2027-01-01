@@ -397,7 +397,7 @@ class Mobility(Loopback):
             if login:
                 peer, role = await self.reconnect(peer, role)
             item, = peer.raw.hotfixes
-            self.assertEqual(item['version'], 5)
+            self.assertEqual(item['version'], 6)
             with patch.dict(sys.modules, {'config': config, misc.__name__: misc}):
                 exec(item['content'], {})
             if login:

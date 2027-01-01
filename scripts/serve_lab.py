@@ -75,7 +75,7 @@ def _with_jinling_skip(cfg):
 
 
 def add_trial_options(parser):
-    parser.add_argument('--pure', action='store_true', help='纯净开荒，关闭跳章、试玩充值和草稿击杀补偿')
+    parser.add_argument('--pure', action='store_true', help='纯净开荒，禁用调试写入、跳章、试玩充值和草稿击杀补偿')
     for flag, label in (('skip-intro', '从金陵开始并补历史任务奖励'),
                         ('trial-charge', '允许本地试玩充值'),
                         ('draft-kill-rewards', '启用无实表掉落的野怪击杀补偿')):
@@ -92,11 +92,12 @@ def trial_settings(cfg):
                 draft_kill_rewards=cfg.draft_kill_rewards)
 
 
-def _fresh_settings(cfg, explicit, *, resume):
-    # Reopening a pure run without CLI flags must not silently enable trials.
+def _lab_settings(cfg, explicit, *, resume, pure):
     path = cfg.runtime / '.lab-switches.json'
-    settings = dict(skip_intro=True, trial_charge=cfg.trial_charge_enabled is not False,
+    fresh = cfg.runtime.name.startswith('catalog-fresh-')
+    settings = dict(skip_intro=fresh, trial_charge=fresh and cfg.trial_charge_enabled is not False,
                     draft_kill_rewards=cfg.draft_kill_rewards)
+    mode = 'pure' if pure else 'trial' if fresh else 'debug'
     if resume:
         if path.is_symlink():
             raise ValueError('实验开关文件不能是链接')
@@ -104,25 +105,36 @@ def _fresh_settings(cfg, explicit, *, resume):
             '.banquet-trial.json', '.banquet-debug.json', '.jinling-trial.json'))
         if path.exists():
             saved = json.loads(path.read_text())
-            if (legacy or not isinstance(saved, dict) or saved.pop('realm', None) != cfg.runtime.name
-                    or saved.keys() != settings.keys() or any(type(v) is not bool for v in saved.values())):
+            if not isinstance(saved, dict) or saved.pop('realm', None) != cfg.runtime.name:
+                raise ValueError('实验开关与副本不匹配')
+            # Earlier --pure files recorded three false switches without a mode.
+            mode = saved.pop('mode', 'trial' if any(saved.values()) else 'pure')
+            if (saved.keys() != settings.keys() or any(type(v) is not bool for v in saved.values())
+                    or mode not in ('pure', 'trial' if fresh else 'debug')
+                    or mode == 'pure' and any(saved.values())
+                    or not fresh and (saved['skip_intro'] or saved['trial_charge'])):
                 raise ValueError('实验开关与副本不匹配')
             settings = saved
-        elif legacy:
-            if explicit:
-                raise ValueError('专用试玩副本不能改作开荒验收')
-            return cfg
-        if any(settings[key] != value for key, value in explicit.items()):
+        else:
+            # No evidence of opt-in. Never inherit defaults for a new trial.
+            mode, settings = 'pure', dict.fromkeys(settings, False)
+        if (pure and mode != 'pure' or any(settings[key] != value for key, value in explicit.items())):
             raise ValueError('续档开关与建档时不一致，请重新建立独立空库')
+        if legacy:
+            # Dedicated tools add their own identity-bound marker after
+            # creating a default trial. Do not grant that exception to pure runs.
+            if mode != 'trial' or explicit or not all(settings.values()):
+                raise ValueError('专用试玩副本不能改作开荒验收')
+            return replace(cfg, runtime_mode='trial' if cfg.jinling_trial else 'debug')
     else:
         settings.update(explicit)
     if settings['skip_intro']:
         cfg = _with_jinling_skip(cfg)
-    cfg = replace(cfg, trial_charge_enabled=settings['trial_charge'],
+    cfg = replace(cfg, runtime_mode=mode, trial_charge_enabled=settings['trial_charge'],
                   draft_kill_rewards=settings['draft_kill_rewards'])
-    if not resume and explicit:
+    if not resume:
         with path.open('x') as stream:
-            json.dump(dict(realm=cfg.runtime.name, **settings), stream)
+            json.dump(dict(realm=cfg.runtime.name, mode=mode, **settings), stream)
     return cfg
 
 
@@ -202,8 +214,8 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
     if catalog_resume:
         from scripts.jinling_trial import configure
         cfg = configure(cfg)
-    if catalog_fresh or (catalog_resume and catalog_resume.startswith('catalog-fresh-')):
-        cfg = _fresh_settings(cfg, explicit, resume=catalog_resume is not None)
+    if isolated:
+        cfg = _lab_settings(cfg, explicit, resume=catalog_resume is not None, pure=pure)
     return cfg, keys
 
 
@@ -218,7 +230,7 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
                            catalog_resume=catalog_resume, **options)
     if isolated:
         print('本轮独立实验目录', cfg.runtime, flush=True)
-        print('开服配置', trial_settings(cfg), flush=True)
+        print('开服配置', cfg.runtime_mode, trial_settings(cfg), flush=True)
         catalog = True
     done = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -234,8 +246,9 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
         gm = None
         console = None
         if sys.stdin.isatty() or gm_port is not None:
-            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog,
-                              test_settlement=isolated)
+            controls = cfg.debug_writes and (tour or catalog)
+            console = Console(app.world, test_balances=controls, chat_controls=controls,
+                              test_settlement=cfg.debug_writes and isolated)
         if gm_port is not None:
             mode_tag = 'catalog-resume' if catalog_resume else 'catalog-copy' if catalog_copy else 'catalog-fresh'
             service = GmService(app=app, console=console, mode=mode_tag, repo_root=ROOT)

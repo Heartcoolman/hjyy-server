@@ -278,10 +278,23 @@ def _batch_receipts(db, batch_id, entity, plan, operations):
     return committed
 
 
+def _write_offline_mail(path, fields):
+    """Explicit standalone test database only. The offline browser cannot opt in via HTTP."""
+    if (not path.is_file() or path.stat().st_nlink != 1
+            or any((path.parent.parent / marker).exists()
+                   for marker in ('.lab-session', '.lab-switches.json'))):
+        raise PermissionError('离线发信仅允许独立测试库，实验副本需由运行中的服务端处理')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=10.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys = ON')
+        email_store.ensure_schema(conn)
+        return email_store.insert_email(conn, **fields)
+
+
 class GmService:
     def __init__(self, *, app=None, console=None, mode: str = 'offline',
                  db_path: Path | None = None, catalog: GmCatalog | None = None,
-                 log_dir: Path | None = None, repo_root: Path = ROOT):
+                 log_dir: Path | None = None, repo_root: Path = ROOT, allow_offline_mail=False):
         self.app = app
         self.console = console
         self.mode = mode
@@ -290,6 +303,7 @@ class GmService:
         self.gm_host = '127.0.0.1'
         self.gm_port = 0
         self._explicit_db = Path(db_path).resolve() if db_path is not None else None
+        self._offline_mail = allow_offline_mail is True and app is None and self._explicit_db is not None
         if log_dir is None and app is not None:
             log_dir = app.config.runtime / 'logs'
         self.audit = AuditLog(log_dir)
@@ -349,6 +363,10 @@ class GmService:
                 '当前为离线只读模式，未连接运行中的游戏服务端。'
                 '请使用 scripts/serve_lab.py --gm-port 19080 或 scripts/serve_gm.py --live 启动联调模式。'
             )
+
+    def _require_write(self):
+        if self.app is None or not self.app.config.debug_writes:
+            raise ValueError('纯净模式或离线浏览不允许调试写入')
 
     def _available_scenes(self) -> list[dict]:
         catalog = self._catalog
@@ -419,6 +437,9 @@ class GmService:
             'server_host': cfg.host,
             'server_port': app.port,
             'server_id': cfg.server_id,
+            'runtime_mode': cfg.runtime_mode,
+            'writable': cfg.debug_writes,
+            'timers': app.timer_status(),
             'uptime_sec': int(time.time() - self.started_at),
             'build': '63.1.1.79',
             'flags': {
@@ -708,7 +729,7 @@ class GmService:
         if engine is not None:
             if shop is not None:
                 return engine.catalog.shop_items(shop)
-            return dict(engine.status(matrix=matrix), writable=True)
+            return dict(engine.status(matrix=matrix), writable=self.app.config.debug_writes)
         from hjyy.services.p12_festival_catalog import Catalog
         tw = (await self.get_catalog()).tw
         if shop is not None:
@@ -718,6 +739,7 @@ class GmService:
 
     async def festival_action(self, payload):
         await self._require_live()
+        self._require_write()
         engine = self.app.world.festivals
         if engine is None:
             raise RuntimeError('请使用台服实表启动本机开发服')
@@ -802,6 +824,7 @@ class GmService:
     async def _run_batch(self, action, batch_id, guid, plan, *, suit_id=None, inspect=None,
                          char_id_hex=None):
         """Retry only absent receipts, including after a lost HTTP response or restart."""
+        self._require_write()
         stale = self._check_selection(action, guid, char_id_hex, batch_id=batch_id)
         if stale:
             return dict(stale, batch_id=batch_id, steps=[], failed=[stale], audits=[stale['audit']])
@@ -865,6 +888,8 @@ class GmService:
         action = payload.get('action')
         if type(action) is not str or not action:
             raise ValueError('缺少 action 字段')
+        if action not in ('chapter_status', 'outfit_inspect'):
+            self._require_write()
         guid_raw = payload.get('guid')
         guid = None
         if guid_raw is not None and guid_raw != '':
@@ -1070,13 +1095,14 @@ class GmService:
                         db_key: str | None = None) -> dict:
         """Send a system/mailbox message to an online or offline character.
 
-        Raises ValueError (and records a failed audit entry) when inputs or item
-        IDs are invalid; never fabricates item templates.
+        Requires live debug permission, or allow_offline_mail=True and an
+        explicit standalone test DB. Browsing a database grants no writes.
         """
         t0 = time.monotonic()
         summary = f'发信给 {str(character_id)[:24]}: {str(title)[:24]}'
         try:
             if self._has_live_db() and (db_key is None or db_key == 'active'):
+                self._require_write()
                 detail = await mail_service.send_mail_detail(
                     self.app, character_id, etype=etype, title=title, content=content,
                     sender=sender, sender_npc=sender_npc, template_no=template_no,
@@ -1084,6 +1110,8 @@ class GmService:
                     idempotency_key=idempotency_key)
                 eid, created = detail['eid'], detail['created']
             else:
+                if not self._offline_mail or db_key not in (None, 'explicit'):
+                    raise PermissionError('离线浏览没有发信权限')
                 cat = await self.get_catalog()
                 tw = cat.tw
                 fields = mail_service.prepare_record(
@@ -1091,16 +1119,7 @@ class GmService:
                     sender=sender, sender_npc=sender_npc, template_no=template_no,
                     reward=reward, expire_days=expire_days, source=source,
                     idempotency_key=idempotency_key)
-                path = self._mail_offline_path(db_key)
-
-                def write_row():
-                    with closing(sqlite3.connect(path, timeout=10.0)) as conn:
-                        conn.row_factory = sqlite3.Row
-                        email_store.ensure_schema(conn)
-                        row, flag = email_store.insert_email(conn, **fields)
-                        return row, flag
-
-                row, created = await asyncio.to_thread(write_row)
+                row, created = await asyncio.to_thread(_write_offline_mail, self._explicit_db, fields)
                 eid = row['eid']
         except Exception as exc:
             self._record_result(dict(ok=False, error=f'{type(exc).__name__}: {exc}'),

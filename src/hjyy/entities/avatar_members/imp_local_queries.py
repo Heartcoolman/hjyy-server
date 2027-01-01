@@ -41,10 +41,24 @@ async def read(session, name, args):
     await session.reply(reply, empty())
 
 
+# imp_group:29 accepts only a dictionary. imp_formation:28–50 checks e_c
+# before reading success fields; ZhenfaSkillService:207 uses event 11.
+QUERY_FAILURES = {
+    'rpc_get_next_guild_competition_info': ('rpc_get_next_guild_competition_info_back',),
+    'rpc_formation_get_all_benefit_event': ('rpc_formation_operation_back', 11, NOT_OPEN),
+}
+
+
+async def reject_query(session, name):
+    await session.reply(*QUERY_FAILURES[name], {})
+    session.app.gaps.record('local_query', name, 'invalid_request', session=session)
+
+
 async def local(session, name, args):
     if name == 'rpc_get_next_guild_competition_info':
-        if type(args[0]) is bytes:
-            await session.reply('rpc_get_next_guild_competition_info_back', {})
+        if len(args) != 1 or type(args[0]) is not bytes:
+            return await reject_query(session, name)
+        await session.reply('rpc_get_next_guild_competition_info_back', {})
     elif name == 'big_home_get_sale_info':
         await session.reply('home2022_do_event', 2031, 0, dict(auction={}, lottery={},
                             auction_end_ts=0, auction_end_ts_each={}, lottery_end_ts=0))
@@ -65,9 +79,10 @@ async def local(session, name, args):
     elif name == 'world_event_query_curr_stage_progress':
         await session.reply('rpc_world_event_query_curr_stage_progress', 0, {})
     elif name == 'rpc_formation_get_all_benefit_event':
-        eid, opened = args
-        if type(eid) is int and type(opened) is int and opened in (0, 1):
-            await session.reply('rpc_formation_operation_back', 11, 0, dict(eid=eid, benefit_events={}))
+        if (len(args) != 2 or type(args[0]) is not int or type(args[1]) is not int
+                or args[1] not in (0, 1)):
+            return await reject_query(session, name)
+        await session.reply('rpc_formation_operation_back', 11, 0, dict(eid=args[0], benefit_events={}))
     elif name in ('weather_get_all_spaces_data', 'change_space_weather'):
         await p10_scene.request(session, name, args)
     elif name == 'radio_attention_fetch_rooms':

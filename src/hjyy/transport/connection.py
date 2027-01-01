@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import deque
-from contextlib import suppress
+from math import isfinite
 
 from .framing import MAX_FRAME, checked_length, pack_frame, unpack_body
 from .pipeline import Pipeline
@@ -17,6 +17,8 @@ class Connection:
         max_frame: int = MAX_FRAME,
         max_buffer: int = 16 * 1024 * 1024,
         queue_limit: int = 256,
+        drain_timeout: float = 5.0,
+        close_timeout: float = 2.0,
     ):
         if max_frame < 2 or max_buffer < 6 or queue_limit < 1:
             raise ValueError('invalid connection limits')
@@ -25,6 +27,12 @@ class Connection:
         self._max_frame = min(max_frame, max_buffer - 4)
         self._max_buffer = max_buffer
         self._queue_limit = queue_limit
+        if not all(isfinite(s) and s > 0 for s in (drain_timeout, close_timeout)):
+            raise ValueError('invalid transport timeout')
+        self._drain_timeout = drain_timeout
+        self._close_timeout = close_timeout
+        self._close_lock = asyncio.Lock()
+        self._finished = False
         self._pipeline = Pipeline(max_buffer)
         self._outbox: deque[tuple[list[bytes], int, asyncio.Future[None]]] = deque()
         self._pending_frames = 0
@@ -86,12 +94,15 @@ class Connection:
                 packets, size, done = self._outbox[0]
                 for packet in packets:
                     self._writer.write(packet)
-                await self._writer.drain()
+                async with asyncio.timeout(self._drain_timeout):
+                    await self._writer.drain()
                 self._outbox.popleft()
                 self._pending_frames -= len(packets)
                 self._pending_bytes -= size
                 if not done.done():
                     done.set_result(None)
+        except TimeoutError:
+            self.abort()
         except (OSError, RuntimeError) as exc:
             self._closed = True
             self._reject_pending(str(exc))
@@ -111,17 +122,27 @@ class Connection:
         """Stop an uncertain partial write immediately. Cleanup awaits close later."""
         self._closed = True
         self._reject_pending('connection aborted')
-        if self._pump is not None:
+        if self._pump is not None and self._pump is not asyncio.current_task():
             self._pump.cancel()
         self._writer.transport.abort()
 
     async def close(self) -> None:
-        self._closed = True
-        self._reject_pending('connection closed')
-        self._writer.close()
-        if self._pump is not None:
-            pump = self._pump
-            pump.cancel()
-            await asyncio.gather(pump, return_exceptions=True)
-        with suppress(OSError):
-            await self._writer.wait_closed()
+        # Shutdown and Session.cleanup can join the same transport concurrently.
+        async with self._close_lock:
+            if self._finished:
+                return
+            self._closed = True
+            self._reject_pending('connection closed')
+            self._writer.close()
+            if self._pump is not None:
+                pump = self._pump
+                pump.cancel()
+                await asyncio.gather(pump, return_exceptions=True)
+            try:
+                async with asyncio.timeout(self._close_timeout):
+                    await self._writer.wait_closed()
+            except TimeoutError:
+                self.abort()
+            except OSError:
+                pass
+            self._finished = True
