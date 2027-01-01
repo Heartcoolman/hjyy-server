@@ -418,7 +418,7 @@ class Mobility(Loopback):
             if login:
                 peer, role = await self.reconnect(peer, role)
             item, = peer.raw.hotfixes
-            self.assertEqual(item['version'], 6)
+            self.assertEqual(item['version'], 7)
             with patch.dict(sys.modules, {'config': config, misc.__name__: misc}):
                 exec(item['content'], {})
             if login:
@@ -434,13 +434,15 @@ class Mobility(Loopback):
                 request, = call.args
                 params = dict(call.kwargs)
                 callback = params.pop('callback')
-                self.assertIs(callback, callbacks[index-1])
+                self.assertIsNot(callback, callbacks[index-1])
                 await self.keyword_call(peer, request, callback_id=index, **params)
                 cid, records = await peer.wait_rpc(reply)
                 self.assertEqual(cid, index)
                 self.assertEqual(set(records), {pid.decode()})
                 self.assertNotIn('silver', records[pid.decode()]['base'])
                 callback(records)
+                callback({})
+                callbacks[index-1].assert_called_once_with(records)
             self.assertEqual([cb.call_count for cb in callbacks], [1] * 4)
             self.assertFalse(peer.seen(reply))
             net.reset_mock()

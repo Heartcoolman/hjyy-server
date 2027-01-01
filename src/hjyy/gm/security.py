@@ -43,8 +43,8 @@ class GmAuth:
         return origin.strip().lower() in self.allowed_origins()
 
     def check_launch_token(self, token: str | None) -> bool:
-        return bool(token) and hmac.compare_digest(token.encode('utf8'),
-                                                   self.launch_token.encode('utf8'))
+        return isinstance(token, str) and bool(token) and hmac.compare_digest(
+            token.encode('utf8'), self.launch_token.encode('utf8'))
 
     def _prune(self, now: float) -> None:
         expired = [k for k, s in self._sessions.items() if now - s.created_at > SESSION_TTL_SECONDS]
@@ -92,7 +92,9 @@ class GmAuth:
         return None
 
     def authenticate(self, headers: dict[str, str], *, mutating: bool = False) -> tuple[bool, GmSession | None]:
-        """Return (ok, cookie_session). Header tokens bypass cookie CSRF."""
+        """All writes check Origin. Cookie-authenticated writes also require CSRF."""
+        if mutating and not self.check_origin(headers):
+            return False, None
         header_token = self.bearer_or_header_token(headers)
         if header_token is not None:
             return self.check_launch_token(header_token), None

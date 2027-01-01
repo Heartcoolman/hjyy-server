@@ -171,8 +171,7 @@ class Server:
         """Run each cleanup even when a previous one failed or was cancelled."""
         try:
             result = action(*args, **kwargs)
-            if isawaitable(result):
-                await result
+            return await result if isawaitable(result) else result
         except BaseException as error:
             self._errors.append(error)
 
@@ -182,6 +181,8 @@ class Server:
 
     async def __aexit__(self, exc_type, exc, tb):
         self._stopping.set()
+        # Keep the bounded history, but don't evict shutdown failures from it.
+        self._errors = deque(self._errors)
         await self._stop_step(self.listener.close)
         # Close connections first. Server.wait_closed also waits on existing transports.
         active = list(self._sessions.items())
@@ -193,7 +194,9 @@ class Server:
             from .services import kill_rewards, lunjian_battle
             await self._stop_step(self.world.stop_activities)
             await self._stop_step(lunjian_battle.close, self.world)
-            await self._stop_step(kill_rewards.drain, self.world)
+            failures = await self._stop_step(kill_rewards.drain, self.world)
+            if failures:
+                self._errors.extend(failures)
             await self._stop_step(self.world.piaomiaolu.shutdown)
             await self._stop_step(self.world.dungeons.shutdown)
         await self._stop_step(self.db.close)

@@ -1,10 +1,12 @@
 """Only the SQLite worker reads contacts or changes a relationship."""
 from dataclasses import dataclass
+from itertools import batched
 
 from hjyy.services import chat_contract as c
 
-# Local resource policy. Leave room below SQLite's 999-variable legacy limit.
+# Bound input before deduplication and SQL parameters independently.
 PROFILE_LIMIT = 512
+_PROFILE_CHUNK = 250
 
 
 def profiles(db, host, ids):
@@ -15,15 +17,16 @@ def profiles(db, host, ids):
     if len(ids) > PROFILE_LIMIT:
         raise ValueError('profile batch limit exceeded')
     ids = tuple(dict.fromkeys(ids))
-    placeholders = ','.join('?' for _ in ids)
-    rows = db.execute(f'''SELECT id,nickname,level,school,body_type,server_id AS server_hostnum
-                          FROM avatars WHERE server_id=? AND remove_ts=0
-                          AND id IN ({placeholders})''', (host, *ids))
     found = {}
-    for row in rows:
-        base = dict(row)
-        pid = base.pop('id')
-        found[pid] = base
+    for chunk in batched(ids, _PROFILE_CHUNK):
+        placeholders = ','.join('?' for _ in chunk)
+        rows = db.execute(f'''SELECT id,nickname,level,school,body_type,server_id AS server_hostnum
+                              FROM avatars WHERE server_id=? AND remove_ts=0
+                              AND id IN ({placeholders})''', (host, *chunk))
+        for row in rows:
+            base = dict(row)
+            pid = base.pop('id')
+            found[pid] = base
     return {pid: found[pid] for pid in ids if pid in found}
 
 

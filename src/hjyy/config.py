@@ -43,6 +43,7 @@ class Config:
     trial_charge_enabled: bool | None = None
     draft_kill_rewards: bool = True
     runtime_mode: str = 'debug'
+    ignore_pvp_schedule: bool = False
 
     def __post_init__(self):
         if any(type(v) is not bool for v in (self.framework, self.share_avatars,
@@ -58,6 +59,9 @@ class Config:
             raise ValueError('Invalid trial charge switch')
         if self.runtime_mode not in ('pure', 'trial', 'debug'):
             raise ValueError('Invalid runtime mode')
+        if type(self.ignore_pvp_schedule) is not bool or (
+                self.ignore_pvp_schedule and self.runtime_mode != 'debug'):
+            raise ValueError('ignore_pvp_schedule requires debug mode and a boolean value')
         if self.runtime_mode == 'pure':
             if self.jinling_trial or self.trial_charge_enabled:
                 raise ValueError('Pure mode cannot enable trial features')

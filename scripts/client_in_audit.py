@@ -642,7 +642,91 @@ def fixed_branches(fn):
     return found
 
 
-def handler_info(snapshot):
+@cache
+def _reply_delegate(fn):
+    """Follow a named service result passed unchanged to session.reply(*result)."""
+    tree = source_function(fn)
+    forwarded = {name(arg.value) for call in ast.walk(tree)
+                 if isinstance(call, ast.Call) and name(call.func) == 'reply'
+                 for arg in call.args if isinstance(arg, ast.Starred)}
+    if not forwarded:
+        return
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and name(node.targets[0]) in forwarded and isinstance(node.value, ast.Call)
+                and any(name(arg) == 'name' for arg in node.value.args)):
+            continue
+        call = node.value.func
+        if isinstance(call, ast.Attribute) and isinstance(call.value, ast.Name):
+            module = fn.__globals__.get(call.value.id)
+            if inspect.ismodule(module) and module.__name__.startswith('hjyy.services.'):
+                target = vars(module).get(call.attr)
+                if inspect.isfunction(target):
+                    return target
+
+
+def _branch_rpcs(fn, test):
+    if not (isinstance(test, ast.Compare) and name(test.left) == 'name' and len(test.ops) == 1):
+        return ()
+    value = test.comparators[0]
+    if isinstance(test.ops[0], ast.Eq) and isinstance(value, ast.Constant):
+        return (value.value,)
+    if isinstance(test.ops[0], ast.In):
+        if isinstance(value, ast.Tuple):
+            return tuple(item.value for item in value.elts if isinstance(item, ast.Constant))
+        group = fn.__globals__.get(name(value))
+        if isinstance(group, (dict, tuple, frozenset)):
+            return group
+    return ()
+
+
+def _constant_failure(node):
+    if isinstance(node, ast.IfExp):
+        return _constant_failure(node.body) and _constant_failure(node.orelse)
+    return isinstance(node, ast.Constant) and type(node.value) is int and node.value != 0
+
+
+def _fixed_response(value, rpc, catalog):
+    # face_deal_confirm_page:214 receives an error dictionary from this helper.
+    if isinstance(value, ast.Call):
+        return name(value.func) == 'received_deal_failure'
+    if not isinstance(value, ast.Tuple) or not value.elts:
+        return False
+    reply, *args = value.elts
+    if any(name(arg) in ('NOT_OPEN', 'MOLD_CLOSED', 'CLOSED', 'FORBIDDEN') for arg in args):
+        return True
+    # TW imp_jingmai:41, imp_formation:28 and imp_equip_attr:261 put the
+    # error in different slots. An event/action constant alone proves nothing.
+    target = rpc if name(reply) == 'name' else getattr(reply, 'value', None)
+    method = catalog.get(target)
+    return bool(method and any(
+        len(decl.arg_names) == len(args) and any(
+            field in ('err', 'e_c', 'errcode', 'errorcode') and _constant_failure(arg)
+            for field, arg in zip(decl.arg_names, args))
+        for decl in method.s2c_decls))
+
+
+def _delegated_stubs(fn, catalog):
+    found = {}
+    for branch in source_function(fn).body:
+        if not isinstance(branch, ast.If) or not isinstance(branch.body[-1], ast.Return):
+            continue
+        returns = [n for stmt in branch.body for n in ast.walk(stmt) if isinstance(n, ast.Return)]
+        for rpc in _branch_rpcs(fn, branch.test):
+            if all(_fixed_response(n.value, rpc, catalog) for n in returns):
+                # A grouped branch may choose a different rejection per name.
+                result = next((node.body[-1] for node in branch.body if isinstance(node, ast.If)
+                               and rpc in _branch_rpcs(fn, node.test)
+                               and isinstance(node.body[-1], ast.Return)), branch.body[-1])
+                found[rpc] = result.lineno
+    return found
+
+
+def handler_info(snapshot, catalog=None):
+    @cache
+    def delegated(fn):
+        return _delegated_stubs(fn, catalog or RpcCatalog.load(EXPORT))
+
     result = {}
     for owner, group in snapshot.modules.items():
         for rpc, method in group.items():
@@ -659,6 +743,9 @@ def handler_info(snapshot):
             if line := fixed_branches(check).get(rpc):
                 result[rpc].update(status='fixed_stub',
                                    rejection=f'{Path(check.__code__.co_filename).name}:{line}')
+            elif (service := _reply_delegate(fn)) and (line := delegated(service).get(rpc)):
+                result[rpc].update(status='fixed_stub',
+                                   rejection=f'{Path(service.__code__.co_filename).name}:{line}')
             # One shared RPC has a real dungeon-shop branch and a fixed
             # rejection in the other branch. Classify the UI's shop constant.
             if owner == 'imp_mall' and rpc == 'rpc_shop_buy':
@@ -950,7 +1037,7 @@ def resource_report(tw):
 def audit():
     tw = TwData.load()
     catalog = RpcCatalog.load(EXPORT)
-    handlers = handler_info(Registry(catalog=catalog).current)
+    handlers = handler_info(Registry(catalog=catalog).current, catalog)
     resources = resource_report(tw)
     skipped = resources['equip_views']['native'].get('skipped')
     active = {rpc for rpc, route in handlers.items() if route['status'] == 'implemented'}

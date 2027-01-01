@@ -82,7 +82,8 @@ class OfflineAdapters(unittest.TestCase):
         h.net.call_server.assert_not_called()
         service.query_player_info(pids[0], callback)
         h.net.call_server.assert_called_once_with('query_player_info', pid=pids[0],
-                                                callback=callback, hostnum=h.merged.hefu_dest.return_value)
+                                                callback=h.checked_callback(callback),
+                                                hostnum=h.merged.hefu_dest.return_value)
 
 
 class Budgets(unittest.TestCase):

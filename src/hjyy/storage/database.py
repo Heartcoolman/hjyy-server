@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import sqlite3
@@ -16,21 +17,34 @@ from hjyy.storage import emails as email_store
 from hjyy.storage.models import Character
 from hjyy.sync.store import Checkpoints, configure_connection
 
-_WAIT_ACCUM: ContextVar[list[float] | None] = ContextVar('hjyy_db_wait', default=None)
+
+@dataclass(slots=True)
+class _WaitFrame:
+    owner: asyncio.Task
+    elapsed: list[float]
+    closed: bool = False
+
+    def active(self):
+        # create_task copies the context, including a reference to this frame.
+        return not self.closed and self.owner is asyncio.current_task()
+
+
+_WAIT_ACCUM: ContextVar[_WaitFrame | None] = ContextVar('hjyy_db_wait', default=None)
 
 
 @contextmanager
 def measure_wait():
     """Seconds spent awaiting this task's SQLite worker, including nested scopes."""
     parent = _WAIT_ACCUM.get()
-    box = [0.0]
-    token = _WAIT_ACCUM.set(box)
+    frame = _WaitFrame(asyncio.current_task(), [0.0])
+    token = _WAIT_ACCUM.set(frame)
     try:
-        yield box
+        yield frame.elapsed
     finally:
+        frame.closed = True
         _WAIT_ACCUM.reset(token)
-        if parent is not None:
-            parent[0] += box[0]
+        if parent is not None and parent.owner is frame.owner and parent.active():
+            parent.elapsed[0] += frame.elapsed[0]
 
 
 class DuplicateName(Exception):
@@ -45,14 +59,15 @@ class Database:
         self.checkpoints = None
 
     async def _run(self, func, *args):
-        box = _WAIT_ACCUM.get()
-        if box is None:
+        frame = _WAIT_ACCUM.get()
+        if frame is None or not frame.active():
             return await asyncio.get_running_loop().run_in_executor(self.worker, func, *args)
         start = time.monotonic()
         try:
             return await asyncio.get_running_loop().run_in_executor(self.worker, func, *args)
         finally:
-            box[0] += time.monotonic() - start
+            if frame.active():
+                frame.elapsed[0] += time.monotonic() - start
 
     async def open(self):
         def init():

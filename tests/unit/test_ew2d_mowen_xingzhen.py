@@ -37,7 +37,7 @@ class MoveListener(unittest.TestCase):
         module = ModuleType('hexm.client.gui.controller.guider.guider_dialog')
         module.GuiderDialog = Dialog
         item, = client_hotfix.entries(SimpleNamespace(catalog_items=True))
-        self.assertEqual(item['version'], 6)
+        self.assertEqual(item['version'], 7)
         with patch.dict(sys.modules, {'config': config, module.__name__: module}):
             exec(item['content'], {})
             installed = Dialog._check_exec_func

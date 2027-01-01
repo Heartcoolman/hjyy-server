@@ -3,6 +3,8 @@ import json
 import sqlite3
 import time
 
+from google.protobuf.message import DecodeError
+
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.methods import GATE_CLIENT
@@ -203,6 +205,8 @@ async def _profiles(session, peers, name, args):
             if name == 'query_player_info':
                 await _peer_panel(session, pid, record)
             records[record['id']] = record
+    except DecodeError:
+        return await reject_profile(session, name, callback, 'profile_decode_error')
     except (sqlite3.Error, ValueError):
         return await reject_profile(session, name, callback, 'storage_unavailable')
     await session.reply('rpc_helper_from_server', callback, records)

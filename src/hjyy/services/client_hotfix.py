@@ -63,7 +63,7 @@ if not hasattr(_hjyy_cfg, '_hjyy_offline_gaps'):
 _PROFILE_ADAPTER = """\
 def _hjyy_profiles(misc, queries, routes, limit, gaps):
     service = misc.MiscService
-    if getattr(service, '_hjyy_profiles_v6', None) == routes:
+    if getattr(service, '_hjyy_profiles_v7', None) == routes:
         return
 
     def adapter(source, spec):
@@ -75,11 +75,18 @@ def _hjyy_profiles(misc, queries, routes, limit, gaps):
             duplicate = any(k in values or k not in names for k in kwargs)
             values.update(kwargs)
             callback = values.get('callback')
+            pending = [callback]
+
+            def complete(data):
+                # Consume before invoking user code. A failed send may already
+                # have registered this callback with NetRpcHelperProxy.
+                if pending:
+                    return pending.pop()(data)
 
             def reject():
                 gaps[source] = gaps.get(source, 0) + 1
                 if shape == 'profiles' and failure == 'empty' and callable(callback):
-                    callback({})
+                    complete({})
 
             if (not handlers or duplicate or len(args) > len(names)
                     or not callable(callback) or values.get('use_td')):
@@ -106,7 +113,7 @@ def _hjyy_profiles(misc, queries, routes, limit, gaps):
                 valid = all(pid is not None and misc.IdManager.is_valid_id(pid) for pid in pids)
                 if valid:
                     host = misc.hefu_map_consts.hefu_dest(host)
-            except (TypeError, ValueError, LookupError, AttributeError, OverflowError):
+            except (TypeError, ValueError, LookupError, AttributeError, OverflowError, RuntimeError):
                 valid = False
             if not valid:
                 return reject()
@@ -116,7 +123,12 @@ def _hjyy_profiles(misc, queries, routes, limit, gaps):
                 if fields is None:
                     return reject()
                 request['fields'] = fields
-            self.get_net_helper().call_server(route, callback=callback, hostnum=host, **request)
+            try:
+                self.get_net_helper().call_server(route, callback=complete, hostnum=host, **request)
+            except Exception:
+                if not pending:
+                    raise  # A synchronous callback ran and may itself have failed.
+                return reject()
         return local
 
     # Replace earlier adapters outright. No captured original can re-enter HTTP.
@@ -126,7 +138,7 @@ def _hjyy_profiles(misc, queries, routes, limit, gaps):
     for marker in ('_hjyy_player_lookup_v4', '_hjyy_team_lookup_v3', '_hjyy_guild_lookup_v4',
                    '_hjyy_member_lookup_v4', '_hjyy_profiles_v5'):
         setattr(service, marker, True)
-    setattr(service, '_hjyy_profiles_v6', routes)
+    setattr(service, '_hjyy_profiles_v7', routes)
 
 try:
     from hexm.client.service.misc import misc_service as _hjyy_misc
@@ -215,7 +227,7 @@ _NATIVE_UI = (_WARDROBE_INIT, _TEAM_MENU, _GUIDER_LISTENER)
 # Separate markers matter when UwsgiHttpHelper inherits UwsgiHelper.
 _HTTP_INSTALL = """\
 def _hjyy_install_http(cls, source, spec, gaps, guard=None):
-    marker = '_hjyy_offline_v6_' + source
+    marker = '_hjyy_offline_v7_' + source
     if getattr(cls, marker, False):
         return
     params, reads, shape, failure = spec
@@ -262,7 +274,7 @@ else:
 
 def _item(routes):
     content = ''.join((_offline_queries(routes), *_NATIVE_UI, _HTTP_INSTALL))
-    return dict(version=6, content=content)
+    return dict(version=7, content=content)
 
 
 RANK_HOTFIX = _item(PROFILE_KEYS)
