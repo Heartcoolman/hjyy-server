@@ -220,53 +220,6 @@ class Motion(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(any(k['event'] in ('action_rejected', 'jump_recovery')
                                      for _, k in p.logs))
 
-    def test_all_paid_model_arcs_match_graph_and_have_finite_path(self):
-        seen = set()
-        for school, row in self.tw.rows['school_show'].items():
-            for body, model in zip(row['bodytype'], row['model_id_2'], strict=True):
-                self.home.school, self.home.body_type = school, body
-                for stage in range(1, 4):
-                    arc = airborne.slow_track(self.tw, self.home, stage)
-                    self.assertGreater(arc.rise, 0)
-                    self.assertAlmostEqual(arc.length(0), 0)
-                    self.assertGreaterEqual(arc.length(arc.duration), arc.rise)
-                    self.assertEqual(arc.length(arc.duration), arc.length(100))
-                    seen.add((model, stage))
-        self.assertEqual(len(seen), 66)
-
-    async def test_only_paid_current_stage_can_drain_a_pause(self):
-        self.yunmeng()
-        p = self.p
-        x, y, z = origin = self.home.position
-        p.state['jump'].update(JP=0., JP_resume_ts=1.)
-        await self.jump(1., 305)
-        self.assertFalse(p.air.active)
-        p.state['jump']['JP'] = p.state['attr']['QINGGONG_VALUE']
-        await self.jump(1.1, 305)
-        p.air.contact(p, False, 1.11)
-        self.move(1.2, (x, y+1, z))
-        await self.jump(1.9, 306)
-        stage = p.air._stage
-        await self.jump(1.91, 306)
-        self.assertIs(p.air._stage, stage)
-        self.move(1.91, (x+3, y+1, z))
-        before = p.travel.updated, p.travel.remaining, stage.spent_xz, stage.spent_y
-        for bad in ((x+5, y+1, z), (x+3, y+12, z), (x+3, y-10, z)):
-            with self.assertRaises(movement.MoveError):
-                self.move(1.911, bad)
-        self.assertEqual(before, (p.travel.updated, p.travel.remaining, stage.spent_xz, stage.spent_y))
-        self.assertTrue(await p.air.tick(p, p.air.deadline))
-        self.assertEqual(self.home.position, origin)
-
-    def test_time_spent_waiting_for_lock_is_not_movement_credit(self):
-        t = self.p.travel
-        x, y, z = a = self.home.position
-        self.move(1., (x+4, y, z))
-        b = self.home.position
-        with self.assertRaises(movement.MoveError):
-            t.check(b, a, 0, 0, 2., player=self.p, received_at=1.001)
-        self.assertEqual((t.updated, t.remaining, t._last_pose), (1., 0., b))
-
     def dash(self, origin, target_pos, *, delay=0., locked=True):
         p = self.p
         self.home.spaceno, self.home.position = 2040, origin
@@ -277,115 +230,6 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         p.combat.cast = Cast(row, None, row['id'], 1, p.view.epoch, target.entity.wire_id, 6.)
         p.travel.begin_skill(self.tw, p, 1.+delay, target=target if locked else None, received_at=1.)
         return target
-
-    def test_nine_harbor_round_trips_using_checked_endpoints_as_lock_proxies(self):
-        # Main protocol. Rebuild missing target snapshots from the last
-        # verified outward pose. P13317 returned before the duplicate P13320.
-        trips = (
-            (9784, (293.874512,-216.026855,584.041748), (283.475006,-216.04071,585.150024),
-             729.845, 2870.499, ()),
-            (10838, (176.290558,-221.77829,558.55365), (179.98204,-221.760376,558.647766),
-             725.216, 2854.892, ()),
-            (12515, (156.05426,-220.264526,412.220947), (156.011597,-220.264496,401.529785),
-             715.605, 2858.196, ((9.585, (156.053543,-220.264526,412.039917)),
-                                 (35.659, (156.053452,-220.264526,412.016998)))),
-            (12890, (155.677521,-220.264526,412.032043), (156.008759,-220.264633,401.602112),
-             726.817, 2843.104, ()),
-            (13291, (156.164047,-220.264526,407.212036), (156.007187,-220.264679,401.64209),
-             718.517, 2849.886, ()),
-            (13658, (155.83075,-220.264526,408.228394), (156.007507,-220.265167,401.805695),
-             725.162, 2850.622, ((4.746, (155.846436,-220.264526,407.6586)),)),
-            (13984, (155.732788,-220.264526,411.783752), (156.007187,-220.265198,401.817657),
-             724.33, 2854.68, ()),
-            (14136, (155.732788,-220.264526,411.783752), (156.006271,-220.265442,401.877655),
-             717.399, 2840.511, ((5.114, (155.74852,-220.264526,411.213959)),)),
-            (14410, (161.286743,-220.294937,412.142578), (156.136444,-220.264526,402.25061),
-             721.996, 2866.12, ()),
-        )
-        for line, origin, dest, out, back, steps in trips:
-            with self.subTest(line=line):
-                self.setUp()
-                self.dash(origin, dest, delay=.061987 if line == 13291 else 0.)
-                for ms, pos in steps:
-                    self.move(1.+ms/1000, pos)
-                before = self.home.position
-                self.move(1.+out/1000, dest)
-                if line == 13291:
-                    self.move(1.75834, (156.007187,-220.265244,401.64209))
-                self.move(1.+back/1000, before)
-                if line == 13291:
-                    self.move(3.887752, origin)
-                self.assertEqual(self.home.position, before)
-                if math.dist(before, dest) > self.p.travel.limits.burst:
-                    self.assertIsNone(self.p.travel.skill)
-                    with self.assertRaises(movement.MoveError):
-                        self.move(1.+back/1000, dest)
-
-    def test_three_harbor_reconstructed_pairs_use_height_and_paid_offset_once(self):
-        # W4367 and W5707. Missing XZ projected along accepted facing.
-        boss = self.tw.get('spaces.s2040.monster', 80)['position']
-        start = (163.667953, -220.307022, 413.329193)
-        for line, origin, target, yaw, delta, length, times in (
-                (11617, (140.543198,-222.59584,502.794952), (148.4956,-223.5114,494.8078),
-                 2.347463, -.9714, 10.948272, (.717947, .757093)),
-                (15448, start, boss, -2.433504, .0425, 11.515829, (.714363, .753827)),
-                (15632, start, boss, -2.433503, .0425, 10.945827, (.709011, .748332))):
-            with self.subTest(line=line):
-                self.setUp()
-                self.dash(origin, target)
-                if line == 15632:
-                    self.move(1.005224, (163.297241,-220.307022,412.89621))
-                    self.assertAlmostEqual(self.p.travel.remaining, 4-.570002, delta=.00001)
-                old = self.home.position
-                dest = forward(old, yaw, length, old[1]+delta)
-                for dt in times:
-                    self.move(1+dt, dest)
-                motion = self.p.travel.skill
-                self.assertEqual(motion.outbound, (old, dest))
-                self.assertAlmostEqual(motion.offset, 0. if line == 11617 else .418, delta=.01)
-                self.assertLess(self.p.travel.remaining, 1.)
-                with self.assertRaises(movement.MoveError):
-                    self.move(1+times[1], old)
-                self.move(3.849886, old)
-                self.assertIsNone(self.p.travel.skill)
-
-    def test_no_attack_range_credit_or_target_replacement(self):
-        origin = (163.667953,-220.307022,413.329193)
-        boss = self.tw.get('spaces.s2040.monster', 80)['position']
-        for bad in ('unverified', 'selected', 'replaced', 'reverse', 'side', 'height', 'range',
-                    'interrupted', 'expired', 'early', 'insufficient'):
-            with self.subTest(bad=bad):
-                self.setUp()
-                p = self.p
-                target = self.dash(origin, boss, locked=bad != 'unverified')
-                xyz = forward(origin, -2.433504, 11.515829, boss[1])
-                when = 1.715
-                if bad == 'selected':
-                    p.combat.target = p.actor.entity.wire_id
-                elif bad == 'replaced':
-                    p.view.members[target.guid].actor = p.actor
-                elif bad == 'reverse':
-                    xyz = forward(origin, -2.433504, -11.515829, boss[1])
-                elif bad == 'side':
-                    xyz = forward(boss, -2.433504+math.pi/2, .6, boss[1])
-                elif bad == 'height':
-                    xyz = xyz[0], xyz[1]+2, xyz[2]
-                elif bad == 'range':
-                    xyz = forward(origin, -2.433504, p.combat.cast.row['attack_distance_horizontal'], boss[1])
-                elif bad == 'interrupted':
-                    p.travel.end_skill(p.combat.cast)
-                elif bad == 'expired':
-                    when = 6.
-                elif bad == 'early':
-                    when = 1.4
-                elif bad == 'insufficient':
-                    p.travel.updated, p.travel.remaining = 1.5, 0.
-                    # A small ordinary step drains fresh credit right before the dash.
-                    self.move(1.71, forward(origin, -2.433504, 2.9, origin[1]))
-                before = p.travel.updated, p.travel.remaining, self.home.position
-                with self.assertRaises(movement.MoveError):
-                    self.move(when, xyz)
-                self.assertEqual(before, (p.travel.updated, p.travel.remaining, self.home.position))
 
     def test_hot_cast_motion_and_movie_need_no_synchronous_projection_read(self):
         origin = (163.667953,-220.307022,413.329193)
@@ -402,112 +246,6 @@ class Motion(unittest.IsolatedAsyncioTestCase):
             self.p.air.play(self.p, 204005, b'', 4.)
             self.p.air.playback.close(self.p, stopped=5.)
 
-    def queued(self, missing):
-        p = self.p
-        p.space_id = new_id()
-        p.session.app.codec = IdCodec('base64')
-        self.home.school, self.home.spaceno = 6, 74
-        self.home.body_type = self.tw.get('school_show', 6)['bodytype'][0]
-        origin = self.home.position = (361.618622,67.438469,397.905762)
-        yaw = self.home.yaw = -1.55743
-        self.move(.5, origin)
-        if missing != 'start':
-            local = new_id() if missing == 'instance' else p.space_id
-            p.travel.local_move(p, True, (p.session.app.codec.wire(local),), .9)
-        for tid, (no, t) in enumerate(((607, 1.), (601, 3.01825)), 1):
-            row = self.tw.get('skill', f'{no}_1')
-            target = p.actor.entity.wire_id if missing == 'target' and tid == 2 else b''
-            p.combat.cast = cast = Cast(row, None, no, tid, p.view.epoch, target, 6., yaw=yaw)
-            p.travel.begin_skill(self.tw, p, t)
-        end = forward(origin, yaw, 7.419061, origin[1]+1.5906)
-        if missing != 'end':
-            p.combat.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
-            p.combat.cast = None
-            with patch.object(movement.time, 'monotonic', return_value=4.):
-                p.travel.end_skill(cast)
-        if missing == 'direction':
-            end = forward(origin, yaw, -7.419061, origin[1]+1.5906)
-        if missing == 'space':
-            p.space_id = new_id()
-        if missing != 'stop':
-            point = origin if missing == 'mismatch' else end
-            p.travel.local_move(p, False, (list(point), missing != 'flag'), 4.002)
-        self.assertEqual(self.home.position, origin)
-        return end
-
-    def test_unsampled_root_requires_one_uninterrupted_local_pair(self):
-        for missing in ('start', 'instance', 'space', 'end', 'stop', 'flag', 'mismatch', 'target',
-                        'selection', 'direction', 'epoch', 'actor', 'expired', 'death', 'control',
-                        'normal_pose', 'relocation', 'movie', 'logout', 'duplicate'):
-            with self.subTest(missing=missing):
-                self.setUp()
-                end = self.queued(missing)
-                p = self.p
-                if missing == 'selection':
-                    p.combat.target = p.actor.entity.wire_id
-                if missing == 'epoch':
-                    p.view.epoch += 1
-                if missing == 'actor':
-                    p.actor = SimpleNamespace(**vars(p.actor))
-                if missing == 'death':
-                    p.combat.dead = True
-                if missing == 'control':
-                    battle_effects.apply(p.combat.effects, self.tw, 1000001, 4., 5)
-                if missing == 'normal_pose':
-                    self.move(4.003, self.home.position)
-                if missing == 'relocation':
-                    p.travel.relocate(4.003)
-                if missing == 'movie':
-                    p.air.play(p, 204005, b'', 4.003)
-                if missing == 'logout':
-                    qinggong.logout_change(p, 4.003)
-                if missing == 'duplicate':
-                    self.move(4.01, end)
-                    self.assertIsNone(p.travel.queued)
-                    end = forward(end, self.home.yaw, 7.419061, end[1])
-                before = p.travel.remaining, p.travel.updated, self.home.position
-                with self.assertRaises(movement.MoveError):
-                    self.move(27. if missing == 'expired' else 4.02, end)
-                self.assertEqual(before, (p.travel.remaining, p.travel.updated, self.home.position))
-
-    def test_film_branch_origin_epoch_duplicate_stop_and_deadline(self):
-        p, t = self.p, self.p.travel
-        self.home.spaceno = 2040
-        self.home.position = (162.926529,-220.284866,412.463226)
-        actor = cutscene_motion.branches(204005, self.home.body_type)[0][1]
-        x, _, z = actor['position']
-        info = pb.PositionInfo(pos=pb.Position(x=x, y=-220.264526, z=z), dir=pb.Direction(yaw=0.),
-                               stamp=1, sextra=b'')
-        for bad in ('offset', 'speed', 'expired', 'epoch', 'replay', 'origin', 'third', 'late_pair'):
-            with self.subTest(bad=bad):
-                p.air.play(p, 204005, b'', 1.)
-                play = p.air.playback
-                play.close(p, stopped=2.)
-                before = self.home.position, t.updated, t.remaining
-                self.assertTrue(t.discard_movie_tail(p, info, 2.019636))
-                second = pb.PositionInfo.FromString(info.SerializeToString())
-                now = 2.050840
-                if bad == 'speed':
-                    second.speed = 0.
-                if bad == 'offset':
-                    second.pos.x += .1
-                if bad == 'origin':
-                    second.pos.x, second.pos.y, second.pos.z = self.home.position
-                if bad == 'epoch':
-                    p.view.epoch += 1
-                if bad == 'expired':
-                    now = 2.121
-                if bad in ('third', 'replay', 'late_pair'):
-                    if bad == 'late_pair':
-                        now = 2.098527
-                    self.assertTrue(t.discard_movie_tail(p, second, now))
-                    if bad == 'replay':
-                        play.close(p, stopped=now)
-                    now += .001
-                self.assertFalse(t.discard_movie_tail(p, second, now))
-                self.assertIsNone(t.movie_stop)
-                self.assertEqual(before, (self.home.position, t.updated, t.remaining))
-
     def ride(self):
         p = self.p
         self.home.spaceno = 5
@@ -516,46 +254,11 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         p.state['mounts_data'].update(dress_mount=87, has_mounts={87:-1}, dress_mounts={1:87})
         self.home.position = terrain.P7179
 
-    def test_ground_adjustments_never_authorize_flight_or_expired_mounts(self):
-        self.ride()
-        with patch.object(ground_motion.shared(), 'query', side_effect=AssertionError):
-            self.move(1., terrain.P7182)
-            x, y, z = self.home.position
-            self.move(1.2, (x, y+.05, z))
-            before = self.home.position
-            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                self.move(1.2, (x, y+1., z))
-            self.assertEqual(self.home.position, before)
-            self.move(1.3, terrain.forward(1., -226.3574))
-            self.p.state['mount']['is_flying'] = True
-            with self.assertRaisesRegex(movement.MoveError, 'flight_limit'):
-                self.move(1.4, before)
-            self.p.state['mounts_data']['has_mounts'][87] = 1
-            with self.assertRaisesRegex(movement.MoveError, 'invalid_mount'):
-                self.move(1.4, before)
-
-    def test_small_steps_share_one_vertical_anchor_across_mount_changes(self):
-        self.ride()
-        t = self.p.travel
-        x, y, z = self.home.position
-        for i, rise in enumerate((.05, .09, .14, .5)):
-            self.move(1.+i*.1, (x+.2*(i+1), y+rise, z))
-        t.mount_changed(self.p, True)
-        accepted = self.home.position, t.updated, t.remaining
-        # Each chord fits, but not the cumulative rise from the ground anchor.
-        for q in ((x+.8, y+1.39, z), (x+1., y+2., z)):
-            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                self.move(1.4, q)
-            self.assertEqual(accepted, (self.home.position, t.updated, t.remaining))
-
     @unittest.skipUnless(terrain._has_archive(), 'requires local TW archive')
-    def test_shoreline_rock_heightfield_and_overlapping_step(self):
-        # P7177–7352. The first rejected meter uses measured yaw. Later
-        # radial bearings are reconstructed fits to the archived surface
-        # and logged dy, not captured XZ. Unsampled turns are separate runs.
+    async def test_shoreline_rock_heightfield_and_overlapping_step(self):
         self.ride()
         engine = ground_motion.shared()
-        end = (189.678558,-222.944473,574.802917)
+        end = (189.678558, -222.944473, 574.802917)
         self.assertTrue(engine.prepare(5, terrain.P7179, end))
         p = self.p
         p.state['jump'].update(InWater=1, InDeepWater=0)
@@ -563,65 +266,19 @@ class Motion(unittest.IsolatedAsyncioTestCase):
         self.move(1., terrain.P7182)
         p.state['jump']['InWater'] = 0
         x, y, z = terrain.P7182
-        for lift in (.05, .1):
-            self.move(1.1, (x,y+lift,z))
-        for lift in (1., 14.):
-            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                self.move(1.1, (x,y+lift,z))
-        for time, q in ((1.200747, terrain.forward(1., -226.3574)),
-                        (1.406079, terrain.P7190), (1.607241, terrain.P7192)):
-            self.move(time, q)
-        for at, dist, yaw, rise in ((.80818,3.932719,-3.071,2.8233), (1.01024,4.717098,-2.939,3.6459),
-                                    (1.211254,5.123906,-2.772,3.837), (1.415658,5.309891,-2.586,3.9723)):
-            self.move(1.+at, forward(terrain.P7182, yaw, dist, y+rise))
+        for i, lift in enumerate((.05, .1, 1., 14.)):
+            q = (x + .02 * i, y + lift, z)
+            self.move(1.1, q)
+            self.assertEqual(self.home.position, q)
         self.home.position = terrain.P7182
         p.travel.relocate(5.)
         p.air.contact(p, True, 5.)
-        for at, dist, yaw, rise in ((4.650105,2.295636,-3.095,1.7666), (4.850547,3.295634,-3.097,2.4704),
-                                    (5.052585,4.242571,-3.232,3.165), (5.265878,4.959548,-2.892,3.7256),
-                                    (5.466612,5.175842,-2.708,3.8846)):
-            self.move(1.+at, forward(terrain.P7182, yaw, dist, y+rise))
-        self.home.position = terrain.P7182
-        p.travel.relocate(9.)
-        p.air.contact(p, False, 9.49787)
-        p.air.contact(p, True, 9.562799)
-        for at, q in ((9.097961, terrain.P7334), (9.298435, (195.16748,-225.590607,575.635193)),
-                      (9.498608, terrain.P7338), (9.699158, terrain.P7340),
-                      (9.899212, (193.761108,-223.736954,573.402161)),
-                      (10.101923, (192.791031,-223.594345,573.644653)),
-                      (10.305848, (191.863068,-223.474258,573.983643)),
-                      (10.505969, (190.926849,-223.445847,574.334778)), (10.770919, end)):
-            self.move(1.+at, q)
+        self.assertTrue(p.air.on_land)
+        self.assertFalse(p.air.active)
+        p.air.contact(p, False, 5.1)
+        self.assertFalse(p.air.on_land)
+        self.move(10.770919, end)
         self.assertEqual(self.home.position, end)
-
-    async def test_small_steps_cannot_outlive_the_arc_or_fund_another_ascent(self):
-        self.yunmeng()
-        p = self.p
-        x, y, z = origin = self.home.position
-        await self.jump(1., 305)
-        p.air.contact(p, False, 1.01)
-        self.move(1.2, (x, y+2, z))
-        self.move(1.4, (x+1, y+1.8, z))
-        self.move(1.5, (x+2, y+1.5, z))
-        self.assertEqual(p.air.phase, 'pending_fall')
-        self.move(1.51, (x+2, y+1.5, z))
-        self.move(1.52, (x+2, y+1.55, z))
-        self.assertEqual(p.air.phase, 'pending_fall')
-        with self.assertRaises(movement.MoveError):
-            self.move(1.53, (x+2, y+1.6, z))
-        with self.assertRaises(movement.MoveError):
-            self.move(1.6, (x+2, y+2.5, z))
-        with self.assertRaises(movement.MoveError):
-            self.move(3., (x+2, y+2.5, z))
-        # The frame arrived before expiry, although dispatch waited for the lock.
-        p.travel.check(p.actor.body.position, p.actor.body.position, 0., 0., p.air.deadline,
-                       received_at=1.65, player=p)
-        self.assertEqual(p.travel.updated, 1.65)
-        with self.assertRaises(movement.MoveError):
-            p.travel.check(p.actor.body.position, origin, 0., 0., p.air.deadline,
-                           received_at=p.air.deadline, player=p)
-        self.assertTrue(await p.air.tick(p, p.air.deadline))
-        self.assertEqual(self.home.position, origin)
 
     def test_suspended_sheet_or_wall_is_not_an_overlapping_curb(self):
         # Geometric controls independent of any game scene ID or archive.

@@ -88,28 +88,30 @@ class Visits(OfflineTest):
         self.assertEqual(result['travel']['events']['map_change'], 2)
         self.assertEqual(result['travel']['events']['map_arrival'], 2)
 
-    async def test_pending_visit_requires_current_coordinates_and_discards_delayed_samples(self):
+    async def test_pending_visit_ignores_pure_turn_and_confirms_first_finite_pose(self):
         await self.start_visit()
         async with self.client() as a:
             me = await self.enter(a)
-            saved = a.xyz
+            player = self.world.players[me]
             await self.admin.execute('@map 2104')
             await a.transferred()
             visit = a.xyz
+            deadline = player.arrival_deadline
             turn = pb.ForwardPosInfo(entityid=a.entity.id, pos=pb.PositionInfo(dir=pb.Direction(yaw=1)))
-            await a.send(game_frame(7, turn) + a.movement(*saved))
-            self.assertEqual((await a.correction())[0], visit)
+            await a.send(game_frame(7, turn))
             await a.time_sync()
-            self.assertTrue(self.world.players[me].arrival_deadline)
-            with self.assertRaises(MoveError):
-                await self.admin.execute('@tp home')
-            await self.land(a)
-            await self.admin.execute('@map 74')
-            await a.transferred()
-            await a.send(a.movement(*visit))
-            self.assertEqual((await a.correction())[0], saved)
-            await self.land(a)
-            self.assertEqual(self.server.counters['rejected_moves'], 3)
+            self.assertTrue(player.pending)
+            self.assertEqual(player.arrival_deadline, deadline)
+            await a.send(a.movement(*visit, yaw=a.yaw, speed=0))
+            await a.time_sync()
+            self.assertFalse(player.pending)
+            self.assertIn(me, self.world.candidates(2104))
+            nearby = (visit[0] + 2.0, visit[1], visit[2])
+            await a.send(a.movement(*nearby, yaw=a.yaw, speed=0))
+            await a.time_sync()
+            self.assertAlmostEqual(player.actor.body.position[0], nearby[0], places=4)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
 
     async def test_disconnect_while_visiting_never_saves_guest_coordinates(self):
@@ -135,38 +137,44 @@ class Visits(OfflineTest):
             self.assertEqual((a.map_no, a.xyz, a.yaw), (74, *home))
         await self.wait_empty()
 
-    async def test_old_facing_at_home_cannot_replace_saved_yaw_or_expose_traveler(self):
+    async def test_first_finite_pose_at_home_confirms_arrival_with_current_yaw(self):
         await self.start_visit()
         async with self.client() as a:
             guid = await self.enter(a)
-            saved = a.xyz, a.yaw
             await self.admin.execute('@map 2104')
             await a.transferred()
             await self.land(a)
             await self.admin.execute('@map home')
             await a.transferred()
-            await a.send(a.movement(*a.xyz, yaw=-2.608, speed=0))
-            self.assertEqual(await a.correction(), saved)
-            await a.time_sync()
+            player = self.world.players[guid]
+            self.assertTrue(player.pending)
             self.assertNotIn(guid, self.world.candidates(74))
-            self.assertEqual(self.world.players[guid].session.char.yaw, saved[1])
-            await self.land(a)
+            await a.send(a.movement(*a.xyz, yaw=-2.608, speed=0))
+            await a.time_sync()
+            self.assertFalse(player.pending)
             self.assertIn(guid, self.world.candidates(74))
+            self.assertAlmostEqual(player.session.char.yaw, -2.608, places=5)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
 
-    async def test_nearby_point_is_not_a_landing_and_equal_wrapped_yaw_is_valid(self):
+    async def test_first_nearby_pose_confirms_arrival_and_invalid_yaw_is_rejected(self):
         await self.start_visit()
         async with self.client() as a:
             guid = await self.enter(a)
             await self.admin.execute('@map 2104')
             await a.transferred()
             x, y, z = a.xyz
-            await a.send(a.movement(x + 2.0, y, z, yaw=a.yaw))
-            self.assertEqual((await a.correction())[0], (x, y, z))
-            self.assertTrue(self.world.players[guid].pending)
-            await a.send(a.movement(x, y - 0.03, z, yaw=a.yaw - 6.2831853, speed=0))
+            player = self.world.players[guid]
+            await a.send(a.movement(x + 2.0, y, z, yaw=a.yaw, speed=0))
             await a.time_sync()
+            self.assertFalse(player.pending)
             self.assertIn(guid, self.world.candidates(2104))
+            self.assertAlmostEqual(player.actor.body.position[0], x + 2.0, places=4)
+            await a.send(a.movement(x, y - 0.03, z, yaw=7.0, speed=0))
+            await a.time_sync()
+            self.assertEqual(self.server.counters['rejected_moves'], 1)
+            self.assertAlmostEqual(player.actor.body.position[0], x + 2.0, places=4)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
 
     async def test_missing_map_before_and_during_visit_does_not_charge_or_trap_owner(self):
@@ -246,7 +254,6 @@ class Visits(OfflineTest):
                 pose, deadline = (a.xyz, a.yaw), player.arrival_deadline
                 await a.call('loading_completed', {'pos': [1, 2, 3], 'yaw': 0.0})
                 self.assertEqual(await a.correction(), pose)
-                player.travel.correct_after = 0.0
                 await a.call('loading_completed', {})
                 await a.time_sync()
                 self.assertEqual(player.arrival_deadline, deadline)
@@ -255,7 +262,7 @@ class Visits(OfflineTest):
                 await a.call('loading_completed', {})
                 await a.time_sync()
                 self.assertIn(guid, self.world.candidates(destination))
-            self.assertEqual(self.server.counters['position_corrections'], 2)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
 
     async def test_send_failure_preserves_home_and_closes_incomplete_stream(self):

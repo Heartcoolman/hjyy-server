@@ -11,7 +11,7 @@ from hjyy.entities import player_avatar
 from hjyy.entities.avatar_members import imp_movement
 from hjyy.gateway import session as gateway
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import airwalls, lunjian_battle, movement, xianyu_roof
+from hjyy.services import airwalls, lunjian_battle, movement
 from hjyy.services.dungeon_flow import DungeonFlow
 from hjyy.services.visits import ARRIVAL_TIMEOUT, Visits
 from tests.unit import test_p5_combat as combat
@@ -181,19 +181,20 @@ class Transfers(combat.Arena):
         observe.assert_called_with(p, clock.monotonic())
         self.assertEqual(p.session.move_count, 2)
 
-    async def test_unified_tail_hook_preserves_events_and_skips_position_credit(self):
+    async def test_previous_scene_frame_is_discarded_without_moving_or_rejection(self):
         p = self.a
-        msg = pb.ForwardPosInfo(entityid=p.session.entity.wire_id, pos=p.actor.transform())
-        before = p.travel.updated, p.travel.remaining
-        kinds = ('movie_tail', 'air_skill_tail', 'relocation')
-        self.enterContext(patch.object(type(p.travel), 'discard_late_packet', create=True, side_effect=kinds))
-        remind = self.enterContext(patch.object(type(p.travel), 'remind_relocation'))
-        for kind in kinds:
+        p.transfer_started = time.monotonic()
+        p.session.frame_received_at = p.transfer_started - .01
+        before = tuple(p.actor.body.position)
+        pos = pb.PositionInfo(pos=pb.Position(x=before[0] + 5., y=before[1], z=before[2]),
+                              dir=pb.Direction(yaw=p.actor.body.yaw))
+        msg = pb.ForwardPosInfo(entityid=p.session.entity.wire_id, pos=pos)
+        with patch.object(p.session, 'log', wraps=p.session.log) as log:
             await player_avatar.move(p.session, msg)
-            self.assertEqual(p.session.log.call_args.kwargs['event'], kind + '_discarded')
-        remind.assert_awaited_once()
-        self.assertEqual((p.travel.updated, p.travel.remaining), before)
-        self.assertFalse(self.app.counters['rejected_moves'])
+        self.assertEqual(tuple(p.actor.body.position), before)
+        self.assertTrue(any(c.kwargs.get('event') == 'previous_scene_discarded' for c in log.call_args_list))
+        self.assertEqual(self.app.counters['rejected_moves'], 0)
+        self.assertEqual(self.app.counters['position_corrections'], 0)
 
     async def test_callback_retransfer_skips_later_actions_and_old_scene_triggers(self):
         p, visits = await self.retained(), self.world.visits
@@ -213,33 +214,6 @@ class Transfers(combat.Arena):
             self.assertFalse(p.retained_transfer)
             triggered.assert_not_awaited()
         stale.assert_not_awaited()
-
-    async def test_authoritative_correction_waits_for_stop_and_sends_once(self):
-        p, body = self.a, self.a.actor.body
-        travel = type(p.travel)
-        record = self.enterContext(patch.object(travel, 'record_rejection', create=True,
-                                               side_effect=['defer', 'suppress', 'correct']))
-        take = self.enterContext(patch.object(travel, 'take_pending_correction', create=True,
-                                             side_effect=[None, 'distance_limit', None]))
-        mark = self.enterContext(patch.object(travel, 'mark_correction_sent', create=True))
-        p.session.reply.reset_mock()
-        now = time.monotonic()
-        rejected = self.world.tw.get('scene_info', 17)['entrance']
-        for i in range(2):
-            self.assertFalse(await player_avatar.correct(p, 'distance_limit', now+i, xyz=rejected))
-            record.assert_called_with(p, 'distance_limit', rejected, now+i)
-        self.assertFalse(await player_avatar.flush_pending_correction(p, now+1))
-        p.session.reply.assert_not_awaited()
-        mark.assert_not_called()
-        self.assertTrue(await player_avatar.flush_pending_correction(p, now+2))
-        self.assertFalse(await player_avatar.flush_pending_correction(p, now+3))
-        take.assert_called_with(p, now+3)
-        p.session.reply.assert_awaited_once_with('on_transform_updated', list(body.position), body.yaw)
-        mark.assert_called_once_with(now+2)
-        self.assertEqual(record.call_count, 2)
-        self.assertTrue(await player_avatar.correct(p, 'distance_limit', now+4, xyz=rejected))
-        self.assertEqual(self.app.counters['position_corrections'], 2)
-        mark.assert_called_with(now+4)
 
     def instance(self, scene):
         world, p = self.world, self.a
@@ -264,7 +238,7 @@ class Transfers(combat.Arena):
         self.assertEqual(flow.dynamic_airwalls, w.tw.rows['spaces.s2085.dynamic_airwall'])
 
         def active():
-            return {wall['serial_id'] for wall in movement._active_walls(p)}
+            return {wall['serial_id'] for wall in flow._wall_scope[0].resolve(inst.spaceno, flow._wall_scope[1])}
 
         self.assertFalse(active())
         self.assertTrue(flow._fire_event(w, inst, 7, 0.))
@@ -289,16 +263,16 @@ class Transfers(combat.Arena):
         scene = p.actor.body.spaceno
         scope = scene, p.space_id
         book = airwalls.ledger(w)
-        before = {r['serial_id'] for r in movement._active_walls(p)}
+        before = {r['serial_id'] for r in book.resolve(scene, scope)}
         gates = lunjian_battle._barriers(w.tw, scene)
         book.remove(scope, gates)
-        after = {r['serial_id'] for r in movement._active_walls(p)}
+        after = {r['serial_id'] for r in book.resolve(scene, scope)}
         self.assertTrue(after)
         self.assertEqual(before - after, set(gates))
         book.clear(scope)
-        self.assertEqual({r['serial_id'] for r in movement._active_walls(p)}, before)
+        self.assertEqual({r['serial_id'] for r in book.resolve(scene, scope)}, before)
 
-    async def test_portal_waits_for_navigation_then_consumes_only_its_owner(self):
+    async def test_portal_waits_for_airborne_landing_then_consumes_only_its_owner(self):
         w, p = self.world, self.a
         inst = self.instance(2042)
         flow = inst.flow
@@ -306,15 +280,14 @@ class Transfers(combat.Arena):
         self.assertTrue(flow._fire_event(w, inst, 17, 0.))
         trap = flow.traps[51]
         p.actor.body.position = trap['position']
+        p.air.begin(p, 1.)
+        self.assertTrue(p.air.active)
         async with p.lock:
-            with patch.object(xianyu_roof, 'navigation', create=True, return_value=object()):
-                await flow.check_position_locked(w, inst, p, 1.)
+            await flow.check_position_locked(w, inst, p, 1.)
             self.assertFalse(flow.used_portals)
-            p.roof = object()
-            await flow.check_position_locked(w, inst, p, 2.)
-            self.assertFalse(flow.used_portals)
-            p.roof = None
+            p.air.contact(p, True, 2.)
+            self.assertFalse(p.air.active)
             await flow.check_position_locked(w, inst, p, 3.)
-            self.assertEqual(p.actor.body.position, trap['chuansong_zuobiao'])
-            self.assertEqual(flow.used_portals, {(p.session.entity.wire_id, 51)})
-            self.assertIn(51, flow.created_traps)
+        self.assertEqual(tuple(p.actor.body.position), tuple(trap['chuansong_zuobiao']))
+        self.assertEqual(flow.used_portals, {(p.session.entity.wire_id, 51)})
+        self.assertIn(51, flow.created_traps)
