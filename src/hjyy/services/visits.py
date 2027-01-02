@@ -326,7 +326,7 @@ class Visits:
         if session.state != 'IN_GAME' or world.players.get(actor.guid) is not player:
             raise MoveError('expired_player')
         now = time.monotonic()
-        player.air.cancel(player, now)
+        player.air.cancel(player, now, relocating=True)
         player.air = Airborne()  # A late-height guard only makes sense in its original scene.
         player.story_movie = None
         # The scene number alone cannot distinguish two private copies.
@@ -338,9 +338,10 @@ class Visits:
         player.view.owner.sync_cursor = replacement.stream.cursor
         if world.app.config.catalog_items:
             player.combat.enter_scene(world.tw, dest)
-        player.travel = Travel.start(limits, now)
+        player.travel = Travel.start(limits, now, anchor=tuple(body.position))
+        player.travel.transfer_source = tuple(actor.body.position)
         self.cancel_arrival(player)
-        player.transfer_started = started
+        player.transfer_started = now
         player.arrival_deadline = now + ARRIVAL_TIMEOUT
         if retained:
             player.arrival_scope = self._arrival_scope(player)
@@ -455,7 +456,7 @@ class Visits:
     async def position_triggers_locked(self, player, now, *, arriving):
         """Sample a checked ground pose under the character lock, once per owner."""
         world = self.world
-        if player.pending or player.air.active or not world.app.config.catalog_items:
+        if player.pending or world_traps.in_flight(player) or not world.app.config.catalog_items:
             return
         if world.app.config.auto_chapter:
             await chapter.begin_locked(world, player, initial_load=arriving)

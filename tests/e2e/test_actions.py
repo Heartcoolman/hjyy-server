@@ -8,8 +8,9 @@ from generated import common_pb2 as pb
 from hjyy.services.actions import Activity
 from hjyy.services.console import Console
 from scripts.emulator_report import travel_report
-from tests.simulator.protocol import rpc_frame
-from .world_case import WorldCase
+from tests.simulator.protocol import apply_area_updates, read_prop, rpc_frame
+from tests.simulator.transport import Loopback
+from .world_case import WorldCase, pump_time_sync
 
 
 def signal(client, code, landing=None):
@@ -33,6 +34,28 @@ class ActionSequence(unittest.TestCase):
 
 
 class ActionFlow(WorldCase):
+    async def cue(self, viewer, target, action, phase, seq):
+        # Cancel/timeout also publish JP rate and JumpEnd state syncs; skip those frames
+        # and stop at the requested 900002 action cue.
+        async with asyncio.timeout(5):
+            while True:
+                method, msg = await Loopback.receive(viewer, {10: pb.AoiProp, 11: pb.AreaMessage})
+                if method == 10:
+                    apply_area_updates(viewer.properties, msg.props)
+                    continue
+                if viewer._absorb_notice(msg):
+                    continue
+                if msg.method.md5 != b'client_sync':
+                    continue
+                params = read_prop(msg.param)
+                if isinstance(params, list) and params and params[0] != 900002:
+                    continue
+                break
+        self.assertEqual((msg.id, msg.guid, msg.type),
+                         (target.entity.id, target.entity.guid, pb.AreaMessage.MT_GAME_CLIENT))
+        self.assertEqual(params, [900002, dict(action=action.encode(),
+                                             phase=phase.encode(), seq=seq)])
+
     async def both(self, a, b, action, phase, seq):
         await self.cue(a, a, action, phase, seq)
         await self.cue(b, a, action, phase, seq)
@@ -48,7 +71,10 @@ class ActionFlow(WorldCase):
             await a.send(a.movement(x, y + 1, z, speed=0))
             high, = (await b.expect(8, pb.AoiInfo)).pos
             self.assertAlmostEqual(high.pos.y, y + 1, places=4)
-            self.assertEqual(player.session.char.position, a.xyz)
+            pos = player.session.char.position
+            self.assertAlmostEqual(pos[0], x, places=4)
+            self.assertAlmostEqual(pos[1], y + 1, places=4)
+            self.assertAlmostEqual(pos[2], z, places=4)
             await a.send(signal(a, 1073) * 2)
             await self.both(a, b, 'jump', 'fall', 2)
             move = a.movement(x + .25, y, z, speed=0)
@@ -82,9 +108,10 @@ class ActionFlow(WorldCase):
             with self.assertRaises(ValueError):
                 await self.admin.execute('@action roll', guid=guid)
             await self.admin.execute('@action cancel', guid=guid)
-            self.assertEqual((await a.correction())[0], (x, y, z))
-            restored, = (await b.expect(8, pb.AoiInfo)).pos
-            self.assertAlmostEqual(restored.pos.y, y, places=4)
+            # Cancel restores action/jump state in memory without any position pullback.
+            self.assertFalse(player.air.active)
+            self.assertAlmostEqual(player.actor.body.position[1], y + 1, places=4)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
             await self.both(a, b, 'jump', 'cancel', 2)
             await a.send(a.movement(x + .25, y, z, speed=0))
             walked, = (await b.expect(8, pb.AoiInfo)).pos
@@ -114,9 +141,12 @@ class ActionFlow(WorldCase):
                 await self.cue(b, a, 'jump', 'fall', 2)
                 async with player.lock:
                     player.air.deadline = time.monotonic() - 1
-                self.assertEqual((await a.correction())[0], a.xyz)
+                    mid_pos = tuple(player.actor.body.position)
                 await self.both(a, b, 'jump', 'cancel', 3)
-                await b.time_sync()
+                self.assertFalse(player.air.active)
+                self.assertEqual(tuple(player.actor.body.position), mid_pos)
+                self.assertEqual(self.server.counters['position_corrections'], 0)
+                await pump_time_sync(b)
         await self.wait_empty()
 
     async def test_cost_alone_bad_signals_and_unknown_jump_do_not_move_or_bill(self):
@@ -153,16 +183,16 @@ class ActionFlow(WorldCase):
             await self.arrived(a)
             x, y, z = a.xyz
             await a.send(a.movement(x, y + .25, z, speed=0))
-            await a.time_sync()
+            await pump_time_sync(a)
             self.assertAlmostEqual(player.actor.body.position[1], y + .25, places=4)
             await self.admin.execute('@action roll', guid=guid)
             await self.cue(a, a, 'roll', 'start', 1)
             await self.admin.execute('@action cancel', guid=guid)
             await self.cue(a, a, 'roll', 'cancel', 2)
-            await b.time_sync()
+            await pump_time_sync(b)
         await self.wait_empty()
 
-    async def test_recovery_cancels_for_peer_before_slow_owner_gets_the_correction(self):
+    async def test_recovery_cancels_for_both_without_position_correction(self):
         await self.start()
         async with self.client() as a, self.client() as b:
             player, _ = await self.pair(a, b)
@@ -171,32 +201,21 @@ class ActionFlow(WorldCase):
             x, y, z = a.xyz
             await a.send(a.movement(x, y + 1, z))
             await b.expect(8, pb.AoiInfo)
-            reply = player.session.reply
-            paused, resume = asyncio.Event(), asyncio.Event()
-
-            async def block(*args):
-                paused.set()
-                await resume.wait()
-                await reply(*args)
-
-            with patch.object(player.session, 'reply', block):
-                async with player.lock:
-                    player.air.deadline = time.monotonic() - 1
-                try:
-                    await asyncio.wait_for(paused.wait(), 1)
-                    self.assertIsNone(player.actor.activity.kind)
-                    pos, = (await b.expect(8, pb.AoiInfo)).pos
-                    self.assertAlmostEqual(pos.pos.y, y, places=4)
-                    await self.cue(b, a, 'jump', 'cancel', 2)
-                finally:
-                    resume.set()
-                await a.correction()
-                await self.cue(a, a, 'jump', 'cancel', 2)
+            async with player.lock:
+                player.air.deadline = time.monotonic() - 1
+            await asyncio.wait_for(asyncio.gather(
+                self.cue(a, a, 'jump', 'cancel', 2),
+                self.cue(b, a, 'jump', 'cancel', 2),
+            ), 2)
+            self.assertIsNone(player.actor.activity.kind)
+            self.assertFalse(player.air.active)
+            self.assertAlmostEqual(player.actor.body.position[1], y + 1, places=4)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
 
     async def test_console_timeout_releases_player_and_allows_login_at_last_ground_pose(self):
         await self.start()
-        for cmd in ('@action cancel', '@tp side', '@map 2104'):
+        for cmd in ('@tp side', '@map 2104'):
             with self.subTest(command=cmd):
                 async with self.client() as a:
                     player = await self.enter(a)
@@ -220,3 +239,20 @@ class ActionFlow(WorldCase):
                     await self.enter(again)
                     self.assertEqual((again.map_no, again.xyz), (74, saved))
                 await self.wait_empty()
+
+    async def test_console_action_cancel_in_midair_keeps_ground_save_for_relogin(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.enter(a)
+            saved = a.xyz
+            await a.send(signal(a, 305))
+            await self.cue(a, a, 'jump', 'start', 1)
+            await self.admin.execute('@action cancel', guid=a.entity.guid)
+            await self.cue(a, a, 'jump', 'cancel', 2)
+            self.assertFalse(player.air.active)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
+        await self.wait_empty()
+        async with self.client() as again:
+            await self.enter(again)
+            self.assertEqual((again.map_no, again.xyz), (74, saved))
+        await self.wait_empty()

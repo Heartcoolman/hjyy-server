@@ -15,6 +15,7 @@ from hjyy.services.movement import MoveError
 from hjyy.services.tables import DEFAULT_TABLES
 from tests.simulator.protocol import game_frame
 from .support import OfflineTest
+from .world_case import pump_time_sync
 
 
 GROUND = (416.75, 58.125, 324.0)
@@ -87,14 +88,20 @@ class JumpPersistence(OfflineTest):
             self.assertTrue(player.air.active)
             self.assertEqual(player.air.on_land, False)
             self.assertEqual(self.server.counters['position_corrections'], 0)
+            # Periodic save while airborne must persist the pre-takeoff ground height,
+            # never the live mid-air position, and never pull the body back.
+            self.assertEqual(player.actor.body.position[1], GROUND[1] + 2.625)
+            snap = player.air.last_ground_pose
+            self.assertIsNotNone(snap)
+            self.assertAlmostEqual(snap.position[1], GROUND[1], places=4)
         await self.wait_empty()
-        saved_row_pos = tuple(player.actor.body.position)
-        saved_row_yaw = player.actor.body.yaw
-        self.assert_saved(player, saved_row_pos, saved_row_yaw)
+        self.assert_saved(player, tuple(snap.position), snap.yaw)
+        self.assertAlmostEqual(snap.position[1], GROUND[1], places=4)
         async with self.client() as a:
             await self.enter(a)
             self.assertEqual(a.map_no, 74)
-            self.assertLess(math.dist(a.xyz, saved_row_pos), .001)
+            self.assertLess(math.dist(a.xyz, tuple(snap.position)), .001)
+            self.assertLess(math.dist(tuple(snap.position), GROUND), .01)
         await self.wait_empty()
 
     async def test_shutdown_in_midair_and_fresh_server_login_restore_saved_position(self):
@@ -104,14 +111,19 @@ class JumpPersistence(OfflineTest):
             await self.move(a, GROUND)
             await self.jump(a, player)
             air_pos, air_yaw = tuple(player.actor.body.position), player.actor.body.yaw
+            snap = player.air.last_ground_pose
+            self.assertGreater(air_pos[1], snap.position[1])
         await self.expect_closed(a)
-        self.assert_saved(player, air_pos, air_yaw)
+        # Disconnect save in midair also persists the safe ground snapshot.
+        self.assert_saved(player, tuple(snap.position), snap.yaw)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.start()
         async with self.client() as b:
             fresh = await self.enter(b)
             self.assertFalse(fresh.air.active)
             self.assertEqual(b.map_no, 74)
-            self.assertLess(math.dist(b.xyz, air_pos), .001)
+            self.assertLess(math.dist(b.xyz, tuple(snap.position)), .001)
+            self.assertAlmostEqual(b.xyz[1], GROUND[1], places=4)
         await self.wait_empty()
 
     async def test_timeout_does_not_pull_back_and_landing_resumes_walking(self):
@@ -120,11 +132,16 @@ class JumpPersistence(OfflineTest):
             player = await self.enter(a)
             await self.move(a, GROUND)
             await self.jump(a, player)
+            mid_pos = tuple(player.actor.body.position)
             async with player.lock:
                 player.air.deadline = time.monotonic() - 1
             await asyncio.sleep(.1)
-            await a.time_sync()
-            self.assertTrue(player.air.active)
+            await pump_time_sync(a)
+            # Pure state timeout: airborne flags clear without touching XYZ.
+            self.assertFalse(player.air.active)
+            self.assertTrue(player.air.on_land)
+            self.assertEqual(player.air.jump_state, 0)
+            self.assertEqual(tuple(player.actor.body.position), mid_pos)
             self.assertEqual(self.server.counters['position_corrections'], 0)
             x, y, z = GROUND
             raised = (x, y + 0.375, z)
@@ -132,7 +149,7 @@ class JumpPersistence(OfflineTest):
             self.assertAlmostEqual(player.actor.body.position[1], raised[1], places=4)
             self.assertEqual(self.server.counters['rejected_moves'], 0)
             async with player.lock:
-                self.assertTrue(player.air.contact(player, True, time.monotonic()))
+                player.air.contact(player, True, time.monotonic())
             self.assertFalse(player.air.active)
             self.assertTrue(player.air.on_land)
             await self.move(a, (x + 0.25, y, z), yaw=YAW)
@@ -167,7 +184,9 @@ class JumpPersistence(OfflineTest):
                     try:
                         await a.send(old)
                         await self.server.db.save_positions(self.server.space.updates())
-                        self.assert_saved(player, tuple(player.session.char.position), player.session.char.yaw)
+                        snap = player.air.last_ground_pose
+                        self.assert_saved(player, tuple(snap.position), snap.yaw)
+                        self.assertAlmostEqual(snap.position[1], GROUND[1], places=4)
                         self.assertTrue(player.air.active)
                     finally:
                         resume.set()
@@ -175,7 +194,7 @@ class JumpPersistence(OfflineTest):
             self.assertEqual(await a.correction(), (destination, 0.25))
             await a.time_sync()
             self.assertFalse(player.air.active)
-            self.assertLess(abs(player.actor.body.position[1] - expected_old[1]), 1e-3)
+            self.assertLess(math.dist(tuple(player.actor.body.position), destination), 1e-3)
             self.assertEqual(self.server.counters['rejected_moves'], 0)
             self.assertEqual(self.server.counters['position_corrections'], 0)
             await self.move(a, destination, yaw=0.25)

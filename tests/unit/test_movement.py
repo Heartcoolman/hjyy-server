@@ -1,6 +1,7 @@
 """Movement limits keep finite bounds while travel distance/wall checks and pullbacks are gone."""
 import asyncio
 from collections import Counter
+from dataclasses import replace
 import math
 import time
 from types import SimpleNamespace
@@ -9,8 +10,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from generated import common_pb2 as pb
 from hjyy.entities import player_avatar
-from hjyy.entities.avatar_members import imp_movement
-from hjyy.services import movement
+from hjyy.entities.avatar_members import imp_local_queries, imp_movement, imp_story_navigation
+from hjyy.services import movement, world_traps
+from hjyy.services.tw_contracts import sync_event
 from hjyy.services.airborne import Airborne
 from hjyy.services.movement import Limits, MoveError, Playback, Travel
 from hjyy.storage.models import Character
@@ -181,6 +183,182 @@ class MovementCore(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.player.pending)
         self.assertEqual(self.session.app.counters['position_corrections'], 0)
 
+
+    async def test_same_map_relocation_handoff_drops_stale_packets_without_pullback(self):
+        source = (10.0, 0.0, 0.0)
+        anchor = (60.0, 0.0, 0.0)
+        self.body.position = source
+        self.player.travel.relocate(time.monotonic(), source=source, anchor=anchor)
+        self.body.position = anchor
+
+        # Boundary frame_time == relocation_sent_at must be discarded silently.
+        self.session.frame_received_at = self.player.travel.relocation_sent_at
+        await self.send(source)
+        self.assertEqual(self.body.position, anchor)
+        # Late source echo near source (also read after relocation_sent_at).
+        self.session.frame_received_at = None
+        await self.send((10.05, 0.0, -0.05))
+        self.assertEqual(self.body.position, anchor)
+        self.assertEqual(self.session.app.counters['rejected_moves'], 0)
+        self.assertEqual(self.session.app.counters['position_corrections'], 0)
+        self.session.reply.assert_not_awaited()
+        events = [c.kwargs.get('event') for c in self.session.log.call_args_list]
+        self.assertIn('relocation_discarded', events)
+
+        # Non-source fresh position releases handoff and subsequent moves are free.
+        await self.send((65.0, 0.0, 1.0))
+        self.assertEqual(self.body.position, (65.0, 0.0, 1.0))
+        self.assertIsNone(self.player.travel.relocation_source)
+        await self.send(source)
+        self.assertEqual(self.body.position, source)
+
+        # await_confirmation=False passenger follow keeps original semantics.
+        self.player.travel.relocate(time.monotonic(), source=source, anchor=anchor,
+                                    await_confirmation=False)
+        self.assertEqual(self.player.travel.relocation_sent_at, 0.0)
+        self.body.position = anchor
+        await self.send(source)
+        self.assertEqual(self.body.position, source)
+        self.assertEqual(self.session.app.counters['rejected_moves'], 0)
+
+    async def test_cross_map_transfer_drops_old_frames_and_source_echo_silently(self):
+        now = time.monotonic()
+        anchor = (100.0, 2.0, 100.0)
+        self.body.position = anchor
+        self.player.transfer_started = now
+        self.player.pending = True
+        self.player.retained_transfer = False
+        self.player.travel.transfer_source = (0.0, 0.0, 0.0)
+
+        self.session.frame_received_at = now  # == transfer_started boundary
+        await self.send((2.0, 0.0, 2.0))
+        self.assertEqual(self.body.position, anchor)
+
+        self.session.frame_received_at = now + 1.0  # late old-source echo after send
+        await self.send((0.2, 0.0, 0.3))
+        self.assertEqual(self.body.position, anchor)
+        self.assertEqual(self.session.app.counters['rejected_moves'], 0)
+        self.assertEqual(self.session.app.counters['position_corrections'], 0)
+        self.session.reply.assert_not_awaited()
+        events = [c.kwargs.get('event') for c in self.session.log.call_args_list]
+        self.assertIn('previous_scene_discarded', events)
+
+        # retained_transfer keeps its own arrival flow (not filtered as old source).
+        self.player.retained_transfer = True
+        await self.send((0.2, 0.0, 0.3))
+        for got, want in zip(self.body.position, (0.2, 0.0, 0.3)):
+            self.assertAlmostEqual(got, want, places=5)
+
+        self.player.retained_transfer = False
+        self.player.pending = False
+        await self.send((102.0, 2.0, 101.0))
+        self.assertEqual(self.body.position, (102.0, 2.0, 101.0))
+
+    async def test_wrong_session_body_id_mismatch_and_guest_body_instance(self):
+        # Different actor.body instance is fine for visits only if body.id == char.id.
+        self.player.actor.body = replace(self.body, id=b'other-character')
+        await self.send((5.0, 1.0, 5.0))
+        self.assertEqual(self.body.position, (0.0, 0.0, 0.0))
+        self.assertEqual(self.session.app.counters['rejected_moves'], 1)
+        self.assertEqual(self.session.app.counters['position_corrections'], 0)
+
+        guest_body = replace(self.body, position=(3.0, 0.0, 3.0))
+        self.player.actor.body = guest_body
+        await self.send((8.0, 0.0, 8.0))
+        self.assertEqual(guest_body.position, (8.0, 0.0, 8.0))
+        self.assertEqual(self.session.app.counters['rejected_moves'], 1)
+
+    async def test_jump_des_nav_airborne_lifecycle_traps_and_field_constraints(self):
+        event = sync_event('JumpDes')
+        self.player.combat.dead = False
+        self.player.actor.sync = Mock()
+        self.player.travel.local_move(self.player, True, None, time.monotonic())
+        good = {'graph': b'g', 'flag': 7, 'anim_name': b'anim', 'dest': [999.5, 123.25, -450.75]}
+
+        # Invalid payloads never broadcast and never set nav_airborne.
+        bad_payloads = [
+            dict(good, flag=True),                    # bool must not pass int check
+            dict(good, flag='1'),
+            dict(good, graph=b'x' * 257),             # overlong graph
+            dict(good, anim_name='y' * 257),          # overlong anim_name
+            dict(good, extra=1),                      # extra key
+            {'graph': b'g', 'flag': 1, 'anim_name': b'a'},  # missing dest
+        ]
+        for bad in bad_payloads:
+            await imp_local_queries._publish(self.session, event, bad)
+        self.player.actor.sync.assert_not_called()
+        self.assertFalse(self.player.air.nav_airborne)
+
+        # Valid JumpDes during local_moving marks nav_airborne and skips ground traps.
+        await imp_local_queries._publish(self.session, event, good)
+        self.assertTrue(self.player.air.nav_airborne)
+        self.player.actor.sync.assert_called_once_with(event, good, owner=False)
+        self.assertTrue(world_traps.in_flight(self.player))
+        with patch.object(world_traps, '_ready', return_value=True), \
+             patch.object(world_traps, 'evaluate_traps') as evaluate:
+            self.assertEqual(await world_traps.step_traps_locked(self.world, self.player), ())
+            evaluate.assert_not_called()
+        # Traps evaluate normally once not in flight (and not nav_airborne).
+        self.world.tw = object()
+        self.player.air.nav_airborne = False
+        self.player.travel.local_moving = False
+        with patch.object(world_traps, '_ready', return_value=True), \
+             patch.object(world_traps, '_scope', return_value=(74,)), \
+             patch.object(world_traps, 'memory_for', return_value=SimpleNamespace(
+                 scope=None, reset=lambda s: None, active=set(), prompts={}, cooldowns={})), \
+             patch.object(world_traps, 'evaluate_traps') as evaluate:
+            evaluate.return_value = SimpleNamespace(inside=set(), left=set(), entered=set())
+            await world_traps.step_traps_locked(self.world, self.player)
+            evaluate.assert_called_once()
+        self.player.travel.local_move(self.player, True, None, time.monotonic())
+
+        # Clear on contact(True).
+        await imp_local_queries._publish(self.session, event, good)
+        self.assertTrue(self.player.air.nav_airborne)
+        self.player.air.contact(self.player, True, time.monotonic())
+        self.assertFalse(self.player.air.nav_airborne)
+
+        # Clear on stop_local_move (both Travel.local_move and RPC entry).
+        self.player.travel.local_move(self.player, True, None, time.monotonic())
+        await imp_local_queries._publish(self.session, event, good)
+        self.assertTrue(self.player.air.nav_airborne)
+        await imp_story_navigation.local_move(self.session, imp_story_navigation.STOP,
+                                              ([0.0, 0.0, 0.0], True))
+        self.assertFalse(self.player.air.nav_airborne)
+        self.assertFalse(self.player.travel.local_moving)
+
+        # Clear on teleport/cancel and on airborne timeout.
+        self.player.air.nav_airborne = True
+        self.player.air.cancel(self.player, time.monotonic(), relocating=True)
+        self.assertFalse(self.player.air.nav_airborne)
+        now = time.monotonic()
+        self.player.air.begin(self.player, now)
+        self.player.air.nav_airborne = True
+        self.player.air.deadline = now - 1
+        self.assertTrue(await self.player.air.tick(self.player, now))
+        self.assertFalse(self.player.air.nav_airborne)
+        self.assertEqual(self.session.app.counters['rejected_moves'], 0)
+
+    async def test_tutorial_recovery_dedup_and_clear_on_ground_move_or_teleport(self):
+        ground = (0.0, 0.0, 0.0)
+        self.body.position = ground
+        self.player.travel.tutorial_recovery = (self.player.view.epoch, ground)
+        # Small ground move inside the same recovery spot keeps dedup.
+        await self.send((0.4, 0.0, 0.3))
+        self.assertIsNotNone(self.player.travel.tutorial_recovery)
+        # Real ground movement away from recovery point clears it so drop can re-fire.
+        await self.send((5.0, 0.0, 5.0))
+        self.assertIsNone(self.player.travel.tutorial_recovery)
+
+        self.player.travel.tutorial_recovery = (self.player.view.epoch, ground)
+        self.player.travel.relocate(time.monotonic(), source=(5.0, 0.0, 5.0), anchor=(20.0, 0.0, 20.0))
+        self.assertIsNone(self.player.travel.tutorial_recovery)
+
+        self.player.travel.tutorial_recovery = (self.player.view.epoch, ground)
+        async with self.player.lock:
+            await player_avatar.apply_local_pose_locked(
+                self.world, self.player, (30.0, 0.0, 30.0), 0.0, time.monotonic(), source='tp')
+        self.assertIsNone(self.player.travel.tutorial_recovery)
 
 if __name__ == '__main__':
     unittest.main()

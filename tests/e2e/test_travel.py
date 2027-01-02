@@ -218,11 +218,24 @@ class TravelLab(OfflineTest):
                 return await original_reply(name, *args, **kwargs)
 
             with patch.object(player.session, 'reply', spy):
+                before = tuple(player.actor.body.position)
                 await Console(world).execute('@tp 425 59 324 1.25', guid=a.entity.guid)
                 self.assertEqual(await a.correction(), ((425, 59, 324), 1.25))
                 self.assertEqual(player.actor.pose, (425, 59, 324, 1.25))
                 self.assertEqual(len(transforms), 1)
-                # No second rollback packet: normal movement simply continues from the target.
+                # Inject late same-map echoes from the pre-teleport source plus a queued
+                # old-timestamp frame: neither may revert the destination or push a transform.
+                player.session.frame_received_at = player.travel.relocation_sent_at - 0.05
+                await a.send(a.movement(*before))
+                await a.time_sync()
+                player.session.frame_received_at = None
+                await a.send(a.movement(*before))
+                await a.time_sync()
+                self.assertEqual(player.actor.body.position, (425, 59, 324))
+                self.assertEqual(len(transforms), 1)
+                self.assertEqual(world.app.counters['position_corrections'], 0)
+                self.assertEqual(world.app.counters['rejected_moves'], 0)
+                # Non-source new position releases the handoff and moves normally.
                 await a.send(a.movement(425, 58.875, 324, speed=0))
                 await a.time_sync()
                 self.assertEqual(player.actor.body.position, (425, 58.875, 324))

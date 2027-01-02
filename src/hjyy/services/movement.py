@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum, auto
 import math
+import time
+from time import monotonic as _monotonic
 
 
 ARRIVAL_RADIUS = 0.5
@@ -135,17 +137,69 @@ class Travel:
     tutorial_recovery: object | None = None
     local_moving: bool = False
     _skill: object | None = None
+    _last_pose: tuple | None = None
+    transfer_source: tuple | None = None
+    relocation_source: tuple | None = None
+    relocation_anchor: tuple | None = None
+    relocation_sent_at: float = 0.0
+    relocation_until: float = 0.0
 
     @classmethod
     def start(cls, limits, now, anchor=None):
-        return cls(limits, now, remaining=limits.burst)
+        travel = cls(limits, now, remaining=limits.burst)
+        travel._last_pose = tuple(anchor) if anchor is not None else None
+        return travel
+
+    def _clear_relocation_window(self):
+        self.relocation_source = None
+        self.relocation_anchor = None
+        self.relocation_sent_at = 0.0
+        self.relocation_until = 0.0
 
     def relocate(self, now, *, source=None, anchor=None, settle=False, await_confirmation=True):
+        """Record an active same-map teleport and its short handoff window.
+
+        await_confirmation=False (passenger follow) keeps original move semantics.
+        """
+        self._last_pose = tuple(anchor) if anchor is not None else (
+            tuple(source) if source is not None else self._last_pose)
+        self.interrupt('relocation')
         self.updated = now
         self.remaining = self.limits.burst
-        self.sequence += 1
         self.landing = None
+        self.tutorial_recovery = None
         self._skill = None
+        self._clear_relocation_window()
+        if await_confirmation:
+            self.relocation_sent_at = _monotonic()
+            if source is not None and anchor is not None and math.dist(source, anchor) > 0.05:
+                self.relocation_source = tuple(source)
+                self.relocation_anchor = tuple(anchor)
+                self.relocation_until = self.relocation_sent_at + DELIVERY_TIMEOUT
+
+    def stale_relocation(self, player, xyz, now):
+        """True for a late source-coordinate echo inside the same-map handoff window."""
+        if self.relocation_source is None or self.relocation_anchor is None \
+                or not self.relocation_sent_at:
+            return False
+        if (_monotonic() > self.relocation_until or getattr(player, 'pending', False)
+                or math.dist(player.actor.body.position, self.relocation_anchor) > ARRIVAL_RADIUS):
+            self._clear_relocation_window()
+            return False
+        anchor, source = self.relocation_anchor, self.relocation_source
+        dist_anchor = math.dist(xyz, anchor)
+        dist_source = math.dist(xyz, source)
+        radius = min(2.0, max(ARRIVAL_RADIUS, math.dist(anchor, source) / 4))
+        # Stale echo close to source (and closer to source than to anchor).
+        if dist_source <= radius and dist_source < dist_anchor:
+            return True
+        # Explicit arrival at anchor only when nearer to anchor than to source.
+        if dist_anchor <= ARRIVAL_RADIUS * 2 and dist_anchor < dist_source:
+            self._clear_relocation_window()
+            return False
+        # Any non-source fresh coordinate releases the handoff immediately.
+        self._clear_relocation_window()
+        return False
 
     def interrupt(self, reason):
         self.sequence += 1
@@ -154,6 +208,7 @@ class Travel:
 
     def check(self, old, xyz, yaw, speed=0, now=None, **kwargs):
         self.limits.destination(xyz, yaw)
+        self._last_pose = tuple(xyz)
         if now is not None:
             self.updated = now
             self.remaining = self.limits.burst
@@ -161,6 +216,8 @@ class Travel:
 
     def local_move(self, player, start, args, now):
         self.local_moving = bool(start)
+        if not start and getattr(player, 'air', None) is not None:
+            player.air.nav_airborne = False
         self.updated = now
 
     def reconcile_rate(self, player, now, *, old_rate=None):

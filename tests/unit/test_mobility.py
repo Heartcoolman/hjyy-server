@@ -1,4 +1,5 @@
 """Qinggong keeps JP stamina, water and mount rules while dropping movement rejection."""
+import json
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -67,6 +68,36 @@ class MobilityStamina(unittest.IsolatedAsyncioTestCase):
             await self.jump(code)
         self.p.session.reply.assert_awaited_with('rpc_client_jump_fall')
         self.assertEqual(self.p.air.jump_state, 0)
+
+    async def test_school_jp_rates_offline_no_gain_and_store_persistence(self):
+        rates = set()
+        for school, row in self.tw.rows['jump_resume'].items():
+            with self.subTest(school=school):
+                attrs = {'QINGGONG_VALUE': row['QP_total'], 'QP_RECOVERY_RATE': 0.0}
+                rate = qinggong.resume_speed(self.tw, school, attrs, 0, False)
+                self.assertEqual(rate, row['QP_normal_recovery'])
+                self.assertEqual(qinggong.resume_speed(self.tw, school, attrs, 0, True),
+                                 abs(row['QP_pve_recovery']))
+                self.assertLess(qinggong.resume_speed(self.tw, school, attrs, qinggong.GLIDE, False), 0)
+                rates.add(rate)
+        state = self.p.state
+        qinggong.initialize(state, self.tw, 100.0)
+        jump = state['jump']
+        jump.update(JP=100, JP_resume_speed=2, JP_resume_accelerated_speed=3)
+        self.assertEqual(qinggong.current_jp(jump, 300, 99), 100)  # offline clock never gains JP
+        self.assertEqual(qinggong.current_jp(jump, 300, 103), 124)
+        from copy import deepcopy
+        persisted = deepcopy(state)
+        stored = {k: v for k, v in persisted['jump'].items()
+                  if k not in ('InWater', 'InDeepWater')}
+        stored = json.loads(json.dumps(stored))
+        self.assertTrue(all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                            for k, v in stored.items()
+                            if k in ('JP', 'JP_resume_ts', 'JP_resume_speed', 'JP_resume_accelerated_speed')))
+        self.assertEqual(stored['JP'], 100)
+        qinggong.initialize(persisted, self.tw, 9999.)
+        self.assertEqual(persisted['jump']['JP'], stored['JP'])  # reload resets clock only
+        self.assertEqual(persisted['attr']['QINGGONG_VALUE'], state['attr']['QINGGONG_VALUE'])
 
     async def test_water_state_and_cancel_flight_preserve_jp_state_machine(self):
         await qinggong.handle_locked(self.world, self.p, qinggong.WATER, [0, 7])

@@ -189,6 +189,12 @@ class Session:
                 if self.app.world:
                     self.log('protocol', event='movement_total', accepted=self.move_count,
                              entity=self.entity.guid, simulated=self.is_simulator)
+                save_pose = None
+                if self.app.world:
+                    player = self.app.world.players.get(self.entity.guid)
+                    if player is not None and player.session is self:
+                        from hjyy.services.airborne import save_position
+                        save_pose = save_position(player)
                 try:
                     if self.app.world:
                         await self.app.world.leave(self)
@@ -199,7 +205,8 @@ class Session:
                         # A failed checkpoint leaves the last confirmed login
                         # state authoritative, including its saved position.
                         if not self.checkpoint_invalid:
-                            await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
+                            pos, yaw = save_pose if save_pose is not None else (char.position, char.yaw)
+                            await self.app.db.save_positions([(*pos, yaw, char.id)])
                     finally:
                         self.app.space.occupants.pop(char.id, None)
         finally:

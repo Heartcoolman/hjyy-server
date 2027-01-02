@@ -322,6 +322,8 @@ class World:
     def __init__(self, app):
         self.app = app
         self.players = {}
+        if getattr(app, 'space', None) is not None:
+            app.space.players = self.players
         self.npcs = {}
         self.entrance_npcs = {}
         self.monsters = {}
@@ -753,7 +755,7 @@ class World:
                     trade_props.initialize(data, tw)
                     data.update(stalls)
                     zongmen_draw.initialize(data, tw)
-                    qinggong.initialize(data, tw, now)
+                    qinggong.initialize(data, tw, now, schema=schema)
                     repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
                     repaired |= replace_effects.initialize(data, tw, int(now))
                     repaired |= p8_achieve_book.repair_expired_chat_custom(data, tw, int(now))
@@ -860,7 +862,8 @@ class World:
         if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
             raise MoveError('expired_player')
         now = time.monotonic()
-        player.air.cancel(player, now)
+        before = tuple(actor.body.position)
+        player.air.cancel(player, now, relocating=True)
         if self.app.config.catalog_items:
             await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
             await mounts.check_ground_locked(self, player)
@@ -870,7 +873,7 @@ class World:
             player.view.collection.observe(actor)
         actor.stop_run(now, landing=True)
         if player.travel:
-            player.travel.relocate(now, settle=True)
+            player.travel.relocate(now, source=before, anchor=xyz, settle=True)
         session.log('protocol', event='local_relocation', scene=scene_id,
                     position=xyz, yaw=yaw, source=source)
         return dict(map=scene_id, position=xyz, yaw=yaw)

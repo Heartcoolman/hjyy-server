@@ -57,6 +57,8 @@ async def commit_damage(world, player, now, effects, hurt, *, fatal, pools=None,
         air.cancel(player, stamp)
         if jumping:
             air.jump_state, air.glide_until, air.speed_limit = 0, 0., None
+            if hasattr(air, 'consume_ended_jump'):
+                air.consume_ended_jump()
             event = sync_event('JumpEnd')
             actor.sync(event, {'jump_state': 0}, owner=False)
             if hasattr(world, 'p11_team'):

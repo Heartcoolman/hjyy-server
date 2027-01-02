@@ -94,6 +94,10 @@ class RouteOne(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self.home.position, target)
                     self.assertFalse(p.air.active)
                     self.assertTrue(p.air.on_land)
+                    # Every ordering settles exactly one explicit-height fall receipt.
+                    self.assertIsNotNone(p.travel.landing)
+                    self.assertAlmostEqual(p.travel.landing.height, 2.524 - dy, places=4)
+                    self.assertEqual(p.travel.landing.epoch, p.view.epoch)
 
     async def test_repeat_start_does_not_double_charge_and_land_ends_flight(self):
         p, air = self.p, self.p.air
@@ -116,6 +120,20 @@ class RouteOne(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(air.on_land)
         self.assertEqual(self.home.position, (x, y+2., z))
         self.assertFalse(air.contact(p, True, 2.2))
+
+    async def test_contact_before_final_height_still_records_fall_receipt(self):
+        p, x, y, z = self.p, *self.origin
+        await self.jump(10., 337)
+        # Client contact/land RPC arrives before the final high-to-ground Y frame.
+        self.assertTrue(p.air.contact(p, True, 10.25))
+        self.assertIsNone(p.travel.landing)
+        self.move(10.3, (x, y - 6., z))  # explicit Y frame arrives out of order
+        self.assertIsNotNone(p.travel.landing)
+        self.assertAlmostEqual(p.travel.landing.height, 6., places=4)
+        # A new jump clears the stale receipt immediately.
+        await self.jump(11., 337)
+        self.assertIsNone(p.travel.landing)
+        self.assertEqual(self.world.app.counters.get('rejected_moves', 0), 0)
 
     async def test_movie_owns_no_pose_and_only_matching_callback_can_stop_once(self):
         p, session = self.p, self.p.session

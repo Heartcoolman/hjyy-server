@@ -98,6 +98,9 @@ class Ship(LoopbackWire):
             self.assertLess(math.dist(self.role.actor.body.position, point), .001)
             await self.move_to(self.role, PURE[2160][1])
             await self.peer.drain(0.05)
-        self.peer.transforms.clear()
-        self.assertFalse(self.peer.transforms)
+        # Exactly the two explicit move_to resets may transform; local_move start/stop
+        # and local pose updates must never add server transforms of their own.
+        self.assertEqual(len(self.peer.transforms), 2)
+        for xyz, _ in self.peer.transforms:
+            self.assertLess(math.dist(xyz, PURE[2160][1]), .01)
         self.clean()

@@ -3,7 +3,7 @@ import time
 from time import perf_counter
 from uuid import uuid4
 
-from hjyy.sync.live import FieldError
+from hjyy.sync.live import CATALOG, LIVE, FieldError
 from hjyy.sync.schema import View
 from . import actions, combat, mounts
 from .movement import Motion
@@ -68,7 +68,42 @@ def resume_speed(tw, school, attrs, code, battle):
     return float(speed)
 
 
-def initialize(state, tw, now):
+def _jump_rule(player=None, sample=None, schema=None):
+    if schema is not None:
+        return schema.child('jump')
+    props = getattr(getattr(player, 'actor', None), 'properties', None)
+    psch = getattr(props, 'schema', None)
+    if psch is not None:
+        return psch.child('jump')
+    if player is not None:
+        return CATALOG.child('jump')
+    if isinstance(sample, dict) and type(sample.get('JP')) is float:
+        return CATALOG.child('jump')
+    return LIVE.child('jump')
+
+
+def _jump_fields(jr, *, jp=None, now=None, speed=None):
+    is_int = jr.child('JP').kind is int
+    out = {}
+    if jp is not None:
+        out['JP'] = int(round(jp)) if is_int else float(jp)
+    if now is not None:
+        out['JP_resume_ts'] = int(now) if is_int else float(now)
+    if speed is not None:
+        out['JP_resume_speed'] = int(round(speed)) if is_int else float(speed)
+        out['JP_resume_accelerated_speed'] = 0 if is_int else 0.0
+    return {k: v for k, v in out.items() if k in jr.children}
+
+
+def _water_fields(jr, water=None, deep=None):
+    out = {}
+    if water is not None:
+        out['InWater'] = water
+    if deep is not None:
+        out['InDeepWater'] = deep
+    return {k: v for k, v in out.items() if k in jr.children}
+
+def initialize(state, tw, now, *, schema=None):
     school = state['base']['school']
     attrs = state['attr']
     cap = attrs.setdefault('QINGGONG_VALUE', tw.get('jump_resume', school)['QP_total'])
@@ -76,9 +111,10 @@ def initialize(state, tw, now):
     jump = state.setdefault('jump', dict(JP=-1.0, is_promoter=0, fyzb_cd_data={}))
     if 'JP' not in jump or jump['JP'] < 0 and jump['JP'] != -1:
         raise FieldError(('jump', 'JP'), 'invalid_stamina')
-    jump.update(JP=float(cap if jump['JP'] == -1 else min(cap, jump['JP'])),
-                JP_resume_ts=float(now), JP_resume_speed=resume_speed(tw, school, attrs, 0, False),
-                JP_resume_accelerated_speed=0.0, InWater=0, InDeepWater=0)
+    jr = _jump_rule(sample=jump, schema=schema)
+    jump.update(_jump_fields(jr, jp=(cap if jump['JP'] == -1 else min(cap, jump['JP'])),
+                             now=now, speed=resume_speed(tw, school, attrs, 0, False)))
+    jump.update(_water_fields(jr, 0, 0))
 
 
 def _context(player):
@@ -166,6 +202,8 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
             mounts.apply_speed(state, speed)
         return b'jump'
 
+    jr = _jump_rule(player)
+    jump = {k: v for k, v in jump.items() if k in jr.children}
     receipt = None
     if not (realtime and combat.live_edit(world, player, roots, save)):
         with combat.measure_phase('commit_ms'):
@@ -194,9 +232,8 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
             await world.app.db.delivered(receipt)
 
 
-def _set_speed(tw, school, attrs, jump, code, battle, now):
-    jump.update(JP_resume_ts=float(now), JP_resume_accelerated_speed=0.0,
-                JP_resume_speed=resume_speed(tw, school, attrs, code, battle))
+def _set_speed(jr, tw, school, attrs, jump, code, battle, now):
+    jump.update(_jump_fields(jr, now=now, speed=resume_speed(tw, school, attrs, code, battle)))
 
 
 async def _change(world, player, code, *, force_fall=False, realtime=False, received_at=None):
@@ -216,16 +253,17 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
         dismount = bool(code & START and mounts.solo_rider(mount))
         if mounts.blocked(player) or (mount['is_riding'] and not dismount):
             return _reject(player, actions.JUMP, 'state_forbidden')
+    jr = _jump_rule(player)
     school, attrs, jump, battle = _context(player)
     now = time.time()
-    jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+    jump.update(_jump_fields(jr, jp=current_jp(jump, attrs['QINGGONG_VALUE'], now)))
     required = cost(tw, school, attrs, code)
     if jump['JP'] < required:
         _reject(player, actions.JUMP, 'not_enough_jp')
         await player.session.reply('rpc_client_jump_fall')
         return
-    jump['JP'] -= required
-    _set_speed(tw, school, attrs, jump, 0 if end else code, battle, now)
+    jump['JP'] = jr.child('JP').kind(jump['JP'] - required)
+    _set_speed(jr, tw, school, attrs, jump, 0 if end else code, battle, now)
     action = 'JumpEnd' if end else 'JumpContinue' if old else 'Jump'
 
     def advance():
@@ -258,6 +296,9 @@ def _movement_rate(tw, player, school, attrs, battle, jump, *, reset_water=False
 async def _water(world, player, code, scene, *, received_at=None):
     if type(scene) is not int or scene != player.actor.body.spaceno or code not in range(4):
         return _reject(player, WATER, 'invalid_water_state')
+    jr = _jump_rule(player)
+    if 'InDeepWater' not in jr.children:
+        return _reject(player, WATER, 'invalid_water_state')
     jump = player.actor.properties.snapshot_root('jump', View.OWNER)
     states = ((1, jump['InDeepWater']), (0, 0), (1, 1), (jump['InWater'], 0))
     water, deep = states[code]
@@ -272,9 +313,9 @@ async def _water(world, player, code, scene, *, received_at=None):
             speed = _movement_rate(world.tw, player, school, attrs, battle, jump)
             if speed != jump['JP_resume_speed']:
                 now = time.time()
-                jump.update(JP=current_jp(jump, attrs['QINGGONG_VALUE'], now),
-                            JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
-        jump['InWater'] = water
+                jump.update(_jump_fields(jr, jp=current_jp(jump, attrs['QINGGONG_VALUE'], now),
+                                         now=now, speed=speed))
+        jump.update(_water_fields(jr, water))
         await _publish(world, player, jump, refresh=False, water_change=changed)
 
 
@@ -302,14 +343,15 @@ async def handle_locked(world, player, name, args, *, received_at=None):
         roll = player.travel.unpaid_roll(player, tick) if player.travel else None
         if roll is None:
             return _reject(player, name, 'unmatched_roll')
+        jr = _jump_rule(player)
         school, attrs, jump, battle = _context(player)
         now = time.time()
         required = cost(world.tw, school, attrs, 0, roll=True, battle=battle)
-        jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+        jump.update(_jump_fields(jr, jp=current_jp(jump, attrs['QINGGONG_VALUE'], now)))
         if jump['JP'] < required:
             return _reject(player, name, 'not_enough_jp')
-        jump['JP'] -= required
-        _set_speed(world.tw, school, attrs, jump, 0, battle, now)
+        jump['JP'] = jr.child('JP').kind(jump['JP'] - required)
+        _set_speed(jr, world.tw, school, attrs, jump, 0, battle, now)
 
         def confirm_roll():
             roll.paid = True
@@ -329,24 +371,26 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
         await _change(world, player, LAST_FALL, force_fall=True, realtime=realtime)
         return
     event = None
-    if interrupted and air.jump_state:
+    ended_jump = air.consume_ended_jump() if hasattr(air, 'consume_ended_jump') else 0
+    if (interrupted or ended_jump) and (air.jump_state or ended_jump):
         event = ('JumpEnd', 0)
         air.jump_state, air.glide_until, air.speed_limit = 0, 0.0, None
     now, cap = time.time(), attrs['QINGGONG_VALUE']
     speed = _movement_rate(world.tw, player, school, attrs, battle, jump, reset_water=reset_water)
     jp = current_jp(jump, cap, now)
-    wet = reset_water and (jump['InWater'] or jump['InDeepWater'])
+    wet = reset_water and (jump.get('InWater') or jump.get('InDeepWater'))
     previous = jump['JP_resume_speed']
-    exhausted = jump['InDeepWater'] and jump['JP'] > 0 and jp == 0
+    exhausted = jump.get('InDeepWater') and jump['JP'] > 0 and jp == 0
     if event or wet or exhausted or previous != speed or jump['JP'] < cap == jp:
         # Only a switch between jump_resume's normal and combat rates can
         # share the combat checkpoint. Water, action and cap-only edits cannot.
         combat_rate = (previous != speed and not event and not reset_water and not air.jump_state
-                       and not jump['InDeepWater']
+                       and not jump.get('InDeepWater')
                        and previous == resume_speed(world.tw, school, attrs, 0, not battle))
+        jr = _jump_rule(player)
         if wet:
-            jump.update(InWater=0, InDeepWater=0)
-        jump.update(JP=jp, JP_resume_ts=now, JP_resume_accelerated_speed=0., JP_resume_speed=speed)
+            jump.update(_water_fields(jr, 0, 0))
+        jump.update(_jump_fields(jr, jp=jp, now=now, speed=speed))
         await _publish(world, player, jump, event=event, realtime=realtime or combat_rate,
                        water_change=wet)
 
@@ -355,9 +399,10 @@ async def cancel_flight_locked(world, player, *, realtime=False, relocating=Fals
     """End a flight before death or another server-side interruption."""
     tick = time.monotonic() if now is None else now
     interrupted = player.air.cancel(player, tick, relocating=relocating)
-    if not interrupted and not player.air.jump_state:
+    if not interrupted and not player.air._ended_jump:
         return False
-    if player.actor.properties.has_root('mount'):
+    props = player.actor.properties
+    if props.has_root('jump') and props.has_root('attr'):
         await tick_locked(world, player, tick, interrupted=True, realtime=realtime)
     return True
 
@@ -371,8 +416,9 @@ def logout_change(player, now):
     if current == jump['JP']:
         return None
 
+    jr = _jump_rule(player)
     def save(state):
-        state['jump'].update(JP=current, JP_resume_ts=now)
+        state['jump'].update(_jump_fields(jr, jp=current, now=now))
         return b'jump_logout'
 
     return save

@@ -146,7 +146,7 @@ def _ready(player):
 
 def in_flight(player):
     """Airborne state check for interactive traps, independent of route validation."""
-    return bool(player.air.active or player.air.jump_state)
+    return bool(player.air.active or player.air.jump_state or getattr(player.air, 'nav_airborne', False))
 
 
 async def enter_interactive(world, player, serial, *, now=None):
@@ -240,7 +240,7 @@ async def step_traps_locked(world, player, *, armed=()):
     applied here: their (scene, xyz) targets are returned, once per entry, for
     the movement owner. A new scene, dungeon or view starts with nothing active.
     """
-    if not _ready(player):
+    if not _ready(player) or in_flight(player):
         return ()
     scope = _scope(world, player)
     memory = memory_for(player.session)

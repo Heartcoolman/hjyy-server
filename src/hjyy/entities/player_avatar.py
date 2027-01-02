@@ -105,6 +105,7 @@ async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
                             await_confirmation=notify_self or await_confirmation)
         else:
             travel.interrupt('cancelled')
+        travel.tutorial_recovery = None
     if collection := getattr(player.view, 'collection', None):
         collection.observe(actor)
     if notify_self:
@@ -128,11 +129,13 @@ async def move(session, msg):
             if (session.state != 'IN_GAME' or char is None
                     or session.app.space.occupants.get(char.id) is not char
                     or world and (not player or player.session is not session
-                                  or world.players.get(session.entity.guid) is not player)):
+                                  or world.players.get(session.entity.guid) is not player
+                                  or player.actor.body.id != char.id)):
                 raise MoveError('wrong_session')
             if player:
                 char = player.actor.body
-                if frame_time is not None and frame_time < getattr(player, 'transfer_started', 0.0):
+                if (frame_time is not None and getattr(player, 'transfer_started', 0.0)
+                        and frame_time <= player.transfer_started):
                     _log_late_packet(player, 'previous_scene')
                     return
                 if player.pending and await world.visits.expire_locked(player):
@@ -141,14 +144,33 @@ async def move(session, msg):
                     player.travel.received_at = received_at
             xyz, yaw = read_move(session.entity, char, msg)
             if player and player.travel:
+                travel = player.travel
                 if player.air.mode(player, received_at) is Motion.CUTSCENE:
                     # Cutscene poses are local animation samples: keep them finite,
                     # never move the actor or trigger scene traps with them.
-                    player.travel.limits.destination(xyz, yaw)
+                    travel.limits.destination(xyz, yaw)
                     return
+                if (player.pending and not player.retained_transfer and info.HasField('pos')
+                        and travel.transfer_source is not None):
+                    source_xyz = travel.transfer_source
+                    dist_source = math.dist(xyz, source_xyz)
+                    dist_anchor = math.dist(xyz, char.position)
+                    burst = getattr(travel.limits, 'burst', 10.) or 10.
+                    radius = max(2.0, min(burst, math.dist(source_xyz, char.position) / 4))
+                    if dist_source <= radius and dist_source < dist_anchor and dist_anchor > 1.0:
+                        _log_late_packet(player, 'previous_scene')
+                        return
+                if not player.pending:
+                    if (travel.relocation_sent_at and frame_time is not None
+                            and frame_time <= travel.relocation_sent_at):
+                        _log_late_packet(player, 'relocation')
+                        return
+                    if info.HasField('pos') and travel.stale_relocation(player, xyz, now):
+                        _log_late_packet(player, 'relocation')
+                        return
                 if player.pending and not info.HasField('pos'):
                     return
-                xyz = player.travel.check(char.position, xyz, yaw, info.speed, now, player=player)
+                xyz = travel.check(char.position, xyz, yaw, info.speed, now, player=player)
             else:
                 # Non-world sessions still enforce finite world bounds below via read_move.
                 if any(not math.isfinite(n) for n in (*xyz, yaw)) or abs(yaw) > math.tau:
@@ -161,6 +183,13 @@ async def move(session, msg):
         previous = char.position
         char.position, char.yaw = xyz, yaw
         if player:
+            if (player.travel is not None and player.travel.tutorial_recovery is not None
+                    and player.air.on_land and not player.air.active and not player.air.nav_airborne):
+                rec = player.travel.tutorial_recovery
+                target = rec[1] if isinstance(rec, tuple) and len(rec) >= 2 else None
+                if isinstance(target, (tuple, list)) and len(target) == 3 \
+                        and math.dist(xyz, target) > 1.0:
+                    player.travel.tutorial_recovery = None
             if session.app.config.catalog_items:
                 p10_scene.observe(world, player, now)
             arriving = player.pending

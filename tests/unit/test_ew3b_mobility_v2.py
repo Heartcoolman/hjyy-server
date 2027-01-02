@@ -11,6 +11,7 @@ from hjyy.services.movement import MoveError
 from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
 from hjyy.services.world import Space
+from hjyy.sync.schema import View
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION
 from tests.unit import requires_archive, test_jinling_air as jinling
@@ -129,6 +130,12 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await qinggong.cancel_flight_locked(self.world, p, realtime=True))
         self.assertEqual((props.revision, props.delivery_revision), (0, 1))
         self.assertIsNotNone(props.dirty_since)
+        self.assertIn((sync_event('JumpEnd'), {'jump_state': 0}), p.synced)
+        live_jump = props.snapshot_root('jump', View.OWNER)
+        live_attrs = props.snapshot_root('attr', View.OWNER)
+        normal_rate = qinggong.resume_speed(self.tw, self.home.school, live_attrs,
+                                           0, p.combat.in_battle)
+        self.assertEqual(live_jump['JP_resume_speed'], normal_rate)
         self.assertFalse(p.air.active)
         self.assertEqual(p.air.jump_state, 0)
         self.assertIs(p.actor.body, self.home)

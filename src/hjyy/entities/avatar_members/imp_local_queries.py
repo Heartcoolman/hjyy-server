@@ -299,13 +299,17 @@ async def _publish(session, event, payload):
             from hjyy.services.tables import position
             if (type(payload) is not dict
                     or set(payload) != {'graph', 'flag', 'anim_name', 'dest'}
-                    or not isinstance(payload.get('graph'), (bytes, str))
-                    or not isinstance(payload.get('anim_name'), (bytes, str))
+                    or not _bounded_text(payload.get('graph'), 256)
+                    or type(payload.get('flag')) is not int
+                    or not _bounded_text(payload.get('anim_name'), 256)
                     or type(payload.get('dest')) is not list
                     or not position(tuple(payload['dest']))):
                 session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
                             sync=event, scene=actor.body.spaceno)
                 return
+            payload = {key: payload[key] for key in ('graph', 'flag', 'anim_name', 'dest')}
+            if player.travel is not None and player.travel.local_moving and player.air is not None:
+                player.air.nav_airborne = True
         actor.sync(event, payload, owner=False)
 
 
