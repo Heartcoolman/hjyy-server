@@ -257,7 +257,8 @@ class Airborne:
                 self._peak = y
             return False
         if self._drop_deadline:
-            if now > self._drop_deadline:
+            if now > self._drop_deadline or (getattr(player, 'combat', None)
+                                             and getattr(player.combat, 'cast', None) is not None):
                 self._clear_drop_window()
             else:
                 y = float(player.actor.body.position[1])

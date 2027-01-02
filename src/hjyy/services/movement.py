@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from enum import Enum, auto
 import math
 import time
-from time import monotonic as _monotonic
 
 
 ARRIVAL_RADIUS = 0.5
@@ -156,7 +155,8 @@ class Travel:
         self.relocation_sent_at = 0.0
         self.relocation_until = 0.0
 
-    def relocate(self, now, *, source=None, anchor=None, settle=False, await_confirmation=True):
+    def relocate(self, now, *, source=None, anchor=None, settle=False,
+                 await_confirmation=True, sent_at=None):
         """Record an active same-map teleport and its short handoff window.
 
         await_confirmation=False (passenger follow) keeps original move semantics.
@@ -171,7 +171,7 @@ class Travel:
         self._skill = None
         self._clear_relocation_window()
         if await_confirmation:
-            self.relocation_sent_at = _monotonic()
+            self.relocation_sent_at = now if sent_at is None else sent_at
             if source is not None and anchor is not None and math.dist(source, anchor) > 0.05:
                 self.relocation_source = tuple(source)
                 self.relocation_anchor = tuple(anchor)
@@ -182,7 +182,7 @@ class Travel:
         if self.relocation_source is None or self.relocation_anchor is None \
                 or not self.relocation_sent_at:
             return False
-        if (_monotonic() > self.relocation_until or getattr(player, 'pending', False)
+        if (now > self.relocation_until or getattr(player, 'pending', False)
                 or math.dist(player.actor.body.position, self.relocation_anchor) > ARRIVAL_RADIUS):
             self._clear_relocation_window()
             return False

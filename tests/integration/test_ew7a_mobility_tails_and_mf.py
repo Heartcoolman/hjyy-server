@@ -34,9 +34,13 @@ class Wire(LoopbackWire):
         after_trap = self.role.actor.body.position
         transfers = list(self.peer.transforms)
         self.assertTrue(transfers or after_trap != source)
-        for point in (source, (source[0]+2., source[1], source[2]+2.)):
-            await self.pose(point, YAW)
-            self.assertLess(math.dist(self.role.actor.body.position, point), .001)
+        # Late echo of pre-trap `source` is silently discarded without pullback;
+        # the next non-source pose commits directly.
+        await self.pose(source, YAW)
+        self.assertLess(math.dist(self.role.actor.body.position, after_trap), .001)
+        fresh = (source[0]+2., source[1], source[2]+2.)
+        await self.pose(fresh, YAW)
+        self.assertLess(math.dist(self.role.actor.body.position, fresh), .001)
         self.assertEqual(self.peer.transforms, transfers)
         self.clean()
 

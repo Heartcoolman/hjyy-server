@@ -857,6 +857,7 @@ class World:
         scene_id = actor.body.spaceno
         if player.travel:
             player.travel.limits.destination(xyz, yaw)
+        sent_at = time.monotonic()
         async with movement_delivery(session, reversible=True):
             await session.reply('on_transform_updated', list(map(float, xyz)), float(yaw))
         if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
@@ -873,7 +874,7 @@ class World:
             player.view.collection.observe(actor)
         actor.stop_run(now, landing=True)
         if player.travel:
-            player.travel.relocate(now, source=before, anchor=xyz, settle=True)
+            player.travel.relocate(now, source=before, anchor=xyz, settle=True, sent_at=sent_at)
         session.log('protocol', event='local_relocation', scene=scene_id,
                     position=xyz, yaw=yaw, source=source)
         return dict(map=scene_id, position=xyz, yaw=yaw)

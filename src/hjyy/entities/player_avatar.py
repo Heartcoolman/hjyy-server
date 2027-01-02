@@ -88,6 +88,7 @@ async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
     if travel:
         travel.limits.destination(xyz, yaw)
     before = actor.body.position
+    sent_at = time.monotonic()
     if notify_self:
         async with movement_delivery(session, reversible=True):
             await session.reply('on_transform_updated', list(xyz), float(yaw))
@@ -102,7 +103,8 @@ async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
     if travel:
         if reset_travel:
             travel.relocate(now, source=before, anchor=xyz,
-                            await_confirmation=notify_self or await_confirmation)
+                            await_confirmation=notify_self or await_confirmation,
+                            sent_at=sent_at)
         else:
             travel.interrupt('cancelled')
         travel.tutorial_recovery = None
@@ -135,7 +137,7 @@ async def move(session, msg):
             if player:
                 char = player.actor.body
                 if (frame_time is not None and getattr(player, 'transfer_started', 0.0)
-                        and frame_time <= player.transfer_started):
+                        and frame_time < player.transfer_started):
                     _log_late_packet(player, 'previous_scene')
                     return
                 if player.pending and await world.visits.expire_locked(player):
@@ -162,7 +164,7 @@ async def move(session, msg):
                         return
                 if not player.pending:
                     if (travel.relocation_sent_at and frame_time is not None
-                            and frame_time <= travel.relocation_sent_at):
+                            and frame_time < travel.relocation_sent_at):
                         _log_late_packet(player, 'relocation')
                         return
                     if info.HasField('pos') and travel.stale_relocation(player, xyz, now):

@@ -195,6 +195,8 @@ class Wire(LoopbackWire):
         self.assertLess(math.dist(self.role.actor.body.position, new), .001)
         await self.move_to(self.role, old)
         self.ms += 500
+        # First echo of pre-relocation `new` is discarded; confirming `old` then crossing commits.
+        await self.pose(old)
         await self.pose(new)
         self.assertLess(math.dist(self.role.actor.body.position, new), .001)
         self.clean()

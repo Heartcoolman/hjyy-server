@@ -341,7 +341,7 @@ class Visits:
         player.travel = Travel.start(limits, now, anchor=tuple(body.position))
         player.travel.transfer_source = tuple(actor.body.position)
         self.cancel_arrival(player)
-        player.transfer_started = now
+        player.transfer_started = started
         player.arrival_deadline = now + ARRIVAL_TIMEOUT
         if retained:
             player.arrival_scope = self._arrival_scope(player)

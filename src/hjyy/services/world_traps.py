@@ -146,7 +146,10 @@ def _ready(player):
 
 def in_flight(player):
     """Airborne state check for interactive traps, independent of route validation."""
-    return bool(player.air.active or player.air.jump_state or getattr(player.air, 'nav_airborne', False))
+    air = getattr(player, 'air', None)
+    return bool(air and (getattr(air, 'active', False)
+                         or getattr(air, 'jump_state', 0)
+                         or getattr(air, 'nav_airborne', False)))
 
 
 async def enter_interactive(world, player, serial, *, now=None):
