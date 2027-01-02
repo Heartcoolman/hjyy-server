@@ -247,17 +247,17 @@ class Walls(Loopback):
             player = self.players[0]
             self.assertEqual(player.space_id, room.raw)
             self.assertFalse(ledger.is_default(scene, (scene, room.raw)))
-            self.assertTrue(all(movement.blocked_segment(player, *pair) for pair in segments))
+            self.assertTrue(all(airwalls.blocked_segment(self.world, scene, player.space_id, *pair) for pair in segments))
             rooms.append((room, player))
         (first, a), (second, b) = rooms
         self.assertNotEqual(first.raw, second.raw)
         await self.pvp_tick(first.starts - self.now)
         self.assertEqual((first.phase, second.phase), (pvp.FIGHT, pvp.PREPARE))
         for pair in segments:
-            self.assertFalse(movement.blocked_segment(a, *pair))
-            self.assertTrue(movement.blocked_segment(b, *pair))
+            self.assertFalse(airwalls.blocked_segment(self.world, scene, a.space_id, *pair))
+            self.assertTrue(airwalls.blocked_segment(self.world, scene, b.space_id, *pair))
         await self.pvp_tick(second.starts - self.now)
-        self.assertFalse(any(movement.blocked_segment(b, *pair) for pair in segments))
+        self.assertFalse(any(airwalls.blocked_segment(self.world, scene, b.space_id, *pair) for pair in segments))
         await self.pvp_tick(second.deadline - self.now)
         await self.pvp_tick(self.tw.get('lunjian', 1)['back_time'])
         for room, _ in rooms:

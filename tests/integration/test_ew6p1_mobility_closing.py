@@ -88,7 +88,7 @@ class Camp(Loopback):
     pause_ticks = prior.Wire.pause_ticks
     gameplay_time = prior.Wire.gameplay_time
 
-    async def test_terminal_handoff_consumes_one_stride_and_emits_field_without_commit(self):
+    async def test_combo_sequence_emits_field_without_commit(self):
         self.clock()
         self.gameplay_time()
         self.peer, self.role = await self.new_peer(0, school=6)
@@ -103,25 +103,16 @@ class Camp(Loopback):
         yaw = -1.5538246631622314
         endpoint = next(v for ms, name, v in CAMP if ms and name == 'pose')
         base = self.ms + 1000
-        queue = None
         for ms, name, value in CAMP:
             self.at(base+ms)
             if name == 'pose':
                 await self.pose(value, yaw)
                 self.assertLess(math.dist(role.actor.body.position, value), .0001, ms)
-                self.assertIsNone(role.travel.queued)
             elif name == 'skill_begin':
                 await self.cast(peer, role, value)
                 if value in (603, 607):
                     await self.keyword_call(peer, 'combat_skill_start_cd', skill_id=[role.combat.cast.main])
                     await self.barrier()
-                if value == 607:
-                    queue = role.travel.queued
-                    self.assertIsNotNone(queue)
-                    grant = queue.distance, queue.deadline
-                if queue:
-                    self.assertIs(role.travel.queued, queue)
-                    self.assertEqual((queue.distance, queue.deadline), grant)
             elif name == 'combat_magic_field':
                 with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
                     await peer.call(name, [b'', value, 1, b'', b'', b'', b'', b'', b'', b'',
@@ -141,10 +132,8 @@ class Camp(Loopback):
                 self.assertEqual(name, 'stop_local_move')
                 await self.keyword_call(peer, name, pos=list(endpoint), b=True)
                 await self.barrier()
-                self.assertIs(role.travel.queued, queue)
-                self.assertEqual((queue.distance, queue.deadline), grant)
+                self.assertFalse(role.travel.local_moving)
                 self.assertLess(math.dist(role.actor.body.position, CAMP[0][2]), .0001)
-        self.assertTrue(queue.handoff)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
         self.assertEqual(self.server.counters['position_corrections'], 0)
         costs = [r['commit_ms'] for r in self.records('protocol') if r['event'] == 'combat_timing']

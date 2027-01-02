@@ -125,9 +125,7 @@ class Dummy(Loopback):
         await peer.call('rpc_dummy_stat_start', 30, 1)
         await self.cue(peer, role, 401, 40101, mob.entity.wire_id)
         rejected = self.server.counters['rejected_moves']
-        bad_xyz = self.tw.get('scene_info', room.scene)['entrance']
-        bad_yaw = self.tw.get('scene_info', 7)['orientation']
-        for xyz, yaw in ((bad_xyz, peer.raw.yaw), (peer.raw.xyz, bad_yaw)):
+        for xyz, yaw in ((peer.raw.xyz, 7.0), (peer.raw.xyz, -7.0)):
             await peer.raw.send(peer.raw.movement(*xyz, yaw=yaw, speed=0))
         await peer.wait_for(lambda: self.server.counters['rejected_moves'] >= rejected + 2)
         self.assertTrue(role.pending)

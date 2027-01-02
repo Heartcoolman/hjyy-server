@@ -171,8 +171,8 @@ class Airborne:
         peak = self._peak if self._peak is not None else y
         base = min(peak, y)
         drop = max(0.0, peak - base)
-        self._remember_end()
         self._reset_air()
+        self._ended_jump = 0
         # Keep a short window so an explicit Y sample after contact still settles.
         self._pending_drop_peak = peak
         self._pending_drop_base = base
@@ -197,6 +197,7 @@ class Airborne:
             if player.travel is not None:
                 player.travel.landing = None
         self._clear_drop_window()
+        self._ended_jump = 0
         self.active = True
         self.on_land = False
         self.deadline = now + FLIGHT_TIMEOUT

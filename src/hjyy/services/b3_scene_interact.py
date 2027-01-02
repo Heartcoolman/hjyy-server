@@ -15,7 +15,7 @@ from uuid import uuid4
 from hjyy.sync.live import FieldError, NPC
 from hjyy.sync.p10_scene import INTERACT_ENTITY
 from hjyy.sync.schema import View
-from . import item_routing, mounts, p10_scene as scene, p10_scene_actions, p10_scene_seats as seats
+from . import airborne, item_routing, mounts, p10_scene as scene, p10_scene_actions, p10_scene_seats as seats
 from . import asset_safety, dungeon_interactions, p11_spar, qinggong, toy_collect, visits
 from .movement import MoveError
 from .p10_scene import Refused, close_to, deliver, eid, root
@@ -751,7 +751,7 @@ async def _air(world, player, name, args):
     jump.update(JP=float(remain), JP_resume_ts=stamp)
     await _patch(world, player, jump=jump, hook=hook)
     if name == 'rpc_hook_begin_throw':
-        local['throw_until'] = time.monotonic() + cfg['show_tick'] + qinggong.FLIGHT_TIMEOUT
+        local['throw_until'] = time.monotonic() + cfg['show_tick'] + airborne.FLIGHT_TIMEOUT
         await deliver(player, 'hook_do_event', 1, 0, {})
 
 

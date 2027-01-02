@@ -58,9 +58,11 @@ class StoryArrival(GenericStoryLive):
         receipt = player.pending_finish[0]
         self.assertIn(receipt, await self.server.db.pending(receipt.entity))
         await client.call('loading_completed', {})
-        stale = self.world.tw.get('tasks', 15417)['target_position']
-        await client.send(client.movement(*stale, yaw=player.actor.body.yaw, speed=0))
+        pos = player.actor.body.position
+        for bad_yaw in (7.0, -7.0):
+            await client.send(client.movement(*pos, yaw=bad_yaw, speed=0))
         await self.barrier(client)
+        self.assertEqual(player.actor.body.position, pos)
         self.assertEqual(player.arrival_deadline, deadline)
         self.assertNotIn(15417, client.properties[chapter.FINISHED])
         self.assertNotIn('finish_task_back', self._inboxes[player.actor.guid][1])

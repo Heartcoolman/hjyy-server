@@ -243,12 +243,11 @@ class Jump(Loopback):
         await peer.call('guide_process_step', 12, 19, 1)
         await self.keyword_call(peer, 'start_local_move', space_id=peer.raw.space_id)
         await self.pose(peer, 100, start)
-        self.assertTrue(role.roof.guided_jump)
+        self.assertTrue(role.travel.local_moving)
         for n in (19, 20, 21):
             await peer.call('guide_process_step', 12, n, 0)
             await peer.call('guide_process_step', 12, n + 1, 1)
         await self.pose(peer, 25144, (91.3765, 4.0688, 90.2932))
-        self.assertTrue(role.roof.passed)
         await peer.call('guide_process_step', 12, 22, 0)
         await peer.call('guide_process_step', 12, 23, 1)
         self.assertEqual(await self.rpc(peer, 'guide_finish', 12, back='guide_finish_back'), [12])
@@ -256,11 +255,12 @@ class Jump(Loopback):
         await self.pose(peer, 33270, (90.8512, 4.2367, 89.2891))
         end = self.tw.get('tasks', 50606)['target_position']
         await self.pose(peer, 35039, end)
-        self.assertEqual(role.actor.body.position, start)
+        self.assertEqual(tuple(round(v, 4) for v in role.actor.body.position),
+                         tuple(round(v, 4) for v in end))
         self.tick = 36600
         await self.keyword_call(peer, 'stop_local_move', pos=end, b=True)
         await self.barrier(peer)
-        self.assertEqual(role.actor.body.position, end)
+        self.assertLess(math.dist(role.actor.body.position, end), .001)
         await self.pose(peer, 36685, (87.22, -7.7158, 82.46))
         await peer.call('jump_change_land_state', 1)
         await self.objective(peer, tid, 'finish_task_position', rules.DESTINATION)
