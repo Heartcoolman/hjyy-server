@@ -152,8 +152,9 @@ class Airborne:
         session = getattr(player, 'session', None)
         app = getattr(session, 'app', None)
         world = getattr(app, 'world', None)
-        if world is not None and props is not None and hasattr(props, 'snapshot_root') \
-                and getattr(player, 'combat', None) is not None:
+        if (world is not None and props is not None and hasattr(props, 'snapshot_root')
+                and (not hasattr(props, 'has_root') or props.has_root('jump') and props.has_root('attr'))
+                and getattr(player, 'combat', None) is not None):
             from . import qinggong
             lock = getattr(player, 'lock', None)
             guid = getattr(getattr(player, 'actor', None), 'guid', None)
@@ -244,7 +245,8 @@ class Airborne:
         activity = getattr(getattr(player, 'actor', None), 'activity', None)
         if activity is not None:
             activity.finish(cancelled=True)
-        await self._settle_qinggong(player, now)
+        if was_active:
+            await self._settle_qinggong(player, now)
         return was_active
 
     def confirm_drop(self):
