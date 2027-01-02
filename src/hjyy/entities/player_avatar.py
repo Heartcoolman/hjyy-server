@@ -154,9 +154,9 @@ async def move(session, msg):
                 if any(not math.isfinite(n) for n in (*xyz, yaw)) or abs(yaw) > math.tau:
                     raise MoveError('invalid_destination')
         except MoveError as exc:
-            session.log('protocol', event='move_safety_rejected', reason=str(exc),
+            session.app.counters['rejected_moves'] += 1
+            session.log('protocol', event='rejected_move', reason=str(exc),
                         entity_match=msg.entityid == session.entity.wire_id)
-            session.app.gaps.record('movement', 'move', str(exc), session=session)
             return
         previous = char.position
         char.position, char.yaw = xyz, yaw
