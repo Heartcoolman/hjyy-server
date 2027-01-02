@@ -25,8 +25,7 @@ from hjyy.protocol.entity_id import IdCodec
 from hjyy.services import (actions, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
                            dungeon_mechanics, equip_repair, equipment,
                            level_cap, mail, p10_scene_actions, qinggong, recovery,
-                           runtime, story_navigation, visibility, visits, world_traps,
-                           xianyu_roof)
+                           runtime, visibility, visits, world_traps)
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.services.item_routing import destination
 from hjyy.services.tw_contracts import sync_event
@@ -105,7 +104,7 @@ class DungeonPlayer(OfflineTest):
         self.enterContext(patch.object(self.world.dungeons, 'monotonic', self.clock.monotonic))
         for module in (gateway_session, actions, player_avatar, imp_bot_leader, imp_combat, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow,
                        dungeon_interactions, dungeon_mechanics, p10_scene_actions, qinggong, recovery, runtime,
-                       story_navigation, visibility, visits, world_traps, xianyu_roof):
+                       visibility, visits, world_traps):
             if getattr(module, 'time', None) is time:
                 self.enterContext(patch.object(module, 'time', self.clock))
         # Registry._read loads a private copy for hot reload. Its clock must
@@ -376,8 +375,7 @@ class DungeonPlayer(OfflineTest):
             await role.peer.barrier()
         await self.step(.1)
         for role in group:
-            self.assertTrue(role.peer.transforms)
-            self.assertLess(math.dist(role.peer.transforms[-1][0], dest), .01)
+            self.assertLess(math.dist(role.peer.raw.xyz, dest), .01)
             role.flights.append(number)
         self.note('qfly', number)
 

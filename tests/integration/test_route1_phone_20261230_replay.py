@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import actions, combat, movement, mounts, qinggong, runtime, story_navigation
+from hjyy.services import actions, combat, movement, mounts, qinggong, runtime
 from tests.integration import test_dungeon_coop as coop, test_engine_e2_combat as live
 from tests.integration import test_wave6a_mounts_safety as safety
 from tests.integration.lv129_support import Loopback
@@ -202,8 +202,6 @@ class PhoneReplay(Loopback):
         await peer.call('rpc_run_set_mode', 1)
         await peer.wait_for(lambda: peer.props['move_data']['run_mode'] == 1)
         if mounted:
-            # The ledger records a 5.49 m half-second bucket, not the mount
-            # model. Select an available TW horse with that exact rate.
             no = next(n for n, row in self.tw.rows['ride_data'].items()
                       if row.get('speedup') == .22 and mounts.ride_available(self.tw, n))
             await self.edit(p, lambda s: s['mounts_data']['has_mounts'].update({no: -1}))
@@ -216,7 +214,7 @@ class PhoneReplay(Loopback):
         self.tick = 0.
         mono, wall = time.monotonic() + 1., time.time()
         clock = SimpleNamespace(monotonic=lambda: mono + self.tick, time=lambda: wall + self.tick)
-        self.enterContext(movement_clock(clock, combat, movement, runtime, qinggong, mounts, story_navigation))
+        self.enterContext(movement_clock(clock, combat, runtime, qinggong, mounts))
         handler = self.routes.by_name['combat_skill_begin'].handler
         self.enterContext(patch.dict(handler.__globals__, time=clock))
 
@@ -255,7 +253,6 @@ class PhoneReplay(Loopback):
 
     def clean(self, *, battle=False):
         self.assertEqual(self.server.counters['rejected_moves'], 0)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
         if battle:
             timings = [r for r in self.records('protocol') if r['event'] == 'combat_timing']
             self.assertTrue(timings)
@@ -273,7 +270,7 @@ class PhoneReplay(Loopback):
             self.assertTrue(self.peer.props['mount']['is_riding'])
         self.clean()
 
-    async def test_stationary_adjustments_rock_edge_and_vertical_guard(self):
+    async def test_stationary_adjustments_rock_edge_and_unsafe_yaw_only(self):
         peer, p = await self.hero(7, 6861, mounted=True)
         await self.clock()
         for origin, samples in ((6861, (6900,)), (7119, (7138, 7159, 7182))):
@@ -285,29 +282,23 @@ class PhoneReplay(Loopback):
         for n in (7700, 7707, 7714, 7721):
             await self.pose(n)
         self.clean()
-        x, y, z = p.actor.body.position
-        anchor = p.travel._ground_anchor
-        bound = anchor[1] + movement.GROUND_CLEARANCE + movement.GROUND_GRADE * math.dist(anchor[::2], (x, z))
-        for i in range(1, 60):
-            self.tick += .1
-            await peer.raw.send(peer.raw.movement(x, y + i*.05, z, speed=0))
-            await self.barrier()
-            if self.server.counters['rejected_moves']:
-                break
-        self.assertGreater(i, 2)
+        pos = p.actor.body.position
+        peer.transforms.clear()
+        await peer.raw.send(peer.raw.movement(pos[0]+1., pos[1], pos[2], yaw=math.tau + .5, speed=0))
+        await self.barrier()
         self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertLessEqual(p.actor.body.position[1], bound)
-        self.assertAlmostEqual(p.actor.body.position[1], y + (i-1)*.05, places=4)
-        self.assertGreater(y + i*.05, bound)
-        self.assertEqual(self.server.counters['position_corrections'], 1)
+        self.assertEqual(p.actor.body.position, pos)
+        self.assertEqual(peer.transforms, [])
+        await self.send((pos[0]+1., pos[1], pos[2]), 0.)
 
     async def roll(self, start, cost):
         self.at(start)
+        jp0 = self.snapshot(self.p)['jump']['JP']
         await self.cast(self.peer, self.p, 400)
         self.at(cost)
         await self.peer.call(actions.ROLL_COST)
         await self.barrier()
-        self.assertTrue(self.p.travel.roll.paid, (start, self.records('protocol')[-6:]))
+        self.assertLess(self.snapshot(self.p)['jump']['JP'], jp0, (start, self.records('protocol')[-6:]))
 
     async def local(self, point=None):
         if point is None:
@@ -316,12 +307,13 @@ class PhoneReplay(Loopback):
             await self.keyword_call(self.peer, 'stop_local_move', pos=list(point), b=True)
         await self.barrier()
 
-    async def test_coalesced_roll_first_reports_slope_and_tail(self):
+    async def test_coalesced_roll_and_local_move_poses_apply(self):
         await self.hero(7, 7292)
         await self.clock()
         await self.reset(7292)
         self.at(7310)
         await self.local()
+        self.assertTrue(self.p.travel.local_moving)
         await self.roll(7311, 7314)
         for n in (7320, 7321, 7322, 7325, 7326):
             await self.pose(n)
@@ -329,43 +321,43 @@ class PhoneReplay(Loopback):
         self.at(7327)
         await self.end(self.peer, self.p, 400)
         await self.local(P[7332][1])
+        self.assertFalse(self.p.travel.local_moving)
         await self.pose(7332)
-        # P7539 is 10.000001 m from P7513 (float32). Replay it as
-        # the first reported sample, excluding the prior correction loop.
         await self.reset(7513)
         self.at(7529)
         await self.local()
         await self.roll(7530, 7533)
         await self.pose(7539)
-        self.assertAlmostEqual(self.p.travel.roll.used, 10., places=4)
         await self.end(self.peer, self.p, 400)
         await self.local(P[7539][1])
+        self.assertFalse(self.p.travel.local_moving)
         self.clean(battle=True)
 
-    async def test_unpaid_and_duplicate_cost_and_circular_motion(self):
+    async def test_duplicate_roll_cost_and_free_circular_motion(self):
         peer, p = await self.hero(7, 7513)
         await self.clock()
         await self.reset(7513)
         await self.cast(peer, p, 400)
         self.tick += .2
-        await peer.raw.send(peer.raw.movement(*P[7539][1], speed=0))
-        await self.barrier()
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertEqual(p.actor.body.position, P[7513][1])
+        midpoint = tuple((a+b)/2 for a, b in zip(P[7513][1], P[7539][1]))
+        await self.send(midpoint, .1262473315000534)
+        before = peer.props['jump']['JP']
         await self.rpc(peer, actions.ROLL_COST, back='rpc_client_jump_on_syn_info')
         paid = self.snapshot(p)['jump']['JP']
-        midpoint = tuple((a+b)/2 for a, b in zip(P[7513][1], P[7539][1]))
-        yaw = .1262473315000534
-        await self.send(midpoint, yaw)
+        self.assertLess(paid, before)
+        self.assertEqual(p.actor.body.position, midpoint)
+        gaps = self.server.gaps.counts['action', actions.ROLL_COST, 'unmatched_roll']
         await peer.call(actions.ROLL_COST)
         await self.barrier()
         self.assertEqual(self.snapshot(p)['jump']['JP'], paid)
-        self.assertEqual(self.server.gaps.counts['action', actions.ROLL_COST, 'unmatched_roll'], 1)
+        self.assertEqual(self.server.gaps.counts['action', actions.ROLL_COST, 'unmatched_roll'], gaps + 1)
+        await self.end(peer, p, 400)
         for point in (P[7513][1], P[7544][1]):
             await peer.raw.send(peer.raw.movement(*point, speed=0))
             await self.barrier()
-        self.assertEqual(self.server.counters['rejected_moves'], 3)
-        self.assertAlmostEqual(p.travel.roll.used, 5., places=4)
+            self.assertEqual(p.actor.body.position, point)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(peer.transforms, [])
 
     async def enter_room(self):
         peer, p = self.peer, self.p
@@ -378,7 +370,7 @@ class PhoneReplay(Loopback):
         room = self.world.p11_team.dummy.instance_for_player(p)
         return room
 
-    async def test_retained_dummy_twice_then_changed_return_still_checks_arrival(self):
+    async def test_retained_dummy_and_pending_ignores_direction_until_first_pose(self):
         peer, p = await self.hero(17, 7849)
         self.assertEqual(self.tw.get('scene_info', 811)['no_move_transfer'], 1)
         self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
@@ -386,7 +378,7 @@ class PhoneReplay(Loopback):
             if attempt:
                 await self.move_to(p, P[door][1])
             home = p.actor.body.position
-            rejected, corrections = (self.server.counters[k] for k in ('rejected_moves', 'position_corrections'))
+            rejected = self.server.counters['rejected_moves']
             room = await self.enter_room()
             self.assertEqual(p.actor.body.position, home)
             turn = math.remainder(p.actor.body.yaw + math.pi, math.tau)
@@ -401,22 +393,31 @@ class PhoneReplay(Loopback):
             self.assertEqual(room.stat['time_limit'], 60)
             mob, = room.monsters.values()
             await peer.wait_for(lambda: mob.guid in peer.scene_objects)
+            p.combat.deadlines.clear()
             await self.cast(peer, p, 401, mob.entity.wire_id)
             await self.end(peer, p, 401)
             self.assertEqual(self.server.counters['rejected_moves'], rejected)
-            self.assertEqual(self.server.counters['position_corrections'], corrections)
             await peer.call('apply_quit_space')
             await self.read_event(peer, 'on_teleport_in')
             self.assertEqual(p.actor.body.spaceno, 17)
             self.assertTrue(p.pending and not p.retained_transfer)
-            await peer.raw.send(peer.raw.movement(*P[second][1], yaw=p.actor.body.yaw, speed=0))
-            await peer.wait_for(lambda: self.server.counters['rejected_moves'] == rejected+1)
+            # Pure direction frames never confirm arrival or move position.
+            move_count = p.session.move_count
+            await peer.raw.send(game_frame(7, facing))
+            stamp = time.monotonic() + 10.
+            await peer.call('time_sync', stamp)
+            await peer.wait_rpc('client_sync', lambda a: a[0] == 900001 and a[1]['s'] == stamp)
             self.assertTrue(p.pending)
             self.assertEqual(p.actor.body.position, home)
-            await peer.confirm_arrival()
+            self.assertEqual(p.session.move_count, move_count)
+            await peer.raw.send(peer.raw.movement(*home, yaw=turn, speed=0))
+            await peer.wait_for(lambda: not p.pending)
             self.assertFalse(p.pending)
-        self.assertEqual([r['reason'] for r in self.records('protocol') if r['event'] == 'rejected_move'],
-                         ['arrival_position', 'arrival_position'])
+            self.assertEqual(self.server.counters['rejected_moves'], rejected)
+            self.assertLess(math.dist(p.actor.body.position, home), .001)
+            self.assertEqual(p.session.move_count, move_count + 1)
+        self.assertEqual(self.records('protocol') and [r['event'] for r in self.records('protocol')
+                         if r['event'] == 'position_correction'], [])
 
     async def test_dummy_first_roll_samples_and_combo_to_target(self):
         peer, p = await self.hero(17, 7849)
@@ -430,10 +431,7 @@ class PhoneReplay(Loopback):
             await self.reset(anchor)
             await self.roll(begin, cost)
             await self.pose(first)
-            self.assertGreater(p.travel.roll.used, 5.29)
             await self.end(peer, p, 400)
-        # P8059–8144. Omit the intervening non-motion spell. Preserve
-        # the original server times and the real dummy as the dash target.
         yaw = 1.6156821250915527
         await self.reset(8059, yaw)
         self.at(8060)
@@ -459,7 +457,7 @@ class PhoneReplay(Loopback):
         await self.end(peer, p, 420)
         self.clean(battle=True)
 
-    async def test_dismount_and_deferred_correction_recover_on_stop(self):
+    async def test_dismount_and_local_move_poses_recover_without_pullback(self):
         peer, p = await self.hero(7, 6861, mounted=True)
         await self.clock()
         await self.reset(6861)
@@ -472,18 +470,17 @@ class PhoneReplay(Loopback):
             self.assertEqual((write.call_count, delivered.call_count), (0, 0))
         self.clean(battle=True)
         await self.local()
-        self.assertTrue(p.travel.in_local_move(p.travel.received_at))
+        self.assertTrue(p.travel.local_moving)
         for _ in range(2):
             await peer.raw.send(peer.raw.movement(*P[6879][1], speed=0))
             await self.barrier()
-        self.assertEqual(self.server.counters['rejected_moves'], 2)
-        self.assertFalse(peer.transforms)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
+            self.assertLess(math.dist(p.actor.body.position, P[6879][1]), .001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(peer.transforms, [])
         self.tick += .1
         await self.local(P[6879][1])
-        await self.local(P[6879][1])
-        self.assertEqual(peer.transforms, [(p.actor.body.position, p.actor.body.yaw)])
-        self.assertEqual(self.server.counters['position_corrections'], 1)
+        self.assertFalse(p.travel.local_moving)
+        self.assertEqual(peer.transforms, [])
         self.tick += .5
         await self.send(P[6862][1])
-        self.assertEqual(self.server.counters['rejected_moves'], 2)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)

@@ -81,7 +81,7 @@ class ShaolinJourney(OfflineTest):
         for module in ('gateway.session', 'entities.player_avatar', 'services.actions',
                        'services.runtime', 'services.visits', 'services.qinggong', 'services.combat',
                        'services.task_collection', 'services.visibility', 'services.chapter',
-                       'entities.avatar_members.imp_movement', 'services.story_navigation'):
+                       'entities.avatar_members.imp_movement'):
             self.enterContext(patch(f'hjyy.{module}.time', clock))
         self.completed = []
         self.boss_hits = {}
