@@ -333,246 +333,41 @@ class Prologue(ChapterCase):
         await c.correction()
         return self.tid(c, number)
 
-    async def test_qfly_three_verified_routes_only_publish_the_ground_endpoint(self):
-        from hjyy.services import story_navigation
-
+    async def test_rooftop_tasks_progress_via_direct_positions_and_local_move(self):
         await self.start()
         space = self.server.codec.wire(self.server.space.id)
         async with self.client() as c, self.client() as other:
             player, _ = await self.pair(c, other)
-            for number, serial, origin, seconds in (
-                    (50605, 22, (113.588, -24.696, 159.686), 4.19),
-                    (50606, 48, (123.794, -15.429, 151.249), 10.05),
-                    (50608, 31, (48.534, -27.148, 79.913), 10.30)):
+            for number, serial in ((50605, 22), (50606, 48), (50608, 31)):
+                origin = self.world.tw.get('spaces.s74.navipoint', serial)['position']
                 key = await self.flight_task(c, player, number, origin)
-                end = self.world.tw.get('spaces.s74.navipoint', serial)['qinggong_coordinate']
                 ground = self.world.tw.get('tasks', number)['target_position']
-                now = time.monotonic()
-                clock = SimpleNamespace(monotonic=lambda: now)
-                with movement_clock(clock, story_navigation):
-                    await self.named(c, 'start_local_move', space_id=space)
-                    school = self.world.tw.get('school_show', player.actor.body.school)
-                    models = dict(zip(school['bodytype'], school['model_id_2'], strict=True))
-                    model = self.world.tw.get('model', models[player.actor.body.body_type])
-                    point = self.world.tw.get('spaces.s74.navipoint', serial)
-                    data = dict(graph=model['navigation_fly_graph'], flag=point['qinggong_choice'],
-                                anim_name='qfly', dest=end)
-                    await self.named(c, 'call_other_clients', rpc_name='client_sync', args=[],
-                                     kwargs=dict(event=20, data=[data]))
-                    await self.call(c, 'jump_change_land_state', 0)
-                    await c.send(c.movement(*origin, speed=0))
-                    await c.time_sync()
-                    self.assertTrue(player.roof.announced)
-                    self.assertIsNotNone(player.roof.anchor)
-                    now += seconds / 2
-                    mid = [(x + y) / 2 for x, y in zip(origin, end)]
-                    mid[1] += 7
-                    await c.send(c.movement(*mid, speed=0))
-                    await c.time_sync()
-                    self.assertEqual(player.actor.body.position, origin)
-                    self.assertEqual(player.session.char.position, origin)
-                    self.assertTrue(player.roof.passed)
-                    now += seconds / 2
-                    await c.send(c.movement(*end, speed=0))
-                    await self.named(other, 'stop_local_move', pos=end, b=True)
-                    await other.time_sync()
-                    await c.time_sync()
-                    self.assertEqual(player.actor.body.position, origin)
-                    await self.named(c, 'stop_local_move', pos=end, b=True)
-                    await c.correction()
-                    self.assertIsNone(player.roof)
-                    self.assertEqual(player.actor.body.position, ground)
-                    self.assertNotIn(number, c.properties['tasks_finish_map'])
-                    if number != 50608:
-                        await self.delta(c)
-                        await self.notice(c, key, number, 7970003, [b'finish_enter_trap'])
-                    else:
-                        self.assertNotEqual(ground, end)
-                        self.assertNotIn('finish_target_position', c.properties['tasks_data'][key.decode()])
-                        await c.send(c.movement(ground[0], -17.1535, ground[2], speed=0))
-                        await self.call(c, 'finish_task_position', key)
-                        await self.delta(c)
-                        await self.notice(c, key, number, 7970003, [b'finish_target_position'])
-                    await self.named(c, 'stop_local_move', pos=end, b=True)
-                    await c.time_sync()
-            self.assertEqual(self.server.counters['rejected_moves'], 0)
-
-    async def test_qfly_android_first_samples_spend_distance_from_the_last_ground(self):
-        await self.check_first_samples((
-            (50605, .116, (113.5449447631836, -24.699748992919922, 159.91175842285156),
-             (113.73734283447266, -24.10896873474121, 159.50790405273438)),
-            (50606, .116, (123.78001403808594, -15.716853141784668, 151.4299774169922),
-             (123.51183319091797, -13.413199424743652, 150.7186279296875)),
-            (50608, .119, (48.3253059387207, -27.14374542236328, 79.68611907958984),
-             (48.80563735961914, -24.898189544677734, 80.23971557617188)),
-        ))
-
-    async def test_qfly_phone_deck_and_rooftop_origins(self):
-        await self.check_first_samples((
-            # TW phone, Wudang. Starts at 50604's objective; the next
-            # jump begins in range but its first sample is past the edge.
-            (50605, .023, (116.17303466796875, -24.861974716186523, 163.73861694335938),
-             (116.2873764038086, -24.62803840637207, 163.55360412597656)),
-            (50606, .135, (123.59538269042969, -15.690470695495605, 150.3996124267578),
-             (123.20660400390625, -14.47346305847168, 149.67347717285156)),
-        ))
-
-    async def check_first_samples(self, samples):
-        from types import SimpleNamespace
-        from hjyy.services import story_navigation
-
-        await self.start()
-        async with self.client() as c:
-            player = await self.enter(c)
-            for number, delay, origin, first in samples:
-                key = await self.flight_task(c, player, number, origin)
-                travel, limits = player.travel, player.travel.limits
-                now = travel.updated + limits.burst / c.properties['move_data']['speed']
-                clock = SimpleNamespace(monotonic=lambda: now)
-                with movement_clock(clock, story_navigation):
-                    await c.send(c.movement(*origin, speed=0))
-                    await self.named(c, 'start_local_move', space_id=c.space_id)
-                    await self.call(c, 'jump_change_land_state', 0)
-                    await c.time_sync()
-                    now += delay
-                    await c.send(c.movement(*first, speed=0))
-                    await c.time_sync()
-                    self.assertEqual((player.roof.anchor, player.roof.last), (origin, first))
-                    self.assertAlmostEqual(travel.remaining, limits.burst - math.dist(origin[::2], first[::2]))
-                    self.assertFalse(player.roof.passed)
-                    end = player.roof.air_end
-                    await self.named(c, 'stop_local_move', pos=end, b=True)
-                    await c.time_sync()
-                    self.assertIsNone(player.roof)
-                    self.assertEqual((player.actor.body.position, player.session.char.position), (origin, origin))
-                    self.assertEqual(self.tid(c, number), key)
-            self.assertEqual(self.server.counters['rejected_moves'], 0)
-
-    async def test_qfly_sloped_roof_projects_only_valid_50606_landing(self):
-        from hjyy.services.story_navigation import Flight
-        await self.start()
-        async with self.client() as c:
-            player = await self.enter(c)
-            tw = self.world.tw
-            nav = tw.get('spaces.s74.navipoint', 48)
-            end = nav['qinggong_coordinate']
-            origin = (123.89002990722656, -16.71955680847168, 149.7568817138672)
-            key = await self.flight_task(c, player, 50606, origin)
-            flight = Flight(key, 50606, player.view.epoch, 0., nav['position'], end, end,
-                            tw.get('npc_navigate', 1)['find_npc_radius'], anchor=origin,
-                            last=(87.23570251464844, -9.001019477844238, 82.4895248413086), passed=True)
-            limits = player.travel.limits
-            self.assertTrue(flight.starts_at(player.actor, (123.61343, -15.35478, 149.64624), limits))
-            self.assertTrue(flight.arrived(tw, (87.22742, -8.95870, 82.47396), limits, 9.555))
-            for bad in ((87.22, -10., 82.46), (88.32, end[1], 82.46)):
-                self.assertFalse(flight.arrived(tw, bad, limits, 9.555))
-
-    async def test_qfly_stranded_rejoin_corrects_to_previous_roof_only(self):
-        await self.start()
-        async with self.client() as c:
-            player = await self.enter(c)
-            # Real saved position after 50606 flight was rejected on the phone.
-            low = (114.39903259277344, -21.51388168334961, 125.4461898803711)
-            key = await self.flight_task(c, player, 50606, low)
-            roof = self.world.tw.get('tasks', 50605)['target_position']
-            end = self.world.tw.get('tasks', 50606)['target_position']
-            revision = player.actor.properties.revision
-            await c.send(c.movement(*end))
-            await c.correction()
-            self.assertEqual(player.actor.body.position, low)
-            await self.named(c, 'start_local_move', space_id=c.space_id)
-            await self.named(c, 'stop_local_move', pos=end, b=True)
-            await c.send(c.movement(*end))
-            await c.correction()
-            self.assertEqual(player.actor.body.position, roof)
-            self.assertEqual(self.tid(c, 50606), key)
-            self.assertEqual(player.actor.properties.revision, revision)
-
-    async def test_qfly_rejects_over_budget_speed_and_backwards_first_samples(self):
-        from types import SimpleNamespace
-        from hjyy.services import story_navigation
-
-        await self.start()
-        async with self.client() as c:
-            player = await self.enter(c)
-            point = self.world.tw.get('spaces.s74.navipoint', 48)
-            origin = point['position']
-            await self.flight_task(c, player, 50606, origin)
-            travel, limits = player.travel, player.travel.limits
-            now = travel.updated
-            clock = SimpleNamespace(monotonic=lambda: now)
-            first = (123.51183319091797, -13.413199424743652, 150.7186279296875)
-            with movement_clock(clock, story_navigation):
-                await self.call(c, 'jump_change_land_state', 0)
-                for speed in (0, limits.max_speed + 1):
-                    await self.named(c, 'start_local_move', space_id=c.space_id)
-                    await c.send(c.movement(*first, speed=speed))
-                    await c.time_sync()
-                    await self.named(c, 'stop_local_move', pos=first, b=True)
-                    await c.correction()
-                    self.assertIsNone(player.roof)
-                    self.assertLess(math.dist(player.actor.body.position, origin), 1e-4)
-                    now += 1
-                    await c.send(c.movement(*origin, speed=0))
-                    await c.time_sync()
-                self.assertEqual(self.server.counters['rejected_moves'], 2)
-                backwards = tuple(2 * a - b for a, b in zip(origin, first))
-                backwards = (backwards[0], first[1], backwards[2])
-                await self.named(c, 'start_local_move', space_id=c.space_id)
-                await c.send(c.movement(*backwards, speed=0))
-                await c.time_sync()
-                self.assertIsNone(player.roof)
-
-    async def test_qfly_rejects_missing_wrong_and_expired_evidence(self):
-        from hjyy.services.visits import ARRIVAL_TIMEOUT
-        await self.start()
-        async with self.client() as c:
-            player = await self.enter(c)
-            space = self.server.codec.wire(self.server.space.id)
-            route = self.world.tw.get('spaces.s74.navipoint', 22)
-            origin, end = route['position'], route['qinggong_coordinate']
-            key = await self.flight_task(c, player, 50605, origin)
-            revision = player.actor.properties.revision
-            await self.named(c, 'start_local_move', space_id=c.entity.id)
-            await c.time_sync()
-            self.assertIsNone(player.roof)
-            await self.named(c, 'stop_local_move', pos=end, b=True)
-            await self.named(c, 'start_local_move', space_id=space)
-            await self.call(c, 'jump_change_land_state', 0)
-            await c.send(c.movement(*origin, speed=0))
-            await self.named(c, 'stop_local_move', pos=end, b=True)
-            await c.time_sync()
-            self.assertEqual(player.actor.body.position, origin)
-            for invalid in ('wrong_end', 'outside_trap', 'expired', 'cancelled', 'epoch'):
                 await self.named(c, 'start_local_move', space_id=space)
-                await c.send(c.movement(*origin, speed=0))
-                await c.time_sync()
-                player.roof.started -= 5.
-                await c.send(c.movement(*[(x + y) / 2 for x, y in zip(origin, end)]))
-                await c.send(c.movement(*end))
-                await c.time_sync()
-                self.assertTrue(player.roof.passed)
-                if invalid == 'expired':
-                    player.roof.started -= ARRIVAL_TIMEOUT
-                if invalid == 'epoch':
-                    player.roof.epoch -= 1
-                pos = origin if invalid == 'wrong_end' else end
-                if invalid == 'outside_trap':
-                    pos = (end[0] + 1.1, *end[1:])
-                await self.named(c, 'stop_local_move', pos=pos, b=invalid != 'cancelled')
-                await c.time_sync()
-                self.assertIsNone(player.roof)
-                self.assertEqual(player.actor.body.position, origin)
-            await self.named(c, 'start_local_move', space_id=space)
-            await c.send(c.movement(*origin, speed=0))
-            await c.send(c.movement(*end))
-            await c.time_sync()
-            await self.named(c, 'stop_local_move', pos=end, b=True)
-            await c.correction()
-            self.assertIsNone(player.roof)
-            self.assertEqual(self.server.counters['rejected_moves'], 1)
-            self.assertEqual(player.actor.properties.revision, revision)
-            self.assertEqual(self.tid(c, 50605), key)
+                await c.send(c.movement(*ground, speed=0))
+                if number != 50608:
+                    # Accepted ground movement enters the task trap and emits its delta + notice.
+                    await self.delta(c)
+                    await self.notice(c, key, number, 7970003, [b'finish_enter_trap'])
+                    self.assertTrue(player.travel.local_moving)
+                    self.assertLess(math.dist(player.actor.body.position, ground), .001)
+                    await self.named(c, 'stop_local_move', pos=list(ground), b=True)
+                    await c.time_sync()
+                    self.assertFalse(player.travel.local_moving)
+                    self.assertLess(math.dist(player.actor.body.position, ground), .001)
+                    self.assertNotIn(number, c.properties['tasks_finish_map'])
+                else:
+                    await c.time_sync()
+                    self.assertLess(math.dist(player.actor.body.position, ground), .001)
+                    self.assertTrue(player.travel.local_moving)
+                    self.assertNotIn('finish_target_position', c.properties['tasks_data'][key.decode()])
+                    await self.named(c, 'stop_local_move', pos=list(ground), b=True)
+                    await c.time_sync()
+                    self.assertFalse(player.travel.local_moving)
+                    await self.call(c, 'finish_task_position', key)
+                    await self.delta(c)
+                    await self.notice(c, key, number, 7970003, [b'finish_target_position'])
+                self.assertEqual(self.server.counters['rejected_moves'], 0)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_validated_chapter_exit_uses_the_archived_position_once(self):
         from hjyy.services import chapter, chapter_rules

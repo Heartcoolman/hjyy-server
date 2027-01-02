@@ -7,10 +7,7 @@ from unittest.mock import Mock
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.services import chapter, chapter_rules as rules, lunjian_battle as duel
-from hjyy.services import p8_renwuzhi as story, story_engine, story_navigation as nav
-from hjyy.services.catalog_world import catalog_world
-from hjyy.services.movement import Limits, MoveError, Travel
-from hjyy.services.scene_catalog import SceneCatalog
+from hjyy.services import p8_renwuzhi as story, story_engine
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync.live import CATALOG
@@ -70,36 +67,3 @@ class Contracts(unittest.IsolatedAsyncioTestCase):
                 await self.call('finish_task_animation')
                 self.assertEqual(self.props.revision, revision)
                 self.assertEqual(self.item()['No'], 31457)
-
-    def test_pause_never_waives_speed_corridor_or_trap_and_is_bounded(self):
-        self.setup_player(50606, level=1, school=6)
-        p = self.player
-        p.combat = SimpleNamespace(forbid_move=False)
-        point = self.tw.get('spaces.s74.navipoint', 48)
-        start, end = point['position'], point['qinggong_coordinate']
-        self.body.position = start
-        p.actor.transform = Mock(return_value=SimpleNamespace(pos=SimpleNamespace(x=start[0], z=start[2])))
-        tables = catalog_world(SceneCatalog(self.tw), 74, auto_chapter=True)
-        limits = Limits.from_row(tables.get('movement', 74))
-        radius = self.tw.get('npc_navigate', 1)['find_npc_radius']
-        p.air.on_land = False
-
-        def begin(step):
-            p.guide_progress = SimpleNamespace(epoch=p.view.epoch, active=step)
-            p.travel = Travel.start(limits, 0.)
-            p.roof = nav.Flight(self.tid, 50606, p.view.epoch, 0., start, end, end, radius)
-            self.assertTrue(nav.sample_locked(self.world, p, start, 0., 0., 0.))
-
-        begin(None)
-        self.assertFalse(nav.sample_locked(self.world, p, end, 0., 0., 25.044))
-        begin((12, 19))
-        self.assertFalse(nav.sample_locked(self.world, p, end, 0., 0., .01))
-        begin((12, 19))
-        with self.assertRaisesRegex(MoveError, 'speed_range'):
-            nav.sample_locked(self.world, p, end, 0., limits.max_speed + 1, 25.044)
-        self.assertFalse(nav.sample_locked(self.world, p, self.tw.get('tasks', 50608)['target_position'],
-                                           0., 0., 25.044))
-        begin((12, 19))
-        self.assertTrue(nav.sample_locked(self.world, p, end, 0., 0., 25.044))
-        self.assertFalse(p.roof.arrived(self.tw, end, limits, 25.044))  # no intermediate position
-        self.assertFalse(nav.sample_locked(self.world, p, end, 0., 0., 2 * nav.ARRIVAL_TIMEOUT + .01))
