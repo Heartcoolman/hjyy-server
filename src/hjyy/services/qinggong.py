@@ -6,7 +6,6 @@ from uuid import uuid4
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from . import actions, combat, mounts
-from .airborne import FLIGHT_TIMEOUT, fast_track, slow_track
 from .movement import Motion
 from .tw_contracts import sync_event
 
@@ -22,34 +21,6 @@ STATES = frozenset(
     for mode, count in ((STAND, 3), (SLOW, 3), (FAST, 4))
     for phase in (START, FALL, LAND) for stage in range(1, count + 1)
 ) | {0, RUN | START, RUN | FALL, RUN | LAND, GLIDE}
-
-
-def allowed(previous, code):
-    """Accept only reported phases and next_state transitions, never skipped costs."""
-    if type(code) is not int or code not in STATES or code == previous:
-        return False
-    if code == 0:
-        return True
-    if not previous:
-        return code == FALLING or bool(code & START and (code & STAGE == 1 or code & RUN))
-    if previous & RUN or code & RUN:
-        return bool(previous & RUN and code & RUN and
-                    (code & LAND or previous & START and code & FALL))
-    if bool(code & FAST) != bool(previous & FAST):
-        return False
-    stage = previous & STAGE
-    if code & START:
-        # A late fast fall can begin a new fast jump, not stage 5.
-        if previous & FAST and previous & FALL and stage >= 3:
-            return code & STAGE == 1
-        return code & STAGE == stage + 1
-    if code & STAGE != stage:
-        return False
-    if code & LAND:
-        return True
-    if code & FALL:
-        return bool(previous & (START | FLY))
-    return code == GLIDE and bool(previous & START)
 
 
 def current_jp(jump, cap, now):
@@ -159,19 +130,13 @@ async def tutorial_drop(session, name, args):
         ground = air.ground_pose(player)
         if (task.get('state') != chapter.DOING or number not in chain[:chain.index(entry['abandon_task'])]
                 or done.get(number) or air.mode(player, now) is Motion.CUTSCENE or not ground
-                or travel.tutorial_recovery or travel.relocation):
+                or travel.tutorial_recovery):
             return
         if not all(done.get(n) for n in world.tw.get('tasks', number).get('pre_task', ())):
             return
         pos, yaw = ground.position, ground.yaw
         if not p11_spar._inside(pos, entry['tag']):
-            # If the boundary-crossing pose did reach the server, roll back
-            # only that checked ground step. Never follow a supplied position.
-            if air.active or not travel.previous_ground:
-                return
-            pos, yaw = travel.previous_ground
-            if not p11_spar._inside(pos, entry['tag']):
-                return
+            return
         from hjyy.entities.player_avatar import apply_local_pose_locked
         await apply_local_pose_locked(world, player, pos, yaw, now, source='tutorial_drop')
         travel.tutorial_recovery = player.view.epoch, ground.position
@@ -234,45 +199,27 @@ def _set_speed(tw, school, attrs, jump, code, battle, now):
                 JP_resume_speed=resume_speed(tw, school, attrs, code, battle))
 
 
-def _flight_limit(tw, attrs, code):
-    if not code & FAST:
-        return None
-    key = 'qg_fast_change_fly_speed' if code & FLY else f'qg_fast{code & STAGE}_sp_add'
-    return attrs['FLY_SPD'] + max(row[key] for row in tw.rows['jump_operation'].values())
-
-
 async def _change(world, player, code, *, force_fall=False, realtime=False, received_at=None):
     air, tw = player.air, world.tw
+    if type(code) is not int or code not in STATES:
+        return _reject(player, actions.JUMP, 'invalid_parameter')
     old = air.jump_state
     if code == old:
         return
-    if not allowed(old, code):
-        return _reject(player, actions.JUMP, 'invalid_transition')
     end = not code or bool(code & LAND)
     tick = time.monotonic() if received_at is None else received_at
-    if air.active and tick >= air.deadline:
-        return _reject(player, actions.JUMP, 'expired_flight')
-    # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
-    # A transient contact can restart RUN before the first stable ground.
-    downhill = (not old and code == (RUN | START) and air.can_resume_run(player, tick))
-    relaunch = bool(not old and code & START and code & STAGE == 1 and not code & RUN
-                    and air.can_relaunch(player, tick))
-    if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):
-        return _reject(player, actions.JUMP, 'unsettled_landing')
+    if not end and player.pending:
+        return
     dismount = False
     if not end:
         mount = player.actor.properties.snapshot_root('mount', View.OWNER)
-        # StateJump._report_state:265 can precede MountService.down:110.
-        # A duplicate down following the combined commit is a no-op.
-        dismount = bool(not old and code & START and code & STAGE == 1 and mounts.solo_rider(mount))
-        if mounts.blocked(player) or mount['is_riding'] and not dismount:
+        dismount = bool(code & START and mounts.solo_rider(mount))
+        if mounts.blocked(player) or (mount['is_riding'] and not dismount):
             return _reject(player, actions.JUMP, 'state_forbidden')
     school, attrs, jump, battle = _context(player)
     now = time.time()
     jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
     required = cost(tw, school, attrs, code)
-    if required <= 0 and code & START and code & STAGE == 1 and not code & RUN:
-        return _reject(player, actions.JUMP, 'invalid_transition')
     if jump['JP'] < required:
         _reject(player, actions.JUMP, 'not_enough_jp')
         await player.session.reply('rpc_client_jump_fall')
@@ -280,44 +227,20 @@ async def _change(world, player, code, *, force_fall=False, realtime=False, rece
     jump['JP'] -= required
     _set_speed(tw, school, attrs, jump, 0 if end else code, battle, now)
     action = 'JumpEnd' if end else 'JumpContinue' if old else 'Jump'
-    speed_limit = None if end else _flight_limit(tw, attrs, code)
-
-    track = fast_track(tw, player.actor.body, code & STAGE) if code & FAST and code & START else None
-    arc = (slow_track(tw, player.actor.body, code & STAGE)
-           if code & START and code & (STAND | SLOW) else None)
 
     def advance():
-        # The lock spans validation, the SQLite commit and this transition.
-        # Never expose a new airborne body before its charge has committed.
-        if not old and not downhill:
-            air.begin(player, tick, relaunch=relaunch)
-        if code & RUN and not end:
-            air.run_phase(tick, falling=bool(code & FALL))
-        elif code & START:
-            air.paid_stage(player.travel, tick, speed_limit or attrs['FLY_SPD'], arc,
-                           sustained=code == (FAST | JUMP | START | (GLIDE & STAGE)))
-        elif code & FALL:
-            air.falling(player.travel)
-        # JumpEnd can precede the first drop cast. Freeze the paid arc
-        # across that boundary. FALL, LAND and glide disarm it immediately.
-        if code:
-            air.set_fast_jump(tick, code & STAGE, track)
-        # StateJump._change_state:170–175. Standing and moving descents
-        # can precede both FALL and LAND cues (:504,520).
-        if code & START and code & (STAND | SLOW) and code & STAGE == 3:
-            air.start_standing_return(tick)
+        if not end and not air.active:
+            air.begin(player, tick)
         air.jump_state = 0 if end else code
-        air.speed_limit = speed_limit
+        air.speed_limit = None
         air.glide_until = 0.0
         if end:
-            if air.land(player, tick, stationary=True, land_cue=bool(code & LAND),
-                        first_stage=old & STAGE == 1):
+            if air.land(player, tick):
                 actions.settled(player)
             return
+        air.on_land = False
         if code == GLIDE and jump['JP_resume_speed'] < 0:
             air.glide_until = tick + jump['JP'] / -jump['JP_resume_speed'] + 0.1
-        if not code & RUN:
-            air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
 
     await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
                    after_commit=advance, dismount=dismount, realtime=realtime and not dismount)
@@ -353,31 +276,27 @@ async def _water(world, player, code, scene, *, received_at=None):
                             JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
         jump['InWater'] = water
         await _publish(world, player, jump, refresh=False, water_change=changed)
-        if player.travel:
-            tick = time.monotonic() if received_at is None else received_at
-            player.travel.water_changed(player, code, tick)
 
 
 async def handle_locked(world, player, name, args, *, received_at=None):
     tick = time.monotonic() if received_at is None else received_at
-    mode = player.air.mode(player, tick)
-    if mode is Motion.CUTSCENE:
+    if player.air.mode(player, tick) is Motion.CUTSCENE:
         return
-    if mode is Motion.NAVIGATION and name in (actions.JUMP, actions.ROLL_COST):
-        return _reject(player, name, 'state_forbidden')
     if name == actions.GROUND:
-        if args[0] not in (0, 1):
+        if not args or args[0] not in (0, 1):
             return _reject(player, name, 'invalid_ground_state')
-        # Android may notify ground contact before LAND and the last height.
-        # This is never enough to publish a new pose or charge another stage.
         if player.air.contact(player, bool(args[0]), tick):
             actions.settled(player)
     elif name == WATER:
-        await _water(world, player, *args, received_at=tick)
+        if len(args) < 2:
+            return _reject(player, WATER, 'invalid_water_state')
+        await _water(world, player, *args[:2], received_at=tick)
     elif name == actions.JUMP:
+        if not args or type(args[0]) is not int:
+            return _reject(player, actions.JUMP, 'invalid_parameter')
         await _change(world, player, args[0], received_at=tick)
     elif name == actions.ROLL_COST:
-        if (player.air.active or mounts.blocked(player)
+        if (mounts.blocked(player)
                 or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
             return _reject(player, name, 'state_forbidden')
         roll = player.travel.unpaid_roll(player, tick) if player.travel else None
@@ -402,8 +321,6 @@ async def handle_locked(world, player, name, args, *, received_at=None):
 async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False, realtime=False):
     """Apply changes of rate and the two endpoints, not one write per tick."""
     air = player.air
-    if getattr(player, 'travel', None) and player.travel.has_motion and player.combat.forbid_move:
-        player.travel.interrupt('control')
     if air.active and not interrupted and mounts.blocked(player):
         interrupted = await air.recover(player, tick, 'movement_forbidden')
     interrupted = interrupted or not air.active

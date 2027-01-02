@@ -18,7 +18,7 @@ No client-reported movement grants money, a buff or a completed rescue.
 import math
 import time
 
-from . import battle_effects, xianyu_roof
+from . import battle_effects
 from .day_play import game_day
 from .p10_scene import (Refused, by_id, commit, deliver, eid, finish, idle,
                         mobile, nearby, offer, proposed, root)
@@ -83,7 +83,7 @@ def _observed(player, data, now):
     receipt = travel.landing
     if (receipt and receipt.epoch == player.view.epoch and receipt.scene == player.actor.body.spaceno
             and 0 <= now - receipt.at <= 2. and not player.pending and not player.combat.cast
-            and not (player.air.active or player.air.playback or xianyu_roof.navigation(player))):
+            and not (player.air.active or player.air.playback)):
         return receipt.height
     return 0.
 

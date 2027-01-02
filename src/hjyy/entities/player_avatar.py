@@ -4,8 +4,8 @@ from contextlib import nullcontext
 
 from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
-from hjyy.services import actions, chapter, story_navigation, trades, xianyu_roof
-from hjyy.services import p10_scene, p11_battlefield as pvp
+from hjyy.services import actions, trades
+from hjyy.services import p10_scene
 from hjyy.services.movement import Motion, MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -112,36 +112,9 @@ async def apply_local_pose_locked(world, player, xyz, yaw, now, *, source,
                     position=xyz, yaw=yaw, source=source)
 
 
-async def correct(player, reason, now, *, xyz=None, force=False):
-    """SyncMainPlayer.on_sync_server_position:21 ignores updates during local movement."""
-    travel = player.travel
-    if not force and travel.record_rejection(player, reason, xyz, now) != 'correct':
-        return False
-    session, char = player.session, player.actor.body
-    async with movement_delivery(session):
-        await session.reply('on_transform_updated', list(char.position), char.yaw)
-    travel.mark_correction_sent(now)
-    session.app.counters['position_corrections'] += 1
-    session.log('protocol', event='position_correction', reason=reason,
-                scene=char.spaceno, position=char.position, yaw=char.yaw)
-    return True
-
-
-async def flush_pending_correction(player, now) -> bool:
-    """Under the player lock, STOP and the watchdog consume the same pending reason."""
-    if player.travel and (reason := player.travel.take_pending_correction(player, now)):
-        return await correct(player, reason, now, force=True)
-    return False
-
-
 def _log_late_packet(player, kind):
-    travel = player.travel
-    fields = travel.tail_diagnostic(travel.received_at) if travel.received_at is not None else {}
-    if kind == 'movie_tail':
-        fields.update(repeated=travel.movie_stop is None, match=travel.tail_match,
-                      generation=travel.sequence)
     player.session.log('protocol', event=kind + '_discarded',
-                       scene=player.actor.body.spaceno, **fields)
+                       scene=player.actor.body.spaceno)
 
 
 async def move(session, msg):
@@ -151,17 +124,11 @@ async def move(session, msg):
     player = world.players.get(session.entity.guid) if world else None
     async with player.lock if player else nullcontext():
         now = time.monotonic()
-        xyz = None
-        prior_receipt = None
-        flight = xianyu_roof.navigation(player) if player else None
-        on_land = player.air.on_land if player else None
         try:
             if (session.state != 'IN_GAME' or char is None
                     or session.app.space.occupants.get(char.id) is not char
                     or world and (not player or player.session is not session
-                                  or world.players.get(session.entity.guid) is not player
-                                  or player.actor.body.id != char.id
-                                  or player.actor.body is not char and not player.travel)):
+                                  or world.players.get(session.entity.guid) is not player)):
                 raise MoveError('wrong_session')
             if player:
                 char = player.actor.body
@@ -171,129 +138,25 @@ async def move(session, msg):
                 if player.pending and await world.visits.expire_locked(player):
                     return
                 if player.travel:
-                    prior_receipt = player.travel.received_at
                     player.travel.received_at = received_at
             xyz, yaw = read_move(session.entity, char, msg)
-            if player and player.travel and player.air.mode(player, received_at) is Motion.CUTSCENE:
-                # Q5759–6172: the animation moves the local model. It cannot
-                # spend or earn travel credit, trigger a trap or move the actor.
-                player.travel.limits.destination(xyz, yaw)
-                return
-            if player and not player.pending and (
-                    player.combat.forbid_move or session.app.config.catalog_items and (
-                        p10_scene.anchored(player) or pvp.forbid_move(world, player))):
-                if player.travel:
-                    player.travel.interrupt('combat_control')
-                # Compare the same float32 representation the client received.
-                wire = player.actor.transform().pos
-                if xyz not in (char.position, (wire.x, wire.y, wire.z)) or info.speed:
-                    raise MoveError('combat_control')
-                return
             if player and player.travel:
-                travel = player.travel
-                if late := travel.discard_late_packet(player, info, xyz, received_at):
-                    if late == 'relocation':
-                        await travel.remind_relocation(player, now)
-                    _log_late_packet(player, late)
+                if player.air.mode(player, received_at) is Motion.CUTSCENE:
+                    # Cutscene poses are local animation samples: keep them finite,
+                    # never move the actor or trigger scene traps with them.
+                    player.travel.limits.destination(xyz, yaw)
                     return
-                if flight and flight.motion:
-                    if player.air.scripted is not flight:
-                        raise MoveError('invalid_navigation_route', stage='expired_or_blocked')
-                    if not info.HasField('pos'):
-                        # Facing-only packets cannot publish or progress a private flight.
-                        return
-                    if not info.pos.HasField('y'):
-                        raise MoveError('invalid_navigation_route', stage='missing_height')
                 if player.pending and not info.HasField('pos'):
-                    raise MoveError('awaiting_position')
-                if player.pending and not info.dir.HasField('yaw'):
-                    raise MoveError('arrival_direction')
-                if (player.air.scripted and info.pos.HasField('y')
-                        and player.air.scripted.sample(player, xyz, yaw, info.speed, received_at)):
                     return
-                vertical_return = player.air.check(player, xyz, received_at)
-                if (player.roof and info.pos.HasField('y')
-                        and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, received_at)):
-                    return
-                if player.roof and player.roof.anchor is not None and xyz != char.position:
-                    player.roof = None
-                xyz = player.travel.check(char.position, xyz, yaw, info.speed, now,
-                                          arrival_yaw=char.yaw if player.pending else None,
-                                          speed_limit=player.air.speed_limit,
-                                          vertical_return=vertical_return, player=player,
-                                          has_position=info.HasField('pos'), received_at=received_at)
-                if player.air.qfly_landing and info.pos.HasField('y'):
-                    xyz = player.air.qfly_landing.settle(player, xyz, received_at)
+                xyz = player.travel.check(char.position, xyz, yaw, info.speed, now, player=player)
+            else:
+                # Non-world sessions still enforce finite world bounds below via read_move.
+                if any(not math.isfinite(n) for n in (*xyz, yaw)) or abs(yaw) > math.tau:
+                    raise MoveError('invalid_destination')
         except MoveError as exc:
-            # Unidentified, speedless STOP samples may only be ignored
-            # after failing the ordinary budget. Never consume a valid pose.
-            if (str(exc) == 'distance_limit' and player and player.travel and player.travel.movie_stop
-                    and player.travel.discard_movie_tail(player, info, received_at)):
-                _log_late_packet(player, 'movie_tail')
-                return
-            detail = dict(exc.detail)
-            if player and player.travel and xyz is not None:
-                travel = player.travel
-                mode = player.air.mode(player, received_at).name.lower()
-                if travel.relocation:
-                    mode = 'relocation'
-                elif travel.roll or travel.skill:
-                    mode = 'roll' if travel.roll else 'skill'
-                elif exc.detail.get('riding'):
-                    mode = 'riding'
-                jump = p10_scene.root(player, 'jump')
-                skill = travel.skill
-                detail.update(travel.tail_diagnostic(received_at, xyz))
-                if action := travel.roll or skill:
-                    detail.update(action_start=action.origin, action_phase=action.phase(received_at),
-                                  action_used=round(action.used, 6), action_cap=round(action.distance, 6),
-                                  action_heading=action.heading, action_approach=action.approach)
-                detail.update(mode=mode, origin=char.position, generation=travel.sequence,
-                              water=bool(jump.get('InWater')), deep_water=bool(jump.get('InDeepWater')),
-                              phase=player.air.phase if player.air.active else (
-                                  'return' if skill and skill.outbound else mode),
-                              received_ms=(round((received_at-prior_receipt)*1000, 3)
-                                           if prior_receipt is not None else None),
-                              accepted_ms=round((received_at-travel.updated)*1000, 3),
-                              horizontal_used=round(travel.horizontal_used, 4),
-                              vertical_used=round(travel.vertical_used, 4),
-                              endpoint_error=skill.deviation(xyz) if skill else None,
-                              queue_reason=travel.queue_reason,
-                              horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
-                              vertical=round(xyz[1] - char.position[1], 4),
-                              elapsed_ms=round((now - travel.updated) * 1000),
-                              remaining=round(travel.remaining, 4))
-                detail.setdefault('horizontal_available', None)
-                detail.setdefault('vertical_available', None)
-                detail.setdefault('support_y', None)
-                if player.air.active:
-                    detail['height'] = round(xyz[1], 4)
-                if str(exc) == 'distance_limit' and session.app.config.auto_chapter and now >= travel.correct_after:
-                    detail.update(chapter.transit_diagnostic(player, xyz, now))
-            if player:
-                detail.update(position=xyz, on_land=on_land, jump_state=player.air.jump_state)
-                detail.setdefault('stage', 'navigation' if flight else 'movement')
-                if flight:
-                    detail.update(nav=flight.nav, candidates=[r.edge.nav for r in flight.candidates],
-                                  choice=(flight.path.edge.choice or 0) if flight.path else None,
-                                  announced=flight.announced)
-            if player and str(exc) not in ('wrong_session', 'wrong_entity'):
-                player.roof = None
-                if player.air.scripted:
-                    player.air.scripted.cancel(player)
-            session.app.counters['rejected_moves'] += 1
-            session.log('protocol', event='rejected_move', reason=str(exc), **detail,
-                        entity_match=msg.entityid == session.entity.wire_id,
-                        has_guid=info.HasField('guid'), guid_match=info.guid == session.entity.guid,
-                        eid_match=not info.HasField('eid') or info.eid == session.entity.wire_id,
-                        components=[field.name for field, _ in info.ListFields()],
-                        xz_size=len(info.posxz), xyz_size=len(info.posxyz))
-            if (player and player.travel
-                    and str(exc) not in ('wrong_session', 'wrong_entity', 'awaiting_position')):
-                if (str(exc) == 'distance_limit' and player.roof_retry
-                        and await story_navigation.recover_roof_locked(world, player, xyz, received_at)):
-                    return
-                await correct(player, str(exc), now, xyz=xyz)
+            session.log('protocol', event='move_safety_rejected', reason=str(exc),
+                        entity_match=msg.entityid == session.entity.wire_id)
+            session.app.gaps.record('movement', 'move', str(exc), session=session)
             return
         previous = char.position
         char.position, char.yaw = xyz, yaw

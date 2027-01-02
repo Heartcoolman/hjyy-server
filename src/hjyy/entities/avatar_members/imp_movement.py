@@ -2,8 +2,8 @@
 import asyncio
 import time
 
-from hjyy.entities.player_avatar import correct
 from hjyy.services import chapter, friends, mail, skill_panel
+from hjyy.services.movement import movement_delivery
 from .registry import Method
 
 
@@ -35,8 +35,10 @@ async def loading(session, name, args):
                 # A normal load only earns one reminder. Never copy main_pos
                 # or main_spos, or extend the server's arrival deadline.
                 if player.arrival_deadline and player.travel and not player.travel.loading_hint_seen:
+                    body = player.actor.body
+                    async with movement_delivery(session):
+                        await session.reply('on_transform_updated', list(body.position), body.yaw)
                     player.travel.loading_hint_seen = True
-                    await correct(player, 'loaded_without_position', now)
                 if session.app.config.auto_chapter:
                     player.view.scene_loaded = True
                     await chapter.recover_locked(world, player)

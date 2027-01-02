@@ -297,18 +297,14 @@ async def _publish(session, event, payload):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         if event == sync_event('JumpDes'):
             from hjyy.services.tables import position
-            from hjyy.services.xianyu_roof import navigation
-            jump = navigation(player)
-            dest, flag = payload.get('dest'), payload.get('flag')
-            now = getattr(session, 'frame_received_at', None)
-            payload = jump.arm(player, payload, now=now) if jump else None
-            if payload is None:
+            if (type(payload) is not dict
+                    or set(payload) != {'graph', 'flag', 'anim_name', 'dest'}
+                    or not isinstance(payload.get('graph'), (bytes, str))
+                    or not isinstance(payload.get('anim_name'), (bytes, str))
+                    or type(payload.get('dest')) is not list
+                    or not position(tuple(payload['dest']))):
                 session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
-                            sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None,
-                            stage='jump_des', choice=flag if type(flag) is int else None,
-                            candidates=[r.edge.nav for r in jump.candidates] if jump else [],
-                            position=dest if type(dest) is list and position(tuple(dest)) else None,
-                            on_land=player.air.on_land, jump_state=player.air.jump_state)
+                            sync=event, scene=actor.body.spaceno)
                 return
         actor.sync(event, payload, owner=False)
 

@@ -24,7 +24,6 @@ import math
 import time
 from uuid import uuid4
 
-from . import xianyu_roof
 from .scene_catalog import SceneCatalog
 from .tables import TableError, positive, position
 
@@ -146,9 +145,8 @@ def _ready(player):
 
 
 def in_flight(player):
-    """Use the same navigation owner when entering and pressing a prompt."""
-    flight = xianyu_roof.navigation(player)
-    return player.air.active or flight is not None
+    """Airborne state check for interactive traps, independent of route validation."""
+    return bool(player.air.active or player.air.jump_state)
 
 
 async def enter_interactive(world, player, serial, *, now=None):

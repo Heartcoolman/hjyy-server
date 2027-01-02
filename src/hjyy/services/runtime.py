@@ -51,7 +51,6 @@ from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
 from . import assassination, b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
 from . import b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
-from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
 from .tw_data import ChatPrice, TwData
@@ -280,8 +279,6 @@ class Player:
     story_movie: StoryMovie | None = None
     task_arrival: chapter.ArrivalRequest | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
-    roof: Flight | None = None
-    roof_retry: Flight | None = None
     space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
@@ -1016,8 +1013,6 @@ class World:
                     await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
     async def _watch(self, player, login_revision):
-        from hjyy.entities.player_avatar import flush_pending_correction
-
         session = player.session
         try:
             if self.app.config.catalog_items:
@@ -1060,7 +1055,6 @@ class World:
                     if player.arrival_deadline:
                         await self.visits.expire_locked(player)
                     if not player.pending:
-                        await flush_pending_correction(player, now)
                         if self.app.config.catalog_items:
                             stamp = int(time.time())
                             today = day_play.game_day(self.tw, stamp)

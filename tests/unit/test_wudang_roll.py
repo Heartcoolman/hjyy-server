@@ -1,4 +1,4 @@
-"""TW 400. Use actual server cast, stamina transaction and Android position path."""
+"""Roll cast and stamina charge stay intact; roll movement envelopes and pullbacks are gone."""
 from collections import Counter
 import math
 from types import SimpleNamespace
@@ -26,7 +26,8 @@ class WudangRoll(unittest.IsolatedAsyncioTestCase):
         p.actor.body.body_type = body
         p.actor.body.id = 1
         p.actor.moved_without_speed = lambda now: None
-        p.view.collection = p.roof = p.roof_retry = None
+        p.actor.set_speed = lambda *a, **k: None
+        p.view.collection = None
         p.air = Airborne()
         p.travel = Travel.start(Limits((-20,) * 3, (20,) * 3, 14, 4), 100.)
         s = p.session
@@ -50,67 +51,39 @@ class WudangRoll(unittest.IsolatedAsyncioTestCase):
             clock.time.return_value = clock.monotonic.return_value = 100.
             await qinggong.handle_locked(self.world, self.player, actions.ROLL_COST, [])
 
-    async def sample(self, elapsed, z, *, x=0, y=0, yaw=0, accepted=True):
+    def jump_jp(self):
+        from hjyy.sync.schema import View
+        return self.player.actor.properties.snapshot_root('jump', View.OWNER)['JP']
+
+    async def sample(self, elapsed, z, *, x=0, y=0, yaw=0):
         s = self.player.session
         msg = pb.ForwardPosInfo(entityid=s.entity.wire_id, pos=pb.PositionInfo(
             pos=pb.Position(x=x, y=y, z=z), dir=pb.Direction(yaw=yaw)))
-        previous = s.move_count
         with patch('hjyy.entities.player_avatar.time') as clock:
             clock.monotonic.return_value = 100. + elapsed
             await player_avatar.move(s, msg)
-        self.assertEqual(s.move_count - previous, int(accepted), (elapsed, x, y, z))
 
-    async def test_paid_motion_uses_new_facing_and_only_one_distance(self):
-        p = await self.start()
-        await self.sample(.033, 0, x=.554, yaw=math.pi/2)
-        await self.sample(.133, 0, x=6.064, yaw=math.pi/2)
-        await self.pay()  # Repeated cost does not refresh the distance.
-        await self.sample(.20, 0, x=10.5, yaw=math.pi/2, accepted=False)
-        await self.sample(.233, 0, x=10, yaw=math.pi/2)
-        await self.sample(.234, 0, x=11, yaw=math.pi/2, accepted=False)
-        self.assertEqual(p.travel.remaining, 0)
+    async def test_roll_cost_deducts_jp_once_and_duplicate_cost_is_unmatched(self):
+        p = await self.start(charge=False)
+        before = self.jump_jp()
+        await self.pay()
+        after = self.jump_jp()
+        self.assertLess(after, before)
+        await self.pay()
+        self.assertEqual(self.jump_jp(), after)
+        self.assertEqual(p.session.app.counters['position_corrections'], 0)
 
-    async def test_smaller_body_has_own_cap(self):
-        await self.start(3)
-        await self.sample(.10, 2.10)
-        await self.sample(.233, 6.42)
-        await self.sample(.266, 8.6, accepted=False)
-        await self.sample(.266, 8.34)
+    async def test_roll_envelope_no_longer_caps_distance_height_or_direction(self):
+        p = await self.start(charge=False)
+        poses = [(0.01, 18.0, 6.0, -15.0), (0.02, -19.0, 19.5, 19.0), (0.03, 17.5, -19.0, -18.0)]
+        for elapsed, x, y, z in poses:
+            await self.sample(elapsed, z, x=x, y=y, yaw=math.pi / 2)
+            self.assertEqual(p.actor.body.position, (x, y, z))
+        for call in p.session.reply.await_args_list:
+            self.assertNotEqual(call.args[0], 'on_transform_updated')
+        self.assertEqual(p.session.app.counters['position_corrections'], 0)
+        self.assertEqual(p.session.app.counters['rejected_moves'], 0)
 
-    async def test_no_teleport_no_vertical_or_sideways_credit(self):
-        await self.start()
-        await self.sample(.01, 10, accepted=False)
-        await self.sample(.02, .55)
-        await self.sample(.021, 9, accepted=False)
-        await self.sample(.13, -6, accepted=False)
-        await self.sample(.13, .55, x=6, yaw=math.pi/2, accepted=False)
-        await self.sample(.13, 6, y=5, accepted=False)
-        await self.sample(.13, 6)
-        await self.start()
-        await self.sample(.20, .554)
-        await self.sample(.201, 10, accepted=False)
 
-    async def test_requires_matching_paid_live_cast_and_ground(self):
-        for case in ('unpaid', 'insufficient', 'wrong_skill', 'model', 'end', 'epoch',
-                     'relocate', 'air', 'expired', 'dead'):
-            with self.subTest(case=case):
-                p = await self.start(2 if case == 'model' else 1,
-                                     charge=case not in ('unpaid', 'insufficient'),
-                                     skill=401 if case == 'wrong_skill' else 400)
-                if case == 'insufficient':
-                    p.state['jump']['JP'] = 0.
-                    await self.pay()
-                await self.sample(.033, .554)
-                if case == 'end':
-                    # An early end freezes less than the next 6.064 m sample.
-                    self.assertIsNone(p.combat.end(p, [400, 0, 2], 100.04, received_at=100.04))
-                elif case == 'epoch':
-                    p.view.epoch += 1
-                elif case == 'relocate':
-                    p.travel.relocate(100.04)
-                elif case == 'air':
-                    p.air._ground = p.actor.body
-                elif case == 'dead':
-                    p.combat.dead = True
-                    p.actor.transform = lambda: pb.PositionInfo(pos=pb.Position(z=.554))
-                await self.sample(1.468 if case == 'expired' else .133, 6.064, accepted=False)
+if __name__ == '__main__':
+    unittest.main()
