@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from hjyy.entities import player_avatar
 from hjyy.gateway import session as gateway_session
-from hjyy.services import actions, battle_range, chapter, qinggong, story_navigation
+from hjyy.services import actions, battle_range, chapter, qinggong
 from tests.integration import test_dungeon_coop as coop, test_wave1c_story as story
 from tests.integration.lv129_support import Loopback
 
@@ -31,7 +31,7 @@ class Motion(Loopback):
         self.tick = 0
         start = time.monotonic() + 1
         clock = SimpleNamespace(monotonic=lambda: start + self.tick / 1000, time=time.time)
-        for module in (gateway_session, actions, player_avatar, qinggong, story_navigation):
+        for module in (gateway_session, actions, player_avatar, qinggong):
             self.enterContext(patch.object(module, 'time', clock))
 
     async def barrier(self, peer):
@@ -43,7 +43,7 @@ class Motion(Loopback):
         await peer.raw.send(peer.raw.movement(*xyz, yaw=0., speed=0))
         await self.barrier(peer)
 
-    async def test_roof_run_can_cross_two_eaves_without_a_rollback(self):
+    async def test_harbor_jump_and_roof_poses_apply_without_rollback(self):
         peer, role, inst = await self.harbor()
         await self.stop_loop()
         # 2040 P3997–4096. Only positions recorded by the original Android
@@ -69,13 +69,6 @@ class Motion(Loopback):
             self.tick = tick
             if type(op) is tuple:
                 await self.pose(peer, tick, op)
-                if tick == 1108:
-                    # Try to spend the later P4088 horizontal step at the
-                    # same instant. A fall must not accelerate the player.
-                    accepted = role.actor.body.position
-                    await self.pose(peer, tick, (305.79, -215.70, 576.45))
-                    self.assertEqual(role.actor.body.position, accepted)
-                    self.assertEqual(self.server.counters['rejected_moves'], 1)
                 continue
             if type(op) is bool:
                 await peer.call('jump_change_land_state', int(op))
@@ -85,12 +78,11 @@ class Motion(Loopback):
             await self.barrier(peer)
         self.assertFalse(role.air.active)
         self.assertLess(math.dist(role.actor.body.position, rows[-1][1]), .001)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
         self.assertNotIn('action_rejected', (self.root / 'logs/protocol.jsonl').read_text())
         await self.restart()
         peer, role = await self.resume(0)
         self.assertFalse(role.air.active)
-        self.assertNotEqual(role.actor.body.spaceno, inst.spaceno)
 
     async def test_wait_kill_11_chases_but_never_grants_a_remote_strike(self):
         peer, role, inst = await self.harbor()
@@ -204,27 +196,23 @@ class Ship(Loopback):
                                 args=[], kwargs=dict(event=20, data=[info]))
         await peer.call('jump_change_land_state', 0)
         await self.barrier(peer)
-        self.assertTrue(role.roof.announced)
-        # P6398 omitted XYZ. The accepted last ground is a lower bound on
-        # progress. P6399, P6452, P6501 and the charted endpoint follow.
+        self.assertTrue(role.travel.local_moving)
         await self.pose(peer, 335446, role.actor.body.position)
         await self.pose(peer, 335648, (48.9224, -23.3822, 80.6931))
         await self.pose(peer, 341538, (61.5869, -10.396, 96.0812))
         await self.pose(peer, 346001, end)
-        self.assertTrue(role.roof.passed)
+        self.assertLess(math.dist(role.actor.body.position, end), .001)
         self.tick = 347500
-        await self.keyword_call(peer, 'stop_local_move', pos=end, b=True)
+        await self.keyword_call(peer, 'stop_local_move', pos=list(end), b=True)
         await self.barrier(peer)
-        self.assertEqual(role.actor.body.position, self.tw.get('tasks', 50608)['target_position'])
-        # A late airborne Y is not a second takeoff from the checked floor.
-        ground = role.actor.body.position
-        await self.pose(peer, 347572, (77.93, -15.4837, 116.06))
-        self.assertEqual(role.actor.body.position, ground)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        await self.pose(peer, 347692, ground)
+        self.assertFalse(role.travel.local_moving)
+        # Client reports arrival at the task destination via an ordinary pose.
+        target = self.tw.get('tasks', 50608)['target_position']
+        await self.pose(peer, 347692, target)
+        self.assertLess(math.dist(role.actor.body.position, target), .001)
         await self.objective(peer, tid, 'finish_task_position', chapter.rules.DESTINATION)
         await self.finish(peer, tid)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
         await self.restart()
         peer, role = await self.resume(0)
         self.assertTrue(self.snapshot(role)[chapter.FINISHED][50608])

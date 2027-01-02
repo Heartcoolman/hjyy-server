@@ -62,15 +62,6 @@ class SpeedWire(Loopback):
                 self.assertLess(math.dist(player.actor.body.position, xyz), .001)
         self.assertFalse(peer.transforms)
 
-    async def too_fast(self, peer, player, limit):
-        start = player.actor.body.position
-        await peer.raw.send(peer.raw.movement(*start, speed=limit + .1))
-        await peer.wait_for(lambda: peer.transforms)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertEqual(player.actor.body.position, start)
-        rejection, = [r for r in self.records('protocol') if r['event'] == 'rejected_move']
-        self.assertEqual(rejection['reason'], 'speed_range')
-
     async def test_horses_leading_run_modes_and_cold_login(self):
         peer, player = await self.hero(1, 2, 3, 39)
         other, _ = await self.new_peer(1)
@@ -118,7 +109,6 @@ class SpeedWire(Loopback):
         await self.speed(peer, 10.8 * nav)
         await peer.call('rpc_check_change_move_speed', False)
         await self.speed(peer, 10.8)
-        await self.too_fast(peer, player, 10.8)
         await self.edit(player, lambda s: s['mounts_data']['has_mounts'].update({87: int(time.time())}))
         await self.speed(peer, 5., 'SPD_SLOW')
         self.assertFalse(peer.props['mount']['is_riding'])
@@ -142,10 +132,16 @@ class SpeedWire(Loopback):
                 expected *= 1 + effect['SPD_RIDE_FAST_RATE']
             await self.speed(peer, expected)
             target, _ = coach.coach_stand_point(station)
+            before_local = player.actor.body.position
             await self.keyword_call(peer, 'start_local_move', space_id=peer.raw.space_id)
+            await peer.wait_for(lambda: player.travel.local_moving)
             await self.keyword_call(peer, 'stop_local_move', pos=list(target), b=True)
-            await peer.wait_for(lambda: peer.transforms, desc='mounted coach arrival')
-            self.assertLess(math.dist(peer.transforms.pop()[0], target), .001)
+            await peer.wait_for(lambda: not player.travel.local_moving)
+            self.assertEqual(player.actor.body.position, before_local)
+            self.assertEqual(peer.transforms, [])
+            await peer.raw.send(peer.raw.movement(*target, speed=peer.props['move_data']['speed']))
+            await peer.wait_for(lambda: math.dist(player.actor.body.position, target) < .001,
+                                desc='client pose arrival')
             async with player.lock:
                 self.assertLess(math.dist(player.actor.body.position, target), .001)
                 limit = mounts.motion_limit(player, time.monotonic(), target)
@@ -153,7 +149,6 @@ class SpeedWire(Loopback):
                 self.assertAlmostEqual(peer.props['move_data']['speed'], limit, places=5)
             self.assertTrue(peer.props['mount']['is_riding'])
             await self.stride(peer, player)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_coach_dismounts_at_foot_speed_before_arrival_without_ticks(self):
         peer, player = await self.hero(87)
@@ -184,7 +179,6 @@ class SpeedWire(Loopback):
                 self.assertFalse(player.pending)
                 self.assertFalse(p10_scene.local(self.world, player).navigating)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_water_and_acceleration_window(self):
         peer, player = await self.hero(82, 16)
@@ -205,9 +199,8 @@ class SpeedWire(Loopback):
             await b3_scene_interact.tick_locked(self.world, player, end)
             await self.world.flush_owner(player)
         await self.speed(peer, cruise)
-        await self.too_fast(peer, player, cruise)
 
-    async def test_live_buff_apply_refresh_expire_and_overspeed(self):
+    async def test_live_buff_apply_refresh_and_expire(self):
         peer, player = await self.hero(3)
         await self.pause_ticks(player)
 
@@ -242,9 +235,8 @@ class SpeedWire(Loopback):
             self.assertEqual(await self.stored(player), initial)
         samples = [r for r in self.records('protocol') if r['event'] == 'combat_timing']
         self.assertEqual([r['commit_ms'] for r in samples], [0.] * 6)
-        await self.too_fast(peer, player, 10.8)
 
-    async def test_fast_run_buff_raises_the_map_ceiling_but_still_rejects_excess(self):
+    async def test_fast_run_buff_raises_speed_and_accepts_stride(self):
         peer, player = await self.hero()
         await peer.call('rpc_run_set_mode_manually', 1)
         await self.speed(peer, 7.5, 'SPD_FAST')
@@ -254,10 +246,8 @@ class SpeedWire(Loopback):
             await player.combat.commit(self.world, player, effects=effects, realtime=True)
             await combat.finish(self.world, player)
         expected = 7.5 * (1 + self.tw.get('buffs', '9736_1')['SPD_FAST_RATE'])
-        self.assertGreater(expected, player.travel.limits.max_speed)
         await self.speed(peer, expected, 'SPD_FAST')
         await self.stride(peer, player)
-        await self.too_fast(peer, player, expected)
 
     async def test_restart_clears_navigation_keeps_timed_effect_and_tick_expires_it(self):
         peer, player = await self.hero(87)

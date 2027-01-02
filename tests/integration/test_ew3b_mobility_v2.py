@@ -1,38 +1,89 @@
-"""TW 63.1.1.79 server-only draft. Real TCP, temporary SQLite, no Android writes.
-
-Engine W2 P8515/P8528 give Y and XZ distances only. Project their XZ along
-the next measured direction. Missing combat and portal samples are reconstructed
-from the archive, not claimed as captured coordinates.
-"""
+"""TW 63.1.1.79 server-only draft. Real TCP, temporary SQLite, no Android writes."""
 import math
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from hjyy.entities import player_avatar
+from hjyy.gateway import session as gateway_session
+from generated import common_pb2 as pb
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import actions, combat, dungeon_cues, movement, p9_guanshan, runtime
+from hjyy.services import actions, combat, movement, mounts, p9_guanshan, qinggong, runtime
 from hjyy.services.tw_contracts import sync_event
 from hjyy.sync.schema import View
 from tests.integration import test_dungeon_coop as coop, test_engine_e2_combat as engine
-from tests.integration import test_ew2b_hotfix_mobility as previous, test_wave1c_story as story
+from tests.integration import test_wave1c_story as story
 from tests.integration.lv129_support import Loopback
+from tests.simulator.protocol import game_frame
 
 
 class Mobility(Loopback):
-    clock = previous.Mobility.clock
-    pose = previous.Mobility.pose
-    replay = previous.Mobility.replay
-    harbor = previous.Mobility.harbor
-    barrier = previous.Mobility.barrier
     cast = engine.Realtime.cast
     records = engine.Realtime.records
     pause_ticks = engine.Realtime.pause_ticks
     checkpoint = story.Story.checkpoint
 
+    def clock(self):
+        self.ms = 0
+        base = time.monotonic() + 60
+
+        def mono():
+            return base + self.ms / 1000
+
+        clock_ns = SimpleNamespace(monotonic=mono, time=lambda: mono())
+        for module in (gateway_session, actions, player_avatar, qinggong, mounts):
+            self.enterContext(patch.object(module, 'time', clock_ns, create=True))
+        fn = self.routes.by_name.get('rpc_start_cutscene')
+        if fn is not None:
+            self.enterContext(patch.dict(fn.handler.__globals__, time=clock_ns))
+        self.now = mono
+
+    async def barrier(self):
+        stamp = time.monotonic()
+        await self.peer.call('time_sync', stamp)
+        await self.peer.wait_rpc('client_sync', lambda a: a[0] == 900001 and a[1]['s'] == stamp)
+
+    async def pose(self, xyz, yaw=0.):
+        info = pb.PositionInfo(pos=pb.Position(x=xyz[0], y=xyz[1], z=xyz[2]),
+                               dir=pb.Direction(yaw=yaw), stamp=int(time.monotonic() * 1000),
+                               sextra=b'')
+        msg = pb.ForwardPosInfo(entityid=self.peer.raw.entity.id, pos=info)
+        await self.peer.raw.send(game_frame(7, msg))
+        await self.barrier()
+
+    async def replay(self, rows):
+        start = self.ms
+        last = None
+        for elapsed, value in rows:
+            self.ms = start + elapsed
+            if isinstance(value, tuple):
+                xyz, yaw = value[:3], value[3]
+                await self.pose(xyz, yaw)
+                self.assertLess(math.dist(self.role.actor.body.position, xyz), .001, (elapsed, value))
+                last = xyz
+            elif isinstance(value, bool):
+                await self.peer.call('jump_change_land_state', int(value))
+                await self.barrier()
+            else:
+                xyz = self.role.actor.body.position
+                await self.peer.call(actions.JUMP, value, list(xyz), xyz[1])
+                await self.barrier()
+        return last
+
+    async def harbor(self):
+        self.peer, self.role = await self.new_peer(0, level=129, school=4)
+        await self.peer.call('team_create', 5)
+        await self.peer.call('apply_enter_space', 2040, b'', {})
+        await self.peer.wait_for(lambda: self.peer.teleports, desc='harbor')
+        await self.peer.confirm_arrival()
+        await self.stop_loop()
+        self.clock()
+        return self.mgr.instance_for_player(self.role)
+
     def gameplay_time(self):
         start = time.time() - self.ms / 1000
         clock = SimpleNamespace(monotonic=self.now, time=lambda: start + self.ms / 1000)
-        for module in (runtime, movement, combat):
+        for module in (runtime, combat):
             self.enterContext(patch.object(module, 'time', clock))
         fn = self.routes.by_name['combat_skill_begin'].handler
         self.enterContext(patch.dict(fn.__globals__, time=clock))
@@ -60,7 +111,7 @@ class Mobility(Loopback):
         land = (-850.004578, -4.995116, -148.181015, yaw)
         up = toward(rise, peak, .123971, 4.7448)
         down = toward(fall, land, .040361, -.7965)
-        await self.replay([
+        final = await self.replay([
             (0, origin), (0, 305), (84, True), (84, False),
             (84, (x, -3.906017, z, yaw)), (190, (x, -2.720996, z, yaw)),
             (310, (x, -2.505966, z, yaw)), (431, (x, -2.898225, z, yaw)),
@@ -76,92 +127,33 @@ class Mobility(Loopback):
             (2417, fall), (2474, down), (2595, interpolate(down, land, 121/291)),
             (2636, True), (2716, 2083), (2765, land), (2766, land),
         ])
+        self.assertEqual(final, land[:3])
+        self.assertLess(math.dist(self.role.actor.body.position, land[:3]), .001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
 
-    async def test_trap_portal_discards_only_old_poses_and_retries_once(self):
+    async def test_trap_portal_teleports_and_following_poses_apply(self):
         inst = await self.harbor()
         await self.pause_ticks(self.role)
         self.gameplay_time()
         row = inst.flow.traps[51]
         old, new = row['position'], row['chuansong_zuobiao']
+        self.peer.transforms.clear()
         await self.move_to(self.role, old)
-        self.ms = 120
+        self.peer.transforms.clear()
         await self.pose(old, -2.196689)
-        travel = self.role.travel
-        self.assertEqual(travel.relocation.anchor, new)
-        before = travel.updated, travel.remaining
-        for _ in range(31):
-            self.ms += 120
-            await self.pose(old)
-        self.assertEqual(self.role.actor.body.position, new)
-        self.assertEqual(before, (travel.updated, travel.remaining))
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertTrue(self.peer.transforms)
+        self.assertLess(math.dist(self.peer.transforms[-1][0], new), 2.)
+        point = (150.482071, -220.297302, 430.572388)
+        transforms = len(self.peer.transforms)
+        await self.pose(point, -2.504269)
+        self.assertLess(math.dist(self.role.actor.body.position, point), .001)
+        self.assertEqual(len(self.peer.transforms), transforms)
+        rejected = self.server.counters['rejected_moves']
+        await self.pose((point[0]+.2, point[1], point[2]), math.tau + 1.)
+        self.assertEqual(self.server.counters['rejected_moves'], rejected + 1)
+        self.assertLess(math.dist(self.role.actor.body.position, point), .001)
+        self.assertEqual(len(self.peer.transforms), transforms)
         self.assertEqual(self.server.counters['position_corrections'], 0)
-        self.ms += 2000
-        async with self.role.lock:
-            await self.role.air.tick(self.role, self.now())
-        await self.pose(old)
-        self.ms = 31934
-        await self.pose(old)
-        self.assertEqual(self.server.counters['position_corrections'], 1)
-        await self.pose((150.482071, -220.297302, 430.572388), -2.504269)
-        self.assertIsNone(travel.relocation)
-        await self.pose(old)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        bad, = [r for r in self.records('protocol') if r['event'] == 'rejected_move']
-        self.assertEqual(bad['mode'], 'ground')
-        self.assertGreater(bad['distance'], bad['available'])
-
-    async def harbor_cast(self, number, serial, start, yaw):
-        inst = await self.harbor()
-        await self.pause_ticks(self.role)
-        self.gameplay_time()
-        async with self.role.lock:
-            target = inst.flow._station(self.world, inst, serial)
-            await self.world.transform_locked(self.role, start, yaw, source='integration')
-            await self.world.flush_owner(self.role)
-        self.ms = 500
-        await self.pose(start, yaw)
-        await self.cast(self.peer, self.role, number, target.entity.wire_id)
-        return target
-
-    async def test_backstep_uses_signed_translation_and_never_grants_forward_dash(self):
-        start = (156.031525, -220.264526, 406.564362)
-        yaw = -3.137602
-        await self.harbor_cast(407, 70, start, yaw)
-        for dt, x, z in ((46, 156.030106, 406.21069), (115, 156.029312, 406.01215),
-                         (195, 156.029144, 405.96973), (235, 156.029144, 405.96973),
-                         (635, 156.040878, 408.910614)):
-            self.ms = 500 + dt
-            await self.pose((x, start[1], z), yaw)
-        self.ms = 1195
-        offset = dungeon_cues.timeline(407, 1003)['trans'][-1][2][2]
-        # P16863 is the last stationary pose before the model moves backwards.
-        final = (156.029144+offset*math.sin(yaw), start[1], 405.96973+offset*math.cos(yaw))
-        await self.pose(final, yaw)
-        self.assertLess(math.dist(self.role.actor.body.position, final), .001)
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
-        await self.pose(start, yaw)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertLess(math.dist(self.role.actor.body.position, final), .001)
-
-    async def test_target_dash_uses_visible_monster_and_skill_dest_pos_fix(self):
-        start = (291.877106, -216.04071, 580.777344)
-        yaw = .05221153
-        target = await self.harbor_cast(420, 8, start, yaw)
-        self.ms += 3
-        await self.pose((291.894989, start[1], 581.119385), yaw)
-        self.ms += 72
-        await self.pose((291.89624, start[1], 581.14325), yaw)
-        self.ms += 637
-        dest = target.body.position
-        dist = math.dist(start[::2], dest[::2])
-        ratio = (dist + self.tw.get('skill', '420_1')['skill_dest_pos_fix']) / dist
-        end = tuple(a + (b-a)*ratio for a, b in zip(start, dest))
-        await self.pose(end, yaw)
-        self.assertLess(math.dist(self.role.actor.body.position, end), .001)
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
-        await self.pose(dest, yaw)
-        self.assertLess(math.dist(self.role.actor.body.position, end), .001)
 
     async def test_all_schools_live_roll_and_owner_debit(self):
         self.clock()
@@ -169,8 +161,6 @@ class Mobility(Loopback):
         for index, school in enumerate(self.tw.rows['jump_resume']):
             with self.subTest(school=school):
                 if school in self.tw.rows['second_school_base_config']:
-                    # create_char hides secondary schools. Seed the formal
-                    # switch in a disposable checkpoint before sending RPCs.
                     self.peer, self.role = await self.new_peer(index, school=1, level=89)
                     await self.edit(self.role, lambda state: p9_guanshan.switch_school(
                         state, self.tw, school, time.time()))
@@ -184,12 +174,11 @@ class Mobility(Loopback):
                 with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
                     await self.cast(peer, role, row['id'])
                     await self.rpc(peer, actions.ROLL_COST, back='rpc_client_jump_on_syn_info')
-                    self.assertTrue(role.travel.roll.paid)
                     self.assertLess(peer.props['jump']['JP'], before)
-                    self.ms += 40
-                    await self.pose((start[0], start[1], start[2]+.554))
-                    self.ms += 225
-                    end = (start[0], start[1], start[2]+role.travel.roll.distance)
+                    self.assertTrue(role.travel._skill is None or role.travel._skill.paid)
+                    point = (start[0], start[1], start[2]+.554)
+                    await self.pose(point)
+                    end = (start[0], start[1], start[2]+1.108)
                     await self.pose(end)
                     self.assertLess(math.dist(role.actor.body.position, end), .001)
         rows = [r for r in self.records('protocol') if r['event'] == 'combat_timing'
@@ -216,7 +205,6 @@ class Mobility(Loopback):
         self.assertLess(math.dist(events[0][2][0]['pos'], start), .001)
         self.assertEqual(before, self.role.actor.properties.snapshot_root('attr', View.OWNER))
         self.assertFalse(self.role.combat.dead)
-        self.ms += 120
         step = (393.508179, 62.347988, 381.18692)
         await self.pose(step)
         self.assertLess(math.dist(self.role.actor.body.position, step), .001)

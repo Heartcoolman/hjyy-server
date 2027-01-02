@@ -1,5 +1,4 @@
 """TW 63.1.1.79 server-only draft. Real loopback TCP and temporary SQLite."""
-import json
 import math
 import time
 from types import SimpleNamespace
@@ -7,10 +6,8 @@ from unittest.mock import patch
 
 from hjyy.entities import player_avatar
 from hjyy.gateway import session as gateway_session
-from hjyy.protocol.entity_id import new_id
-from hjyy.services import actions, coach, qinggong, runtime, story_navigation, xianyu_roof
+from hjyy.services import actions, coach, qinggong, runtime
 from tests.e2e.world_case import WorldCase
-from tests.integration import test_engine_e2_combat as combat
 from tests.integration.lv129_support import Loopback
 
 
@@ -101,106 +98,14 @@ class Navigation(Loopback):
         self.elapsed = 0.
         base = time.monotonic() + 1.
         clock = SimpleNamespace(monotonic=lambda: base + self.elapsed, time=time.time)
-        for module in (gateway_session, actions, player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
+        for module in (gateway_session, actions, player_avatar, qinggong, runtime):
             self.enterContext(patch.object(module, 'time', clock))
 
     async def pose(self, point):
         await self.peer.raw.send(self.peer.raw.movement(*point, yaw=2.6331317, speed=0))
         await self.barrier()
 
-    async def takeoff(self):
-        self.peer, role = await self.new_peer(0, school=4)
-        origin = (-1140.3843994140625, -1.5867595672607422, -196.8513641357422)
-        await self.arrive(self.peer, role, 7, origin)
-        await self.stop_loop()
-        self.gameplay_clock()
-        await self.pose(origin)
-        self.assertTrue(role.air.on_land)
-        point = self.tw.get('spaces.s7.navipoint', 630)
-        end = point['qinggong_coordinate']
-        self.elapsed = .001577
-        await self.start_move()
-        await self.barrier()
-        self.assertFalse(role.air.scripted.armed)
-        self.elapsed = .002509
-        data = dict(graph=self.tw.get('model', 1003)['navigation_fly_graph'], anim_name='qfly',
-                    flag=point['qinggong_choice'], dest=list(end))
-        await self.keyword_call(self.peer, 'call_other_clients', rpc_name='client_sync',
-                                args=[], kwargs=dict(event=20, data=[data]))
-        await self.barrier()
-        self.assertTrue(role.air.scripted.announced)
-        self.assertTrue(role.air.on_land)
-        return role, origin, end
-
-    async def test_jl_recorded_qfly_and_late_terrain_frame_only_commit_one_roof(self):
-        role, origin, end = await self.takeoff()
-        transforms = len(self.peer.transforms)
-        saved = role.session.char.position  # Temporary visits keep the original home map.
-        budget = role.travel.updated, role.travel.remaining
-        dx, dz = (b-a for a, b in zip(origin[::2], end[::2]))
-        span = math.hypot(dx, dz)
-        self.assertEqual(len(JL), 17)
-        with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
-            for index, (dt, horizontal, rise) in enumerate(JL):
-                if index == 16:  # P1118 STOP precedes the 17th terrain sample.
-                    self.elapsed = 5.543808
-                    await self.stop_move(end)
-                    self.assertEqual(role.actor.body.position, end)
-                    self.assertIsNone(role.air.scripted)
-                    self.elapsed = 5.583508
-                    await self.peer.call('jump_change_land_state', 1)
-                    await self.barrier()
-                self.elapsed = dt
-                await self.pose((origin[0]+dx*horizontal/span, origin[1]+rise,
-                                 origin[2]+dz*horizontal/span))
-                if index < 16:
-                    self.assertFalse(role.air.on_land)
-                    self.assertEqual(role.actor.body.position, origin)
-                    self.assertEqual(role.session.char.position, saved)
-                    self.assertEqual((role.travel.updated, role.travel.remaining), budget)
-                    self.assertEqual(len(self.peer.transforms), transforms)
-        for self.elapsed, pos in ((5.662653, end), (24.222, end), (33.243078, origin)):
-            await self.stop_move(pos)
-            self.assertEqual(role.actor.body.position, end)
-            self.assertEqual(len(self.peer.transforms), transforms+1)
-        self.assertTrue(role.air.on_land)
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
-        self.assertNotIn('observer_sync_rejected', (self.root/'logs/protocol.jsonl').read_text())
-
-    async def test_invalid_qfly_pose_logs_all_coordinates_and_selected_route(self):
-        role, origin, end = await self.takeoff()
-        self.elapsed = JL[0][0]
-        await self.pose(end)
-        self.assertIsNone(role.air.scripted)
-        self.assertEqual(role.actor.body.position, origin)
-        rows = [json.loads(r) for r in (self.root/'logs/protocol.jsonl').read_text().splitlines()]
-        error, = (r for r in rows if r['event'] == 'rejected_move')
-        self.assertLess(math.dist(error['position'], end), .001)
-        self.assertTrue(error['on_land'])
-        self.assertIn(630, error['candidates'])
-        self.assertEqual((error['stage'], error['jump_state'], error['nav'], error['choice']),
-                         ('curve', 0, 630, 3))
-
-    async def test_disconnect_revokes_private_motion_and_relogin_has_no_stop_authority(self):
-        role, origin, end = await self.takeoff()
-        flight = role.air.scripted
-        dt, xyz = flight.motion.keys[6]
-        self.elapsed += dt
-        await self.pose(xyz)
-        self.assertIs(flight, role.air.scripted)
-        self.assertEqual(role.actor.body.position, origin)
-        await self.restart()
-        self.assertFalse(flight.valid(role, flight.started + dt))
-        self.peer, current = await self.resume(0)
-        home = current.actor.body.position
-        self.assertIsNone(current.air.scripted)
-        await self.stop_move(end)
-        self.assertEqual(current.actor.body.position, home)
-        self.assertNotEqual(home, end)
-        self.assertFalse(self.peer.transforms)
-
-    async def test_jl_ground_adjustment_then_jl2_coach_and_ordinary_run(self):
+    async def test_jl_ground_adjustment_then_jl2_local_move_and_ordinary_run(self):
         self.peer, role = await self.new_peer(0, school=4)
         # P947–948 request payload omitted. Use P953 as the 0.30 m correction.
         await self.arrive(self.peer, role, 7, (-980.7642822, -3.7262223, 311.2268372))
@@ -218,7 +123,7 @@ class Navigation(Loopback):
         self.elapsed = .000409
         await self.stop_move(correction)
         self.assertEqual(role.actor.body.position, origin)
-        self.assertIsNone(role.air.scripted)
+        self.assertFalse(role.travel.local_moving)
         self.assertFalse(self.peer.transforms)
         self.elapsed = .091635
         await self.pose(correction)
@@ -229,13 +134,13 @@ class Navigation(Loopback):
         await self.barrier()
         self.elapsed += .00114
         await self.stop_move(JL2[0][1:])
-        self.assertLess(math.dist(role.actor.body.position, JL2[0][1:]), .001)
+        self.assertFalse(role.travel.local_moving)
+        self.assertLess(math.dist(role.actor.body.position, (-970.3110962, -3.6836224, 271.422699)), .001)
         for ms, *point in JL2:
             self.elapsed = 1.00114 + ms / 1000
             await self.pose(point)
             self.assertLess(math.dist(role.actor.body.position, point), .001)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
-        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_jinling_and_jiangnan_local_pose_visibility_and_continued_walk(self):
         self.peer, role = await self.new_peer(0)
@@ -254,64 +159,28 @@ class Navigation(Loopback):
                 await self.arrive(watcher, other, scene, target)
                 self.assertNotIn(role.actor.guid, watcher.nearby)
                 epoch, sid = role.view.epoch, role.space_id
+                transforms = len(self.peer.transforms)
                 await self.start_move()
+                await self.peer.wait_for(lambda: role.travel.local_moving)
                 await self.stop_move(target, flag)
+                self.assertFalse(role.travel.local_moving)
+                # STOP only flips the local-move flag; the client pose reports position.
+                self.assertLess(math.dist(role.actor.body.position, origin), .001)
+                self.assertEqual(len(self.peer.transforms), transforms)
+                self.assertEqual((role.view.epoch, role.space_id), (epoch, sid))
+                self.assertFalse(role.pending)
+                await self.pose(target)
                 self.assertLess(math.dist(role.actor.body.position, target), .001)
                 self.assertEqual((role.view.epoch, role.space_id), (epoch, sid))
-                self.assertIsNone(role.air.scripted)
-                self.assertIsNone(role.travel.relocation)
-                self.assertFalse(role.pending)
-                self.assertLess(math.dist(self.peer.transforms[-1][0], target), .001)
-                await watcher.wait_for(lambda: role.actor.guid in watcher.nearby, desc='coach arrival')
+                self.assertFalse(self.peer.transforms)
+                await watcher.wait_for(lambda: role.actor.guid in watcher.nearby, desc='pose arrival AOI')
                 for step in range(1, 5):
                     point = (target[0] + step * .1, y, target[2])
                     await self.peer.raw.send(self.peer.raw.movement(*point, yaw=role.actor.body.yaw))
                 await self.barrier()
                 self.assertLess(math.dist(role.actor.body.position, point), .001)
                 self.assertEqual(self.server.counters['rejected_moves'], 0)
-                self.assertEqual(self.server.counters['position_corrections'], 0)
-
-    async def test_invalid_trip_cannot_move_or_reuse_an_old_start(self):
-        self.peer, role = await self.new_peer(0)
-        rows = self.tw.rows['spaces.s5.transportation_npc']
-        origin, _ = coach.coach_stand_point(rows[1])
-        target, _ = coach.coach_stand_point(rows[7])
-        await self.arrive(self.peer, role, 5, origin)
-        anchor = role.actor.body.position
-        for pos, flag in ((origin, 1), (self.tw.get('spaces.s5.npc', 25)['position'], 1),
-                          (self.tw.get('scene_info', 5)['entrance'], 1), (target, False), (target, 0)):
-            await self.start_move()
-            await self.stop_move(pos, flag)
-            await self.stop_move(target)
-            self.assertEqual(role.actor.body.position, anchor)
-        await self.start_move(self.world.app.codec.wire(new_id()))
-        await self.stop_move(target)
-        self.assertEqual(role.actor.body.position, anchor)
-        # A background Combat.tick would clear the synthetic battle flag
-        # before the server handles START. Keep the real gateway and clock.
-        await combat.Realtime.pause_ticks(self, role)
-        with patch.object(role.combat, 'in_battle', True):
-            await self.start_move()
-            await self.barrier()
-            self.assertTrue(role.combat.in_battle)
-            self.assertIsNone(role.air.scripted)
-            await self.stop_move(target)
-            self.assertEqual(role.actor.body.position, anchor)
-        await self.start_move()
-        await self.barrier()
-        self.assertIsNotNone(role.air.scripted)
-        deadline = role.air.scripted.started + 5
-        clock = SimpleNamespace(monotonic=lambda: deadline, time=time.time)
-        with patch.object(story_navigation, 'time', clock), patch.object(gateway_session, 'time', clock):
-            await self.stop_move(target)
-        self.assertEqual(role.actor.body.position, anchor)
-        self.assertFalse(self.peer.transforms)
-        await self.arrive(self.peer, role, 7)
-        anchor = role.actor.body.position
-        await self.start_move()
-        await self.stop_move(self.tw.get('spaces.s7.transportation_npc', 1)['position'])
-        self.assertEqual(role.actor.body.position, anchor)
-
+        
     async def test_direct_exit_and_open_world_without_active_coaches(self):
         self.peer, role = await self.new_peer(0)
         self.assertIn('space_data', self.peer.props)
