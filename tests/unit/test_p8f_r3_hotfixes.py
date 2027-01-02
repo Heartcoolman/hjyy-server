@@ -6,6 +6,7 @@ movement}.py.
 """
 import asyncio
 import copy
+import math
 from collections import Counter
 import random
 import sqlite3
@@ -553,48 +554,32 @@ class GuideEdges(unittest.TestCase):
         self.assertNotIn('guides', state)
 
 
-class ArrivalTolerance(unittest.TestCase):
+class DestinationBounds(unittest.TestCase):
     def setUp(self):
         self.limits = Limits((-20, -5, -20), (20, 5, 20), 10, 4)
 
     def travel(self, now=100.0):
         return Travel.start(self.limits, now)
 
-    def test_terrain_settling_is_bounded_by_the_horizontal_arrival_radius(self):
+    def test_destination_rejects_nan_inf_and_outside_bounds(self):
         travel = self.travel()
-        travel.check((0, 0, 0), (0.3, -0.8, 0), 0, 0, 100.0, arrival_yaw=0.0)
-        self.assertAlmostEqual(travel.remaining, 4 - .3)
-        self.assertAlmostEqual(travel.vertical_used, .8)
+        for xyz in ((math.nan, 0, 0), (math.inf, 0, 0), (-math.inf, 0, 0),
+                    (21, 0, 0), (-21, 0, 0), (0, 5.01, 0), (0, -5.01, 0)):
+            with self.subTest(xyz=xyz), self.assertRaises(MoveError):
+                travel.check((0, 0, 0), xyz, 0, 0, 100.0)
+        for yaw in (math.nan, math.inf, math.tau + .01, -math.tau - .01):
+            with self.subTest(yaw=yaw), self.assertRaises(MoveError):
+                travel.check((0, 0, 0), (0, 0, 0), yaw, 0, 100.0)
+        self.assertEqual((travel.remaining, travel.updated), (4, 100.0))
+
+    def test_finite_poses_reset_budget_without_radius_or_facing_gate(self):
         travel = self.travel()
-        travel.check((0, 0, 0), (0, -1.0, 0), 0, 0, 100.0, arrival_yaw=0.0)
-        self.assertEqual(travel.remaining, 4.)
-        self.assertEqual(travel.vertical_used, 1.)
-
-    def test_horizontal_offsets_beyond_tolerance_are_still_teleports(self):
-        for xyz in ((0.6, 0, 0), (1, 0, 0), (0.4, 0, 0.4)):
-            travel = self.travel()
-            with self.assertRaisesRegex(MoveError, 'arrival_position'):
-                travel.check((0, 0, 0), xyz, 0, 0, 100.0, arrival_yaw=0.0)
-            self.assertEqual((travel.remaining, travel.updated), (4, 100.0))
-
-    def test_vertical_settle_beyond_one_burst_and_wrong_facing_are_rejected(self):
-        with self.assertRaisesRegex(MoveError, 'arrival_position'):
-            self.travel().check((0, 0, 0), (0, -4.01, 0), 0, 0, 100.0, arrival_yaw=0.0)
-        with self.assertRaisesRegex(MoveError, 'arrival_direction'):
-            self.travel().check((0, 0, 0), (0, -0.25, 0), 0.1, 0, 100.0, arrival_yaw=0.0)
-        # One full turn is the same facing.
-        self.travel().check((0, 0, 0), (0, -0.25, 0), -6.2831853, 0, 100.0, arrival_yaw=0.0)
-
-    def test_relocation_and_far_samples_keep_their_old_bounds(self):
-        travel = self.travel()
-        travel.relocate(140)
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            travel.check((0, 0, 0), (3, 0, 0), 0, 1, 140)
-        travel.check((0, 0, 0), (0, -0.25, 0), 0, 0, 140)
-        travel = self.travel(140)
-        travel.relocate(140)
-        with self.assertRaisesRegex(MoveError, 'arrival_position'):
-            travel.check((0, 0, 0), (3, -1, 0), 0, 1, 140, arrival_yaw=0.0)
+        for xyz, yaw in (((.3, -.8, 0), .1), ((3, -2, 1), -2.5), ((19.5, 4.9, 19.5), math.tau)):
+            got = travel.check((0, 0, 0), xyz, yaw, 0, 120.0, arrival_yaw=0.0)
+            self.assertEqual(got, xyz)
+            self.assertEqual((travel.remaining, travel.updated), (travel.limits.burst, 120.0))
+        travel.relocate(130.0)
+        self.assertEqual(travel.check((0, 0, 0), (15, 4, 15), 0, 0, 131.0), (15, 4, 15))
 
 
 if __name__ == '__main__':

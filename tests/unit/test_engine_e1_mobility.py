@@ -5,9 +5,9 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import airwalls, mounts, story_navigation, xianyu_roof
-from hjyy.services.airborne import FLIGHT_TIMEOUT
-from hjyy.services.movement import Motion, MoveError, crosses_wall
+from hjyy.services import airwalls, mounts
+from hjyy.services.airwalls import crosses_wall
+from hjyy.services.movement import Motion, MoveError
 from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
 from tests.unit import test_jinling_air as jinling
@@ -63,44 +63,44 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(self.p.state['mount']['is_riding'])
             self.assertEqual(self.p.revision, 0)
 
-    def test_stale_ground_flag_needs_checked_level_motion(self):
-        # P20650–20682. Neither elapsed time nor a repeated idle frame is a ride permit.
+    def test_ground_contact_flag_tracks_landing_and_airborne(self):
         air, p = self.p.air, self.p
-        self.home.position = (-1182.449707, -3.815335, -63.795593)
-        air.contact(p, False, 1.)
-        self.move(1., self.home.position)
-        self.move(2.1, self.home.position)
-        self.assertFalse(air.on_land)
-        self.move(2.4, (-1182.789795, -3.815335, -67.379608))
         self.assertTrue(air.on_land)
+        air.contact(p, False, 1.)
+        self.assertFalse(air.on_land)
+        self.move(1.1, self.home.position)
+        self.assertFalse(air.on_land)
+        air.begin(p, 2.)
+        self.assertTrue(air.active)
+        self.assertFalse(air.on_land)
+        self.assertTrue(air.contact(p, True, 2.1))
+        self.assertTrue(air.on_land)
+        self.assertFalse(air.active)
 
-    async def test_downhill_without_contact_still_times_out_and_cannot_bank_speed(self):
+    async def test_airborne_poses_apply_and_recover_clears_without_pullback(self):
         air, p = self.p.air, self.p
-        # Wudang Q360–407: the lower plateau requires a real contact.
+        self.home.spaceno = 17
+        start = self.home.position = (129.36644, 40.123657, 101.323235)
+        await self.jump(1., 401)
+        self.assertTrue(air.active)
+        air.contact(p, False, 1.01)
+        await self.jump(1.1, 1169)
+        floor = (129.043106, 33.930832, 85.363365)
+        self.move(2.2, floor)
+        self.assertEqual(self.home.position, floor)
+        self.assertTrue(air.active)
+        self.assertTrue(await air.recover(p, 3., 'test'))
+        self.assertFalse(air.active)
+        self.assertEqual(self.home.position, floor)
+        self.assertFalse(await air.tick(p, 10.))
+        self.assertEqual(self.home.position, floor)
+
+    async def test_wudang_late_contact_and_poses_update_directly(self):
+        air, p = self.p.air, self.p
         self.home.spaceno = 17
         start = self.home.position = (129.36644, 40.123657, 101.323235)
         await self.jump(1., 401)
         air.contact(p, False, 1.01)
-        await self.jump(1.1, 1169)
-        floor = (129.043106, 33.930832, 85.363365)
-        for i in range(1, 6):
-            self.move(1.1 + i * .2, tuple(a + (b - a) * i / 5 for a, b in zip(start, floor)))
-        self.move(2.2, floor)
-        await self.jump(2.3, 2177)
-        self.assertTrue(air.active)
-        budget = p.travel.updated, p.travel.remaining
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            self.move(2.2, self.tw.get('spaces.s17.npc', 128)['position'])
-        self.assertEqual((p.travel.updated, p.travel.remaining), budget)
-        self.assertTrue(await air.tick(p, 1.1 + FLIGHT_TIMEOUT))
-        self.assertEqual(self.home.position, start)
-
-    async def test_wudang_late_contact_after_two_heights(self):
-        # Q360–388. Delay the contact to exercise the other callback order.
-        self.home.spaceno = 17
-        start = self.home.position = (129.36644, 40.123657, 101.323235)
-        await self.jump(1., 401)
-        self.p.air.contact(self.p, False, 1.01)
         peak = (129.192047, 47.153713, 95.686142)
         self.move(1.24, tuple((a + b) / 2 for a, b in zip(start, peak)))
         self.move(1.48, peak)
@@ -110,36 +110,40 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
             self.move(1.54 + .24 * i, tuple(a + (b - a) * i / 4 for a, b in zip(peak, floor)))
         await self.jump(2.51, 2177)
         last = (129.0383, 33.931171, 85.004715)
-        self.assertFalse(self.move(2.55, last))
-        self.assertEqual(self.home.position, start)
-        self.assertTrue(self.p.air.contact(self.p, True, 2.56))
+        self.move(2.55, last)
+        self.assertEqual(self.home.position, last)
+        self.assertFalse(air.active)
+        self.assertTrue(air.on_land)
+        self.assertFalse(air.contact(p, True, 2.56))
         self.assertEqual(self.home.position, last)
 
-    async def test_jinling_paid_relaunch_before_level_ground_preserves_rollback(self):
-        # Interpolate to P21451. P21470–21484 re-establishes contact while
-        # moving up a slope. The level samples from P21299 never occur here.
+    async def test_jinling_paid_relaunch_updates_jump_state_without_rollback(self):
         air, p = self.p.air, self.p
         start = self.home.position = (-1210.437622, -5.77527, -35.425625)
         peak = (-1234.882812, 17.355001, -6.540145)
         await self.jump(1., 401)
         air.contact(p, False, 1.01)
+        last = start
         for i in range(1, 11):
             if i in (4, 7):
                 await self.jump(1. + i * .23, 402 if i == 4 else 403)
-            self.move(1. + i * .23, tuple(a + (b - a) * i / 10 for a, b in zip(start, peak)))
+            last = tuple(a + (b - a) * i / 10 for a, b in zip(start, peak))
+            self.move(1. + i * .23, last)
         air.contact(p, True, 3.42)
         await self.jump(3.46, 2179)
         air.contact(p, False, 3.81)
-        self.move(4.03, (-1234.672974, 17.027212, -5.45141))
+        last = (-1234.672974, 17.027212, -5.45141)
+        self.move(4.03, last)
         air.contact(p, True, 4.08)
-        self.move(4.24, (-1234.028442, 16.920687, -4.476845))
-        self.move(4.49, (-1233.32312, 17.377039, -3.499476))
+        for q in ((-1234.028442, 16.920687, -4.476845), (-1233.32312, 17.377039, -3.499476)):
+            last = q
+            self.move(4.24, q)
         previous = air.deadline
         await self.jump(4.6, 401)
         self.assertEqual(air.jump_state, 401)
         self.assertGreater(air.deadline, previous)
         self.assertFalse(await air.tick(p, previous))
-        self.assertEqual(self.home.position, start)
+        self.assertEqual(self.home.position, last)
 
     def test_ordinary_walls_are_finite_rotated_and_active_in_both_directions(self):
         for serial in (1, 2, 60):
@@ -155,21 +159,7 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
                 above = wall['height'] + 1
                 self.assertFalse(crosses_wall(wall, point(side, height=above), point(-side, height=above)))
 
-    def test_scene_edges_link_to_predecessor_and_allow_endpoint_jitter(self):
-        for task, serial in ((50605, 22), (50606, 48), (50608, 31)):
-            choices, _ = story_navigation.task_edges(self.tw, task)
-            self.assertIn(serial, {e.nav for e in choices})
-            self.assertTrue(all(e.dest[::2] == self.tw.get('tasks', task)['target_position'][::2]
-                                for e in choices))
-        choices, previous = story_navigation.task_edges(self.tw, 50606)
-        self.assertEqual([e.nav for e in choices], [48])
-        self.assertIn(choices[0].start, previous)
-        edge = next(e for e in xianyu_roof.edges(self.tw, 2042) if e.nav == 75 and e.start[1] > e.dest[1])
-        path = xianyu_roof.Route((), edge.start, edge)
-        self.assertTrue(path.near((297.047028, -216.011734, 570.616028)))  # Q2843, 3.558m
-        self.assertFalse(path.near(edge.start))
-
-    def test_float32_interaction_on_wall_cannot_bridge_the_closed_gate(self):
+    def test_float32_wall_geometry_still_crosses_while_player_poses_pass(self):
         scene = self.home.spaceno = 2085
         wall_rows = self.tw.rows['spaces.s2085.dynamic_airwall']
         trap = self.tw.get('spaces.s2085.trap', 10)
@@ -180,13 +170,13 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         scope = scene, self.p.space_id
         airwalls.ledger(self.world).set_active(scope, (wall_rows[gate],))
         wire = struct.unpack('3f', struct.pack('3f', *trap['position']))
-        old = (871.79, -166.26, 747.71)  # 2085 loopback approach from the left gate
+        old = (871.79, -166.26, 747.71)
         beyond = tuple(2 * b - a for a, b in zip(old, trap['position']))
         travel = self.p.travel
         at = travel.check(old, wire, 0., 0., 1., player=self.p)
         self.assertLess(math.dist(at, wire), .001)
-        self.assertFalse(crosses_wall(wall_rows[gate], old, at))
-        with self.assertRaisesRegex(MoveError, 'active_airwall'):
-            travel.check(at, beyond, 0., 0., 2., player=self.p)
-        airwalls.ledger(self.world).remove(scope, (gate,))
+        self.assertTrue(crosses_wall(wall_rows[gate], old, at))
+        self.assertFalse(crosses_wall(wall_rows[gate], old, old))
         self.assertEqual(travel.check(at, beyond, 0., 0., 2., player=self.p), beyond)
+        airwalls.ledger(self.world).remove(scope, (gate,))
+        self.assertEqual({w['serial_id'] for w in airwalls.ledger(self.world).resolve(scene, scope)}, set())

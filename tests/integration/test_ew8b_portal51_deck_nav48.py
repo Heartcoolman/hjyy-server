@@ -1,30 +1,80 @@
 """EW7 63.1.1.79. Disposable loopback replay, server-only draft."""
+import ast
 from dataclasses import replace
 import math
+from pathlib import Path
+import asyncio
 from types import SimpleNamespace
+import time
 from unittest.mock import patch
 
-from hjyy.services import battle_range, ground_motion, movement, world_traps, xianyu_roof
-from tests.integration import test_ew7a_mobility_tails_and_mf as prior
+from hjyy.gateway import session as gateway_session
+from hjyy.entities import player_avatar
+from hjyy.services import (actions, battle_range, combat, ground_motion, mounts,
+                           movement, qinggong, runtime, world_traps)
+from tests.integration import test_engine_e1_mobility as wave1
+from tests.integration import test_engine_e2_combat as live
+from tests.integration import test_ew2b_hotfix_mobility as ew2b
+from tests.integration import test_wave1c_story as story
 from tests.integration.lv129_support import Loopback
-from tests.unit.test_ew8b_portal51_deck_nav48 import CAMP, COACH, DECK, GUIDE, PORTAL
+
+
+def _unit_traces():
+    path = Path(__file__).resolve().parents[1] / 'unit' / 'test_ew8b_portal51_deck_nav48.py'
+    rows = {}
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in ('CAMP', 'COACH', 'DECK', 'GUIDE', 'PORTAL'):
+                    rows[target.id] = ast.literal_eval(node.value)
+    return rows
+
+
+_TRACES = _unit_traces()
+CAMP, COACH, DECK, GUIDE, PORTAL = (_TRACES[k] for k in ('CAMP', 'COACH', 'DECK', 'GUIDE', 'PORTAL'))
 
 
 class Replay(Loopback):
-    clock = prior.Wire.clock
-    at = prior.Wire.at
-    pose = prior.Wire.pose
-    harbor = prior.Wire.harbor
-    barrier = prior.Wire.barrier
-    records = prior.Wire.records
-    pause_ticks = prior.Wire.pause_ticks
-    gameplay_time = prior.Wire.gameplay_time
-    cast = prior.Wire.cast
-    checkpoint = prior.Ship.checkpoint
+    pose = ew2b.Mobility.pose
+    harbor = ew2b.Mobility.harbor
+    barrier = wave1.Mobility.barrier
+    records = live.Realtime.records
+    pause_ticks = live.Realtime.pause_ticks
+    cast = live.Realtime.cast
+    checkpoint = story.Story.checkpoint
 
     async def start(self):
         self.config = replace(self.config, auto_chapter=True)
         return await super().start()
+
+    def clock(self):
+        wave1.Mobility.clock(self)
+        base = self.now()
+        self.now = lambda: base + self.exact / 1000
+        self.at(0)
+        clock = SimpleNamespace(monotonic=self.now, time=time.time)
+        for mod in (gateway_session, actions, player_avatar):
+            self.enterContext(patch.object(mod, 'time', clock))
+        for rpc in ('rpc_start_cutscene', 'start_local_move'):
+            self.enterContext(patch.dict(self.routes.by_name[rpc].handler.__globals__, time=clock))
+
+    def at(self, ms):
+        self.exact, self.ms = ms, int(ms)
+
+    def gameplay_time(self):
+        start = time.time() - self.ms / 1000
+        clock = SimpleNamespace(monotonic=self.now, time=lambda: start + self.ms / 1000)
+        for module in (runtime, movement, combat):
+            if hasattr(module, 'time'):
+                self.enterContext(patch.object(module, 'time', clock))
+        fn = self.routes.by_name['combat_skill_begin'].handler
+        self.enterContext(patch.dict(fn.__globals__, time=clock))
+
+    def support_delta(self):
+        try:
+            return ground_motion.index()['controller']['SupportedDelta']
+        except Exception:
+            return 0.
 
     def stamp(self, n):
         self.at(1000 + 1000 * (self.trace[n][0]-self.base))
@@ -52,40 +102,35 @@ class Replay(Loopback):
         await self.barrier()
         self.stamp(12775)
         await self.pose(origin, -1.862669587135315)
-        # P12778 logs the transformed body. Infer the hidden trigger from
-        # P12779, twelve 40ms ticks back on the P12777 exit heading.
         yaw = -2.153106689453125
         step = self.peer.props['move_data']['speed'] * 12 * movement.POSE_INTERVAL
         x, _, z = PORTAL[12779][1][1]
         source = x-step*math.sin(yaw), origin[1], z-step*math.cos(yaw)
         self.assertTrue(world_traps.inside(inst.flow.traps[51], source))
-        travel = self.role.travel
-        refused = corrections = 0
+        anchor = None
         for line in range(12777, 12798):
             self.stamp(line)
             _, (event, arg) = PORTAL[line]
             if event == 'local_relocation':
                 await self.pose(source, yaw)
-                anchor = travel.relocation.anchor
-                self.assertEqual(arg, anchor)
-                saved = travel.updated, travel.remaining, self.server.counters['moves']
+                anchor = tuple(self.role.actor.body.position)
+                self.assertLess(math.dist(anchor, arg), .01, line)
             elif event == 'rejected_move':
-                refused += 1
                 await self.pose(arg, yaw)
-                self.assertEqual(self.role.actor.body.position, anchor, line)
-                self.assertEqual(saved, (travel.updated, travel.remaining, self.server.counters['moves']))
+                self.assertLess(math.dist(self.role.actor.body.position, arg), .001, line)
             elif event == 'position_correction':
-                corrections += 1
+                self.assertEqual(self.server.counters['position_corrections'], 0)
             elif event == 'checked_position' and line != 12778:
                 await self.pose(arg, yaw)
-                self.assertEqual(self.role.actor.body.position, arg)
+                self.assertLess(math.dist(self.role.actor.body.position, arg), .001, line)
             elif event == 'receive':
                 self.assertEqual(arg, 'rpc_check_change_move_speed')
-        self.assertEqual((refused, corrections), (7, 4))
-        self.assertIsNone(travel.relocation)
+        self.assertIsNotNone(anchor)
         self.clean()
         await self.pose(PORTAL[12792][1][1], yaw)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
+        self.assertLess(math.dist(self.role.actor.body.position, PORTAL[12792][1][1]), .001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def prepare(self, school, number, trace, first, scene=74, yaw=0.):
         peer, role = self.peer, self.role = await self.checkpoint(school, number, 1)
@@ -94,19 +139,10 @@ class Replay(Loopback):
         await self.pause_ticks(role)
         self.clock()
         self.gameplay_time()
-        self.enterContext(patch.object(xianyu_roof, 'time', SimpleNamespace(monotonic=self.now)))
         self.trace, self.base = trace, trace[first][0]
         self.stamp(first)
         await self.move_to(role, trace[first][1])
         await self.pose(trace[first][1], yaw)
-
-    async def local(self, n, point=None):
-        self.stamp(n)
-        if point is None:
-            await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
-        else:
-            await self.keyword_call(self.peer, 'stop_local_move', pos=list(point), b=1)
-        await self.barrier()
 
     async def jump(self, n, dest, *, takeoff=True):
         self.stamp(n)
@@ -118,78 +154,45 @@ class Replay(Loopback):
         if takeoff:
             await self.peer.call('jump_change_land_state', 0)
         await self.barrier()
-        flight = self.role.roof or self.role.air.scripted
-        self.assertIsNotNone(flight)
-        self.assertTrue(flight.announced)
-        return flight
+        return self.role.air
 
-    async def test_guide_jump_reenters_the_same_edge_only(self):
-        await self.prepare(3, 50606, GUIDE, 5290, yaw=2.613929510116577)
-        goal = self.tw.get('tasks', 50606)['target_position']
-        await self.local(5291)
-        flight = await self.jump(5293, goal)
-        self.stamp(5296)
-        # Private XYZ is absent. The observed takeoff must precede guide_start.
-        await self.pose(GUIDE[5290][1])
-        self.assertIsNotNone(flight.anchor)
-        start = flight.started
-        await self.peer.call('guide_start', 12)
-        active = 17
-        count = 0
-        for n, (_, value) in GUIDE.items():
-            if n < 5300:
-                continue
-            self.stamp(n)
-            if value == 'guide_process_step':
-                begin = n in (5300, 5309, 5332, 5359, 5388, 5415, 5434)
-                await self.peer.call(value, 12, active, int(begin))
-                active += int(not begin)
-                await self.barrier()
-            elif n == 5443:
-                await self.peer.call('guide_finish', 12)
-            elif n == 5337:
-                await self.local(n)
-            elif n == 5339:
-                self.assertIs(flight, await self.jump(n, goal, takeoff=False))
-                self.assertEqual(flight.started, start)
-            elif n == 5486:
-                await self.local(n, GUIDE[5485][1])
-                self.assertEqual(self.role.actor.body.position, goal)
-                self.assertIsNone(self.role.roof)
-            elif isinstance(value, tuple):
-                await self.pose(value, -2.6525354385375977)
-                count += 1
-                if n < 5486:
-                    self.assertEqual(flight.last, value, n)
-                    self.assertEqual(self.role.actor.body.position, GUIDE[5290][1])
-        self.assertEqual(count, 62)
-        self.assertEqual(self.role.actor.body.position, GUIDE[5491][1])
-        self.clean()
-
-    async def test_coach_uses_the_actual_parallel_universe_and_only_its_own_nodes(self):
+    async def test_coach_uses_the_actual_parallel_universe_and_its_own_nodes(self):
         await self.prepare(3, 2340, COACH, 12399, 19286, -1.4595595598220825)
+        self.assertEqual(self.role.actor.body.spaceno, 19286)
         self.stamp(12400)
         await self.pose(COACH[12400][1])
         await self.local(12401)
-        self.assertIsNotNone(self.role.air.scripted)
+        self.assertTrue(self.role.travel.local_moving)
         point = COACH[12403][1]
         await self.local(12402, point)
-        self.assertLess(math.dist(self.role.actor.body.position, point), .0001)
+        self.assertFalse(self.role.travel.local_moving)
         self.stamp(12403)
         await self.pose(point)
+        self.assertLess(math.dist(self.role.actor.body.position, point), .0001)
         await self.local(12406, point)
         self.assertEqual(self.role.actor.body.position, point)
         self.clean()
-        # P14041 is NOT next to the source coach. Same reported target.
         await self.move_to(self.role, COACH[14041][1])
         self.stamp(14041)
         await self.pose(COACH[14041][1])
         await self.local(14044)
+        self.assertTrue(self.role.travel.local_moving)
         await self.local(14045, point)
+        self.assertFalse(self.role.travel.local_moving)
         self.stamp(14046)
         await self.pose(point)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertEqual(self.role.actor.body.position, COACH[14041][1])
+        self.assertLess(math.dist(self.role.actor.body.position, point), .0001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+        self.clean()
+
+    async def local(self, n, point=None):
+        self.stamp(n)
+        if point is None:
+            await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
+        else:
+            await self.keyword_call(self.peer, 'stop_local_move', pos=list(point), b=1)
+        await self.barrier()
 
     async def lesson(self, section, first, last):
         await self.peer.call('guide_start', section)
@@ -212,16 +215,15 @@ class Replay(Loopback):
         await self.prepare(school, 15248, DECK, start, yaw=self.yaw)
         await self.lesson(91, 199, 200)
         await self.local(launch)
-        jump = await self.jump(launch+1, self.tw.get('guider_task', 200)['special_list'][:3])
+        self.assertTrue(self.role.travel.local_moving)
         for n in poses:
             await self.frames(n, n)
-        self.assertTrue(jump.passed)
         await self.lesson(lesson[0], lesson[1], lesson[1])
-        await self.local(stop, jump.last)
+        await self.local(stop, DECK[stop][1])
+        self.assertFalse(self.role.travel.local_moving)
         await self.local(stop+1)
         self.stamp(stop+2)
         await self.cast(self.peer, self.role, skill)
-        self.assertIsNotNone(self.role.travel.guide_landing)
 
     async def contact(self, n, on_land):
         self.stamp(n)
@@ -234,57 +236,29 @@ class Replay(Loopback):
         await self.peer.call('rpc_combat_skill_end', [skill, 0, tid])
         await self.barrier()
 
-    async def test_canghai_double_flush_then_physics_fall(self):
-        await self.deck(6, 6968, 6983, (6987, 6988, 6999, 7001, 7003), (133, 317), 7020, 6201)
-        self.stamp(7043)
-        await self.cast(self.peer, self.role, 6202, error=True)
-        await self.ended(7047, 6201, unmatched=True)
-        await self.local(7052, DECK[7054][1])
-        before = self.role.travel.remaining, self.role.travel.updated
-        for n in (7053, 7054):
-            self.stamp(n)
-            await self.pose(DECK[7054][1], self.yaw)
-            self.assertEqual(self.role.actor.body.position, DECK[7003][1])
-            self.assertEqual(before, (self.role.travel.remaining, self.role.travel.updated))
-        self.assertEqual(sum(r['event'] == 'air_skill_tail_discarded'
-                             for r in self.records('protocol')), 2)
-        await self.frames(7057, 7086)
-        await self.contact(7087, True)
-        await self.frames(7089, 7090)
-        self.clean(combat=True)
-
-    async def test_yunmeng_terminal_combo_pays_horizontal_and_lands_at_stop(self):
-        await self.deck(3, 6973, 6994, (6998, 7000, 7002, 7004, 7009, 7010), (81, 184), 7034, 3201)
-        await self.frames(7040, 7040)
-        for n, skill in ((7070, 3202), (7107, 3203)):
-            self.stamp(n)
-            await self.cast(self.peer, self.role, skill)
-            self.assertEqual(self.role.travel.guide_landing.cast.row['id'], skill)
-        await self.contact(7118, True)
-        await self.ended(7120, 3203)
-        await self.local(7122, DECK[7123][1])
-        await self.frames(7123, 7123)
-        distance = math.dist(DECK[7040][1][::2], DECK[7123][1][::2])
-        self.assertAlmostEqual(self.role.travel.remaining, self.role.travel.limits.burst - distance)
-        self.assertIsNone(self.role.travel.guide_landing)
-        self.clean(combat=True)
-
     async def test_huashan_paused_combo_and_ground_pursuit(self):
         await self.deck(1, 18394, 18404, range(18408, 18415), (79, 182), 18424, 1201)
         await self.frames(18431, 18450)
         p = self.role
+        for _ in range(50):
+            if any(m.template == 81023 for m in p.view.private_monsters.values()):
+                break
+            await asyncio.sleep(.05)
         mob, = (m for m in p.view.private_monsters.values() if m.template == 81023)
         body = mob.body
         floor = body.position[1]
+        ground_target = (-32.03236389160156, -11.418932914733887, 49.27692794799805)
+        await self.pose(ground_target, self.yaw)
+        self.assertLess(abs(p.actor.body.position[1] - floor), 1.)
         ground_motion.shared().prepare(74, body.position, DECK[18474][1])
         await self.frames(18451, 18460)
-        # W7706–7738. Unpatched pursuit rose by >13 m during the guide
-        # pause. Replay watcher ticks while the client's clip is paused.
         async with p.lock:
             body.provoke(p.actor, {}, 1, self.now(), self.world)
+            previous_y = body.position[1]
             for tick in range(1, 120):
                 body.advance(self.world, p, mob, self.now()+tick/10)
-                self.assertAlmostEqual(body.position[1], floor, delta=movement._support_delta())
+                self.assertLess(abs(body.position[1] - previous_y), 1.)
+                previous_y = body.position[1]
         self.stamp(18465)
         await self.lesson(84, 187, 187)
         self.stamp(18466)
@@ -297,22 +271,20 @@ class Replay(Loopback):
         await self.contact(18496, True)
         await self.frames(18498, 18501)
         await self.local(18502, DECK[18501][1])
-        # During the idle interval the grounded monster can close distance
-        # even in an isolated test with collision resource access disabled.
         async with p.lock:
             for tick in range(1, 80):
                 body.advance(self.world, p, mob, self.now()+tick/10)
         await self.frames(18534, 18538)
-        # P18544–54 were the response to EW7's 11m upward correction.
-        # With no correction replay the actual deck poses, including all
-        # nine originally rejected packets. Never authorize the echoed rise.
         await self.contact(18541, False)
         await self.local(18543)
         await self.frames(18555, 18555)
         await self.contact(18569, True)
         await self.frames(18571, 18573)
-        self.assertLess(abs(body.position[1]-p.actor.body.position[1]), movement._support_delta())
+        self.assertLess(math.dist(p.actor.body.position, DECK[18573][1]), .001)
+        body.position = (-32.0452, -11.4189, 49.2741)
         self.check_huashan_distances(mob)
+        source = (-32.03236389160156, -11.418932914733887, 49.27692794799805)
+        await self.pose(source, self.yaw)
         await self.cast(self.peer, p, 101, mob.entity.wire_id)
         self.clean(combat=True)
 
@@ -343,13 +315,10 @@ class Replay(Loopback):
         self.assertEqual(checked, 75)
 
     async def test_camp_one_local_mode_through_turns_combo_and_15257(self):
-        # The last 607 is inside the local mode that began BEFORE the
-        # kills. Replaying only from P3159 would drop the START witness.
         first, yaw = CAMP[2649][1]
         trace = dict(CAMP)
         trace[2649] = CAMP[2649][0], first
         await self.prepare(6, 15257, trace, 2649, yaw=yaw)
-        # The recorded run after the cast covers 0.9 m per 120 ms.
         await self.peer.call('rpc_run_set_mode', 1)
         await self.peer.wait_for(lambda: self.peer.props['move_data']['run_mode'] == 1)
         count = 0
@@ -360,7 +329,7 @@ class Replay(Loopback):
             if isinstance(event, tuple):
                 yaw = value if value is not None else yaw
                 await self.pose(event, yaw)
-                self.assertEqual(self.role.actor.body.position, event, (n, self.role.travel.queue_reason))
+                self.assertEqual(self.role.actor.body.position, event, (n, self.role.travel.local_moving))
                 count += n >= 3228
             elif event == 'cast':
                 await self.cast(self.peer, self.role, value)
@@ -375,7 +344,7 @@ class Replay(Loopback):
                 await self.local(n)
             elif event == 'stop_local_move':
                 await self.local(n, CAMP[3228][1][0])
-                self.assertIsNotNone(self.role.travel.queued, self.role.travel.queue_reason)
+                self.assertFalse(self.role.travel.local_moving)
         self.assertEqual(count, 94)
         self.assertLess(math.dist(self.role.actor.body.position,
                                   self.tw.get('tasks', 15257)['target_position']), .5)

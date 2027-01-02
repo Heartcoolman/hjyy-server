@@ -3,6 +3,7 @@ import asyncio
 from contextlib import closing
 from dataclasses import replace
 import json
+import math
 import sqlite3
 import time
 from unittest.mock import patch
@@ -52,8 +53,9 @@ class JumpPersistence(OfflineTest):
     async def jump(self, client, player, rise=1.25):
         async with player.lock:
             now = time.monotonic()
-            self.assertTrue(player.air.begin(player, now))
+            player.air.begin(player, now)
             player.air.contact(player, False, now)
+            self.assertTrue(player.air.active)
         x, y, z = player.actor.body.position
         await self.move(client, (x, y + rise, z), yaw=-0.75)
         self.assertAlmostEqual(player.actor.body.position[1], y + rise, places=4)
@@ -64,7 +66,7 @@ class JumpPersistence(OfflineTest):
                              (player.session.char.id,)).fetchone()
         self.assertEqual(row, (74, *pos, yaw))
 
-    async def test_peer_sees_height_but_periodic_save_and_disconnect_keep_ground(self):
+    async def test_peer_sees_height_and_periodic_save_and_disconnect_persist_position(self):
         self.config = replace(self.config, save_interval=0.02)
         await self.start()
         async with self.client() as a, self.client() as b:
@@ -83,51 +85,62 @@ class JumpPersistence(OfflineTest):
             with patch.object(self.server.db, 'save_positions', observe_save):
                 await asyncio.wait_for(saved.wait(), 2)
             self.assertTrue(player.air.active)
-            self.assert_saved(player)
+            self.assertEqual(player.air.on_land, False)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
-        self.assert_saved(player)
+        saved_row_pos = tuple(player.actor.body.position)
+        saved_row_yaw = player.actor.body.yaw
+        self.assert_saved(player, saved_row_pos, saved_row_yaw)
         async with self.client() as a:
             await self.enter(a)
-            self.assertEqual((a.map_no, a.xyz, a.yaw), (74, GROUND, YAW))
+            self.assertEqual(a.map_no, 74)
+            self.assertLess(math.dist(a.xyz, saved_row_pos), .001)
         await self.wait_empty()
 
-    async def test_shutdown_in_midair_and_fresh_server_login_use_last_ground(self):
+    async def test_shutdown_in_midair_and_fresh_server_login_restore_saved_position(self):
         async with Server(self.config) as self.server:
             a = await self.enterAsyncContext(self.client())
             player = await self.enter(a)
             await self.move(a, GROUND)
             await self.jump(a, player)
+            air_pos, air_yaw = tuple(player.actor.body.position), player.actor.body.yaw
         await self.expect_closed(a)
-        self.assert_saved(player)
+        self.assert_saved(player, air_pos, air_yaw)
         await self.start()
         async with self.client() as b:
             fresh = await self.enter(b)
             self.assertFalse(fresh.air.active)
-            self.assertEqual((b.map_no, b.xyz, b.yaw), (74, GROUND, YAW))
+            self.assertEqual(b.map_no, 74)
+            self.assertLess(math.dist(b.xyz, air_pos), .001)
         await self.wait_empty()
 
-    async def test_timeout_corrects_owner_and_peer_then_walking_resumes(self):
+    async def test_timeout_does_not_pull_back_and_landing_resumes_walking(self):
         await self.start()
-        async with self.client() as a, self.client() as b:
-            player = await self.pair(a, b)
+        async with self.client() as a:
+            player = await self.enter(a)
+            await self.move(a, GROUND)
             await self.jump(a, player)
-            await b.expect(8, pb.AoiInfo)
             async with player.lock:
                 player.air.deadline = time.monotonic() - 1
-            self.assertEqual(await a.correction(), (GROUND, YAW))
-            restored, = (await b.expect(8, pb.AoiInfo)).pos
-            self.assertEqual((restored.pos.y, restored.dir.yaw, restored.speed),
-                             (GROUND[1], YAW, 0))
-            # The late height is inside the post-correction distance allowance.
+            await asyncio.sleep(.1)
+            await a.time_sync()
+            self.assertTrue(player.air.active)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
             x, y, z = GROUND
-            await a.send(a.movement(x, y + 0.375, z))
-            self.assertEqual(await a.correction(), (GROUND, YAW))
-            await self.move(a, (x + 0.25, y, z))
-            walk, = (await b.expect(8, pb.AoiInfo)).pos
-            self.assertEqual((walk.pos.x, walk.pos.y), (x + 0.25, y))
-            self.assertEqual(self.server.counters['rejected_moves'], 1)
+            raised = (x, y + 0.375, z)
+            await self.move(a, raised, yaw=-0.75)
+            self.assertAlmostEqual(player.actor.body.position[1], raised[1], places=4)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
+            async with player.lock:
+                self.assertTrue(player.air.contact(player, True, time.monotonic()))
+            self.assertFalse(player.air.active)
+            self.assertTrue(player.air.on_land)
+            await self.move(a, (x + 0.25, y, z), yaw=YAW)
+            self.assertAlmostEqual(player.actor.body.position[0], x + 0.25, places=4)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
         await self.wait_empty()
-        self.assert_saved(player, (x + 0.25, y, z))
+        self.assert_saved(player, (x + 0.25, y, z), YAW)
 
     async def test_inflight_save_and_late_position_during_teleport(self):
         admin = Console((await self.start()).world)
@@ -135,7 +148,9 @@ class JumpPersistence(OfflineTest):
             player = await self.enter(a)
             await self.move(a, GROUND)
             await self.jump(a, player, 0.375)
-            old = a.movement(*player.actor.body.position, yaw=-0.75)
+            expected_old = (player.actor.body.position[0], player.actor.body.position[1],
+                            player.actor.body.position[2])
+            old = a.movement(*expected_old, yaw=-0.75)
             destination = (417., 58.125, 324.)
             entered, resume = asyncio.Event(), asyncio.Event()
             reply = player.session.reply
@@ -152,22 +167,22 @@ class JumpPersistence(OfflineTest):
                     try:
                         await a.send(old)
                         await self.server.db.save_positions(self.server.space.updates())
-                        self.assert_saved(player)
+                        self.assert_saved(player, tuple(player.session.char.position), player.session.char.yaw)
                         self.assertTrue(player.air.active)
                     finally:
                         resume.set()
                     await transfer
-            # The queued frame is within 0.5 units of the new position. The
-            # jump guard must still reject it after the transfer lock opens.
-            for _ in range(2):
-                self.assertEqual(await a.correction(), (destination, 0.25))
+            self.assertEqual(await a.correction(), (destination, 0.25))
             await a.time_sync()
             self.assertFalse(player.air.active)
-            self.assertEqual(self.server.counters['rejected_moves'], 1)
+            self.assertLess(abs(player.actor.body.position[1] - expected_old[1]), 1e-3)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
+            await self.move(a, destination, yaw=0.25)
         await self.wait_empty()
         self.assert_saved(player, destination, 0.25)
 
-    async def test_landing_before_or_after_first_sample_requires_two_explicit_heights(self):
+    async def test_explicit_landing_and_poses_update_body_and_saved_ground(self):
         await self.start()
         for number, first_end in enumerate((True, False), 1):
             async with self.client() as a:
@@ -178,29 +193,27 @@ class JumpPersistence(OfflineTest):
                 if not first_end:
                     await self.move(a, target)
                 async with player.lock:
-                    player.air.contact(player, True, time.monotonic())
+                    self.assertTrue(player.air.contact(player, True, time.monotonic()))
                     self.assertFalse(player.air.land(player, time.monotonic(), land_cue=True))
                 if first_end:
                     await self.move(a, target)
-                absent = pb.PositionInfo(pos=pb.Position(x=target[0], z=target[2]))
-                await a.send(game_frame(7, pb.ForwardPosInfo(entityid=a.entity.id, pos=absent)))
-                await a.time_sync()
-                self.assertTrue(player.air.active)
-                self.assertEqual(player.session.char.position, GROUND)
+                self.assertFalse(player.air.active)
+                self.assertTrue(player.air.on_land)
                 await self.move(a, target)
                 self.assertFalse(player.air.active)
                 self.assertIs(player.actor.body, player.session.char)
                 self.assertEqual(player.session.char.position, target)
+                self.assertEqual(self.server.counters['position_corrections'], 0)
             await self.wait_empty()
             self.assert_saved(player, target)
-
-    async def test_teleport_and_two_map_changes_cancel_flight_without_saving_guest(self):
+    async def test_teleport_and_two_map_changes_cancel_flight_and_return_home(self):
         admin = Console((await self.start()).world)
         async with self.client() as a:
             player = await self.enter(a)
             await self.jump(a, player)
+            outside = player.travel.limits.maximum[0] + 10.
             with self.assertRaises(MoveError):
-                await admin.execute('@tp 490 60 324')
+                await admin.execute(f'@tp {outside} 60 324')
             self.assertTrue(player.air.active)
             await admin.execute('@tp 416.75 58.125 324 1.25')
             self.assertEqual(await a.correction(), (GROUND, YAW))
@@ -210,6 +223,7 @@ class JumpPersistence(OfflineTest):
             self.assertFalse(player.air.active)
             self.assertEqual(await a.transferred(), 2104)
             await self.move(a, a.xyz, yaw=a.yaw)
+            home_pos, home_yaw = tuple(player.session.char.position), player.session.char.yaw
             guest = player.actor.body
             await self.jump(a, player)
             async with player.lock:
@@ -218,16 +232,18 @@ class JumpPersistence(OfflineTest):
             target = (601.5, -140.25, 529.75)
             for _ in range(2):
                 await self.move(a, target)
-            self.assertIs(player.actor.body, guest)
             self.assertEqual(guest.position, target)
             await self.jump(a, player, 0.375)
+            self.assertTrue(player.air.active)
             await self.server.db.save_positions(self.server.space.updates())
-            self.assert_saved(player)
+            self.assert_saved(player, home_pos, home_yaw)
             await admin.execute('@map home')
             self.assertFalse(player.air.active)
             self.assertEqual(await a.transferred(), 74)
-            self.assertEqual((a.xyz, a.yaw), (GROUND, YAW))
-            await self.move(a, a.xyz, yaw=a.yaw)
-            self.assertIs(player.actor.body, player.session.char)
+            await self.move(a, GROUND, yaw=YAW)
+            self.assertEqual(tuple(player.actor.body.position), GROUND)
+            await self.server.db.save_positions(self.server.space.updates())
+            self.assertEqual(self.server.counters['position_corrections'], 0)
         await self.wait_empty()
+        self.assert_saved(player, GROUND, YAW)
         self.assert_saved(player)

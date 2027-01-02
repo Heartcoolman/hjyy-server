@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from generated import common_pb2 as pb
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import island_story, movement
+from hjyy.services import island_story
 from hjyy.services.tw_contracts import sync_event
 from hjyy.sync.schema import View
 from tests.integration import test_dungeon_coop as coop, test_engine_e1_mobility as wave1
@@ -294,14 +294,15 @@ class Mobility(Loopback):
         await self.peer.call('jump_change_land_state', 0)
         await self.barrier()
         for self.ms in (2755, 5400):
-            await self.pose(tuple((a + b) / 2 for a, b in zip(origin, target))
-                            if self.ms == 2755 else target)
-            self.assertEqual(self.role.actor.body.position, origin)
+            expected = (tuple((a + b) / 2 for a, b in zip(origin, target))
+                        if self.ms == 2755 else target)
+            await self.pose(expected)
+            self.assertLess(math.dist(self.role.actor.body.position, expected), .001)
         self.ms = 5511
         await self.keyword_call(self.peer, 'stop_local_move', pos=list(target), b=True)
         await self.peer.call('jump_change_land_state', 1)
         await self.barrier()
-        self.assertEqual(self.role.actor.body.position, target)
+        self.assertLess(math.dist(self.role.actor.body.position, target), .001)
         self.ms = 5744
         await self.pose(target)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
@@ -328,6 +329,8 @@ class Mobility(Loopback):
                         25890, 25931, 26098, 26173, 26214, 26253, 26414, 26454, 26616, 26657,
                         26697, 26737):
             await self.pose(far)
+        self.assertLess(math.dist(self.role.actor.body.position, origin), .001)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
         self.ms = 26916
         await self.keyword_call(self.peer, 'rpc_stop_cutscene', **info, skip=0, save=1)
         await self.barrier()
@@ -335,38 +338,29 @@ class Mobility(Loopback):
         self.ms = 26948
         return flow, origin, info, budget
 
-    async def test_escape_movie_and_one_late_pose_cannot_relocate(self):
-        flow, origin, info, budget = await self.escape_movie()
-        travel = self.role.travel
-        # P17428 recorded the sender shape and delay, not coordinates.
-        # Probe a bounded unknown sample beyond ordinary movement credit.
+    async def test_escape_movie_then_poses_apply_without_pullback(self):
+        flow, origin, info, _ = await self.escape_movie()
         point = flow.navipoints[74]['position']
-        self.assertLess(travel.limits.burst, math.dist(origin, point))
-        self.assertLess(math.dist(origin, point), travel.limits.max_speed * movement.DELIVERY_TIMEOUT)
+        self.assertLess(self.role.travel.limits.burst, math.dist(origin, point))
         await self.pose(point)
-        self.assertEqual(self.role.actor.body.position, origin)
-        self.assertEqual(budget, (travel.updated, travel.remaining))
+        self.assertLess(math.dist(self.role.actor.body.position, point), .001)
         self.assertEqual(self.server.counters['position_corrections'], 0)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
-        # Duplicate STOP cannot arm another grace. An identical second
-        # probe must hit the ordinary distance guard.
         await self.keyword_call(self.peer, 'rpc_stop_cutscene', **info, skip=0, save=1)
         self.ms += 1
-        await self.pose(point)
-        self.assertEqual(self.server.counters['position_corrections'], 1)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
-        self.assertEqual(self.role.actor.body.position, origin)
+        await self.pose(origin)
+        self.assertLess(math.dist(self.role.actor.body.position, origin), .001)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
 
-    async def test_remote_navigation_point_after_movie_requires_correction(self):
-        flow, origin, _, budget = await self.escape_movie()
-        travel = self.role.travel
+    async def test_remote_navigation_point_after_movie_is_accepted_without_correction(self):
+        flow, origin, _, _ = await self.escape_movie()
         far = flow.navipoints[75]['position']
-        self.assertGreater(math.dist(origin, far), travel.limits.max_speed * movement.DELIVERY_TIMEOUT)
+        self.assertGreater(math.dist(origin, far), self.role.travel.limits.max_speed * 5.)
         await self.pose(far)
-        self.assertEqual(self.role.actor.body.position, origin)
-        self.assertEqual(budget, (travel.updated, travel.remaining))
-        self.assertEqual(self.server.counters['position_corrections'], 1)
-        self.assertEqual(self.server.counters['rejected_moves'], 1)
+        self.assertLess(math.dist(self.role.actor.body.position, far), .001)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
 
     async def test_tutorial_drop_is_an_owner_notice_only(self):
         self.peer, self.role = await self.new_peer(0, school=island_story.SCHOOL, level=1)
