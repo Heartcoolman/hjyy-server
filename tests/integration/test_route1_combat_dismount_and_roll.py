@@ -1,5 +1,6 @@
 """TW 63.1.1.79 server-only draft. Two local TCP clients and a disposable store."""
 from dataclasses import replace
+import time
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
@@ -52,10 +53,11 @@ class MountedCast(Loopback):
                 self.assertEqual(state['mount']['riding_mode'], 0)
                 self.assertEqual(state['attr']['SPD_RIDE_FAST'], ride_stat)
             self.assertEqual(owner.props['move_data']['speed'], foot)
-            if player.travel.roll:
+            roll = player.travel.unpaid_roll(player, time.monotonic())
+            if roll is not None:
                 jp = owner.props['jump']['JP']
                 await self.rpc(owner, actions.ROLL_COST, back='rpc_client_jump_on_syn_info')
-                self.assertTrue(player.travel.roll.paid)
+                self.assertTrue(roll.paid)
                 paid = owner.props['jump']['JP']
                 self.assertLess(paid, jp)
                 await owner.call(actions.ROLL_COST)

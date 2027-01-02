@@ -2,13 +2,35 @@
 import asyncio
 from dataclasses import replace
 import json
+import time
 
 from generated import common_pb2 as pb
 from hjyy.services.console import Console
 from hjyy.services.tables import DEFAULT_TABLES
 from hjyy.services.visibility import distance
-from tests.simulator.protocol import INDEX, read_area_fields, read_prop
+from tests.simulator.protocol import INDEX, apply_area_updates, read_area_fields, read_prop
+from tests.simulator.transport import Loopback
 from .support import OfflineTest
+
+
+async def pump_time_sync(client):
+    """Time sync that absorbs legitimate JP AoiProp / sync pushes already in flight."""
+    sent = time.time()
+    await client.call('time_sync', sent)
+    async with asyncio.timeout(5):
+        while True:
+            method, msg = await Loopback.receive(client, {10: pb.AoiProp, 11: pb.AreaMessage})
+            if method == 10:
+                apply_area_updates(client.properties, msg.props)
+                continue
+            if client._absorb_notice(msg):
+                continue
+            if msg.method.md5 != b'client_sync' or msg.id != client.entity.id:
+                continue
+            args = read_prop(msg.param)
+            if (isinstance(args, list) and len(args) == 2 and args[0] == 900001
+                    and isinstance(args[1], dict) and args[1].get('s') == sent):
+                return args[1]
 
 
 async def transfer_for_test(world, player, scene):

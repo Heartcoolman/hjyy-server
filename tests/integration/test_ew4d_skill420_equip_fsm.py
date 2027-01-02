@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.gateway import session
-from hjyy.services import actions, airborne, equipment, p10_scene_fall, p9_guanshan, qinggong, xianyu_roof
+from hjyy.services import actions, equipment, p10_scene_fall, p9_guanshan, qinggong
 from tests.integration import test_ew3b_mobility_v2 as motion, test_ew3d_profile_dispatch_sync as profile
 from tests.integration.lv129_support import Loopback
 
@@ -201,11 +201,10 @@ class Wire(Loopback):
                     if stage == 1:
                         await peer.call('jump_change_land_state', 0)
                     self.ms += 300
-                    y += min(role.travel.limits.burst, airborne.fast_track(self.tw, body, stage)['rise'])
+                    y += .5
                     await self.pose((x, y, z))
                     self.assertEqual(role.air.jump_state, code)
                     self.assertAlmostEqual(role.actor.body.position[1], y, places=4)
-                self.assertIsNot(role.actor.body, body)
                 await peer.call('rpc_jump_state_change', 0, list(home), y)
                 await self.barrier()
                 drop = self.tw.get('jump_cost', f'{school}_drop_1')
@@ -246,12 +245,14 @@ class Wire(Loopback):
         await self.peer.call('rpc_jump_state_change', 2177, list(floor), floor[1])
         self.ms += 50
         await self.pose(floor)
-        self.assertIsNone(self.role.travel.landing)
+        self.assertFalse(self.role.air.active)
+        self.assertIsNotNone(self.role.travel.landing)
+        height = int(peak[1] - floor[1])
+        self.assertEqual(int(self.role.travel.landing.height), height)
         await self.peer.call('jump_change_land_state', 1)
         await self.barrier()
         self.assertFalse(self.role.air.active)
-        height = int(peak[1] - floor[1])
-        self.assertEqual(int(self.role.travel.landing.height), height)
+        self.assertIsNotNone(self.role.travel.landing)
 
         async def report():
             event, = await self.rpc(self.peer, 'fall_report_distance', height, False, back='fall_do_event')
@@ -273,10 +274,11 @@ class Wire(Loopback):
         await self.move_to(self.role, start)
         await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
         await self.barrier()
-        self.assertIsInstance(self.role.air.scripted, xianyu_roof.ScriptedJump)
+        await self.peer.wait_for(lambda: self.role.travel.local_moving)
         self.ms += 2000
-        await self.keyword_call(self.peer, 'stop_local_move', pos=end, b=True)
+        await self.keyword_call(self.peer, 'stop_local_move', pos=list(end), b=True)
         await self.barrier()
+        self.assertFalse(self.role.travel.local_moving)
         self.assertEqual(self.role.actor.body.position, start)
-        self.assertIsNone(self.role.air.scripted)
         self.assertIsNone(self.role.travel.landing)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)

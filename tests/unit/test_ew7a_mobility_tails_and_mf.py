@@ -1,17 +1,17 @@
-"""TW 63.1.1.79 server-only draft. EW6.1 Android copy, engine-w61-android-20261230.
+"""TW 63.1.1.79 server-only draft. Mount speed, ground-motion bridge surface and magic field targets.
 
-(main or pure protocol line, Unix timestamp, exact XYZ). No correction packets
-are played as moves. The logs omit STOP arguments and field target IDs.
+Player speed/distance rejection, roof guide flights and pullbacks were removed by
+Plan A; magic field target resolution and mount speed with buffs remain covered.
 """
 import math
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import battle_effects, battle_fields, chapter, ground_motion, guides, mounts, movement
-from hjyy.services import story_navigation as story
+from hjyy.protocol.entity_id import IdCodec, new_id
+from hjyy.services import battle_effects, battle_fields, ground_motion, mounts, movement
 from hjyy.services.combat import Cast
-from tests.unit import test_ew6p1_mobility_closing as prior, test_p12_combat_dungeon as harness
+from tests.unit import test_jinling_air as jinling, test_p12_combat_dungeon as harness
 from tests.unit.test_magic_fields_p2a import _field_request
 
 
@@ -224,39 +224,37 @@ GUIDE = {
 
 
 class Replay(unittest.IsolatedAsyncioTestCase):
-    setUp = prior.Android.setUp
-    move = prior.Android.move
-
     @classmethod
     def setUpClass(cls):
         cls.tw = harness.TW
+
+    def setUp(self):
+        jinling.JinlingAir.setUp(self)
+        self.t = self.p.travel
+        self.p.space_id = new_id()
+        self.p.session.app.codec = IdCodec('base64')
+
+    def move(self, when, point):
+        h, p = self.home, self.p
+        xyz = self.t.check(h.position, point, h.yaw, 0., when, player=p)
+        h.position = xyz
+        return p.air.observe(p, when)
 
     def ride(self, scene, number, point):
         self.home.spaceno, self.home.position = scene, point
         self.p.state['mount'].update(is_riding=True, riding_mode=1, used_mount=str(number))
         self.p.state['mounts_data'].update(dress_mount=number, has_mounts={number: -1},
                                            dress_mounts={1: number})
-        self.p.travel.mount_changed(self.p, True)
 
-    def test_nine_runs_79_rejections_44_corrections(self):
-        engine = ground_motion.shared()
+    def test_bridge_ground_motion_surface_and_mounted_rate(self):
         self.assertEqual(sum(len(run)-1 for run in BRIDGE), 79)
-        corrections = 0
-        for run, credit in zip(BRIDGE, (2.1912, 4.14) + (4.5,)*7, strict=True):
-            self.setUp()
+        engine = ground_motion.shared()
+        for run in BRIDGE:
             _, start, origin = run[0]
-            # The log gives the 4.5 m bucket. Use the archive's 9 m/s horse.
             self.home.school, self.home.body_type = 3, 0
             self.ride(8, 1, origin)
             self.assertEqual(mounts.motion_limit(self.p, start, origin), 9.)
-            self.move(start, origin)
-            self.p.travel.remaining = credit
-            baseline = movement.Travel.start(self.p.travel.limits, start)
             for line, stamp, point in run[1:]:
-                corrections += baseline.should_correct(stamp)
-                if line == 3755:
-                    self.p.state['mount']['is_riding'] = False
-                    self.p.travel.mount_changed(self.p, False)
                 if not ground_motion._disabled():
                     self.assertTrue(engine.prepare(8, self.home.position, point))
                     if line == run[1][0]:
@@ -264,29 +262,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(path.path)
                         self.assertEqual({s.face.body.name for _, _, s in path.path}, {'yunmeng_qiao_2'})
                         self.assertAlmostEqual(path.height, point[1], delta=.0001)
-                with self.subTest(line=line):
-                    self.move(stamp, point)
-                    self.assertEqual(self.home.position, point)
-                    self.assertEqual(self.p.travel.correct_after, 0.)
-        self.assertEqual(corrections, 44)
-
-    def test_bridge_still_rejects_speed_and_large_floor_switch(self):
-        _, start, origin = BRIDGE[0][0]
-        self.ride(8, 1, origin)
-        self.move(start, origin)
-        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-            self.move(*BRIDGE[0][3][1:])
-        if not ground_motion._disabled():
-            engine = ground_motion.shared()
-            dest = BRIDGE[0][1][2]
-            self.assertTrue(engine.prepare(8, origin, dest))
-            lower = origin[0], -118.93313, origin[2]
-            self.assertTrue(engine.query(8, lower, lower).path)
-            self.home.position = lower
-            self.p.travel.relocate(start)
-            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                self.move(start+1, (dest[0], dest[1]+self.p.travel.limits.burst, dest[2]))
-            self.move(start+1, dest)
+                self.move(stamp, point)
+                self.assertEqual(self.home.position, point)
 
     def test_rock_uses_the_buffed_rate_without_collision_tiles(self):
         self.enterContext(patch.object(ground_motion.shared(), 'query', side_effect=AssertionError))
@@ -300,120 +277,11 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(mounts.motion_limit(self.p, start, origin), 11.34)
         for line, stamp, xyz in ROCK[1:]:
             with self.subTest(line=line):
-                if line in (2161, 2177):
-                    x, y, z = self.home.position
-                    for fake in ((x, y+1., z), (xyz[0], xyz[1]+self.p.travel.limits.burst, xyz[2])):
-                        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                            self.move(stamp, fake)
                 self.move(stamp, xyz)
                 self.assertEqual(self.home.position, xyz)
-        self.assertEqual(self.p.travel.correct_after, 0.)
-
-    def lesson(self, number, frame):
-        p = self.p
-        p.roof = p.roof_retry = None
-        self.home.school, self.home.body_type, self.home.spaceno = 6, 2, 74
-        self.world.app.config = SimpleNamespace(auto_chapter=True, catalog_items=False)
-        p.state[chapter.TASKS] = {chapter.CURRENT: b'q', b'q': dict(No=number, state=chapter.DOING)}
-        p.state[chapter.FINISHED] = dict.fromkeys(self.tw.get('tasks', number)['pre_task'], True)
-        p.state['guides'] = {}
-        self.home.position = frame[2]
-        self.move(*frame[1:])
-
-    async def local(self, line, point=None):
-        args = [list(point), 1] if point else [self.world.app.codec.wire(self.p.space_id)]
-        with patch.object(story, 'time', SimpleNamespace(monotonic=lambda: GUIDE[line])):
-            await story.local_move(self.p.session, story.STOP if point else story.START, args)
-
-    def arm(self, line, dest):
-        jump = self.p.air.scripted
-        data = dict(graph=self.tw.get('model', 1008)['navigation_fly_graph'].encode(),
-                    flag=0, anim_name=b'qfly', dest=list(dest))
-        self.assertIsNotNone(jump)
-        self.assertIsNone(jump.arm(self.p, data | dict(flag=jump.guide.choice), now=GUIDE[line]))
-        self.assertIsNone(jump.arm(self.p, data | dict(dest=list(self.home.position)), now=GUIDE[line]))
-        self.assertIsNotNone(jump.arm(self.p, data, now=GUIDE[line]))
-        return jump
-
-    def frame(self, flight, stamp, point):
-        self.assertEqual(self.p.air.mode(self.p, stamp), movement.Motion.NAVIGATION)
-        self.assertFalse(flight.sample(self.p, point, self.home.yaw, 0., stamp))
-        self.move(stamp, point)
-
-    async def test_active_multi_jump_2843_and_final_descent(self):
-        self.lesson(50605, ROOF[0])
-        p = self.p
-        progress = p.guide_progress = guides.Progress(epoch=p.view.epoch, active=(11, 13))
-        await self.local(2841)
-        self.assertIsNone(p.air.scripted)
-        progress.active = (11, 14)
-        await self.local(2841)
-        flight = self.arm(2842, ROOF[-1][2])
-        self.assertEqual(flight.guide.choice, 3)
-        p.air.contact(p, False, GUIDE[2845])
-        for line, stamp, point in ROOF[1:]:
-            if stamp >= GUIDE[2865]:
-                progress.active = None
-            elif stamp >= GUIDE[2863]:
-                progress.active = (11, 16)
-            elif stamp >= GUIDE[2853]:
-                progress.active = (11, 15)
-            self.frame(flight, stamp, point)
-        self.assertTrue(flight.passed)
-        self.assertTrue(flight.motion.near_end(self.home.position))
-        await self.local(2885, self.home.position)
-        self.assertIsNone(p.air.scripted)
-        self.assertIsNone(p.travel.guide_stop)
-        self.world.transform_locked.assert_not_called()
-
-    async def test_deck_interrupt_and_single_discard_then_fall(self):
-        self.lesson(15248, DECK[0])
-        p = self.p
-        p.state['guides'][b'g'] = dict(No=91, is_finished=True)
-        await self.local(3491)
-        jump = self.arm(3492, self.tw.get('guider_task', 200)['special_list'][:3])
-        p.air.contact(p, False, GUIDE[3494])
-        for _, stamp, point in DECK[1:6]:
-            self.frame(jump, stamp, point)
-        p.state['guides'][b'j'] = dict(No=133, is_finished=True)
-        # P3510 lacks a payload. Use the last key within one observed
-        # pause interval, ahead of P3500 but still on the same animation.
-        stop = next(pt for t, pt in jump.motion.keys if t >= jump.motion.phase + .08)
-        self.assertGreater(math.dist(stop, self.home.position), movement.ARRIVAL_RADIUS)
-        self.assertFalse(jump.motion.interrupted_at(jump.path.dest))
-        await self.local(3510, stop)
-        self.assertIsNotNone(p.travel.guide_stop)
-        await self.local(3511)
-        p.combat.cast = Cast(self.tw.get('skill', '6201_1'), None, 6201, 1, p.view.epoch,
-                             b'', GUIDE[3513]+3.)
-        p.travel.begin_skill(self.tw, p, GUIDE[3513], received_at=GUIDE[3512])
-        _, stamp, tail = DECK[6]
-        await self.local(3528, tail)
-        before = self.home.position, p.travel.updated, p.travel.remaining
-        self.assertTrue(p.travel.discard_air_skill_tail(p, tail, stamp))
-        self.assertFalse(p.travel.discard_air_skill_tail(p, tail, stamp))
-        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-            self.move(stamp, tail)
-        self.assertEqual(before, (self.home.position, p.travel.updated, p.travel.remaining))
-        for line, stamp, xyz in DECK[7:]:
-            if line == 3549:
-                p.air.contact(p, True, GUIDE[3548])
-            self.move(stamp, xyz)
-        self.assertEqual(self.home.position, DECK[-1][2])
-        self.assertTrue(p.air.on_land)
-        self.world.transform_locked.assert_not_called()
-
-    def test_camp_local_map_coordinates_are_not_respawn_points(self):
-        for line, stamp, origin, invalid in CAMP:
-            with self.subTest(line=line):
-                self.home.spaceno, self.home.position = 74, origin
-                with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                    self.move(stamp, invalid)
-                self.assertEqual(self.home.position, origin)
+        self.assertFalse(self.p.travel.local_moving)
 
     def test_409002_6267_requires_a_resolved_target(self):
-        # P6235 last checked pose. P6268 logs empty_selection, no target
-        # identity or death. Neither a cursor nor a caster can be center=2.
         self.home.spaceno = 2040
         self.home.position = (295.4800109863281, -216.04071044921875, 581.0602416992188)
         row = self.tw.get('skill', '409_1')

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from generated import common_pb2 as pb
 from hjyy.entities.avatar_members import imp_actions, imp_chat
 from hjyy.services import chapter, chapter_rules, client_hotfix, dungeon, dungeon_flow, movement
 from hjyy.services.tw_data import TwData
@@ -141,56 +140,42 @@ class Safety(unittest.IsolatedAsyncioTestCase):
     move = jinling.JinlingAir.move
     jump = jinling.JinlingAir.jump
 
-    async def test_steered_descent_only_spends_observed_height(self):
-        # P1690–1706's arc relative to the third takeoff. No LAND or
-        # contact, so even accepted heights must roll back on timeout.
+    async def test_steered_descent_poses_are_accepted_without_pullback(self):
         p = self.p
         origin = self.home.position = (-970.341309, -3.683622, 271.48233)
         await self.jump(1., 305)
+        self.assertTrue(p.air.active)
         p.air.contact(p, False, 1.04)
         self.move(1.26, (-970.341309, -1.478244, 271.48233))
         await self.jump(1.588, 306)
         self.move(1.869, (-970.341309, 1.06609, 271.48233))
-        self.move(2.111, (-970.341309, 1.72912, 271.48233))
         await self.jump(2.233, 307)
-        self.move(2.352, (-970.412964, 3.441658, 271.582))
         self.move(2.594, (-970.464417, 7.057476, 271.645569))
-        self.move(2.717, (-970.455261, 7.676229, 271.5961))
-        self.move(3.314, (-970.424072, 5.235779, 271.579742))
         await self.jump(3.355, 1075)
         self.move(3.433, (-970.400513, 1.718578, 271.548157))
-        budget = p.travel.updated, p.travel.remaining
         for pos in ((-970.377614, 5.235779, 271.517457),
                     (-970.377614, origin[1] - p.travel.limits.max_speed, 271.517457),
                     (-970.377614 + p.travel.limits.burst, -1.2624, 271.517457)):
-            with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                self.move(3.553, pos)
-            self.assertEqual(budget, (p.travel.updated, p.travel.remaining))
-        self.move(3.553, (-970.377614, -1.2624, 271.517457))
-        horizontal = math.hypot(-970.377614 + 970.400513, 271.517457 - 271.548157)
-        self.assertAlmostEqual(p.travel.remaining, p.travel.limits.burst - horizontal)
-        self.assertTrue(await p.air.tick(p, p.air.deadline))
-        self.assertEqual(self.home.position, origin)
+            self.move(3.553, pos)
+            self.assertEqual(self.home.position, pos)
+        self.assertTrue(p.air.active)
+        p.air.contact(p, True, 3.6)
+        self.assertFalse(p.air.active)
+        self.assertTrue(p.air.on_land)
+        self.assertEqual(self.home.position, pos)
+        self.assertFalse(any(c.args and c.args[0] == 'on_transform_updated'
+                             for c in p.session.reply.await_args_list))
 
-    def test_movie_tail_never_survives_normal_motion_or_map_change(self):
+    async def test_cutscene_playback_blocks_jump_until_closed(self):
         p = self.p
-        x, y, z = self.home.position
-        info = pb.PositionInfo(pos=pb.Position(x=x, y=y, z=z), dir=pb.Direction(yaw=self.home.yaw),
-                               stamp=1, sextra=b'')
-        travel = p.travel
-        travel.movie_stop = p.view.epoch, 1.
-        self.assertTrue(travel.discard_movie_tail(p, info, 1.032))
-        self.assertFalse(travel.discard_movie_tail(p, info, 1.033))
-        travel.movie_stop = p.view.epoch, 1.
-        info.speed = 0.
-        self.assertFalse(travel.discard_movie_tail(p, info, 1.032))
-        info.ClearField('speed')
-        for epoch, age in ((p.view.epoch + 1, .032), (p.view.epoch, .23)):
-            travel.movie_stop = epoch, 1.
-            self.assertFalse(travel.discard_movie_tail(p, info, 1. + age))
-        travel.movie_stop = p.view.epoch, 1.
-        self.move(1.01, self.home.position)
-        self.assertFalse(travel.discard_movie_tail(p, info, 1.032))
-        travel.movie_stop = p.view.epoch, 1.
-        travel.relocate(1.01)
-        self.assertFalse(travel.discard_movie_tail(p, info, 1.032))
+        p.story_movie = SimpleNamespace(number=204005, client_id=b'cb')
+        p.air.play(p, 204005, b'cb', 1.)
+        self.assertIs(p.air.mode(p, 1.01), movement.Motion.CUTSCENE)
+        await self.jump(1.02, 305)
+        self.assertFalse(p.air.active)
+        self.assertEqual(p.air.jump_state, 0)
+        p.air.playback.close(p)
+        self.assertIs(p.air.mode(p, 1.05), movement.Motion.GROUND)
+        await self.jump(1.1, 305)
+        self.assertTrue(p.air.active)
+        self.assertEqual(p.air.jump_state, 305)

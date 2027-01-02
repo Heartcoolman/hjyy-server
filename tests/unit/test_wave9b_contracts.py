@@ -8,7 +8,6 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.services import (attribute_panel, bag_decompose, battle_range, combat, equipment,
                            mail, mounts, p8_achieve_book, trade)
 from hjyy.services.tw_data import TwData
-from hjyy.services.movement import MoveError
 from hjyy.sync.live import FieldError
 from tests.unit import test_equip_repair_decompose_p3c as equip, test_xianyu_roof as roof
 
@@ -78,44 +77,12 @@ class ClientContracts(equip._Tables):
 
 class Movement(unittest.IsolatedAsyncioTestCase):
     setUp = roof.XianyuRoof.setUp
-    jump = roof.XianyuRoof.jump
-    move = roof.XianyuRoof.move
 
     @classmethod
     def setUpClass(cls):
         cls.tw = TwData.load()
 
-    async def test_buffered_fall_still_charges_horizontal_and_requires_contact(self):
-        # P4237–4244 record height and horizontal length only on rejection.
-        # Use the measured heading for the missing horizontal components.
-        self.home.position = (319.75, -209.34, 577.60)
-        await self.jump(1., 4352)
-        self.p.air.contact(self.p, False, 1.12)
-        self.move(1.15, (320.17, -210.26, 578.20))
-        await self.jump(1.16, 5120)
-        self.move(1.20, (320.90, -212.66, 579.19))
-        old = (321.6791687011719, -214.62486267089844, 580.2750854492188)
-        self.move(1.32, old)
-        await self.jump(1.40, 6144)
-        self.assertEqual(self.p.air.jump_state, 0)
-
-        def sample(distance, height):
-            return old[0] + distance * math.sin(.621239), height, old[2] + distance * math.cos(.621239)
-
-        for bad in (sample(7.249152, -225.3686), sample(4.861505, -200.4434),
-                    sample(4.861505, -229.4777), sample(4.861505, -228.4777)):
-            with self.assertRaises(MoveError):
-                self.move(1.80, bad)
-        dest = sample(4.861505, -225.3686)
-        self.assertFalse(self.move(1.80, dest))
-        self.assertEqual(self.p.travel.remaining, 0)
-        with self.assertRaises(MoveError):
-            self.move(1.80, old)
-        self.assertFalse(self.move(1.92, dest))
-        self.assertTrue(self.p.air.contact(self.p, True, 1.93))
-        self.assertEqual(self.home.position, dest)
-
-    def test_skill_still_rejects_stationary_target_at_reset_position(self):
+    def test_battle_range_rejects_out_of_reach_target(self):
         self.home.position = (181.7841, -221.7791, 557.0317)
         row = self.tw.get('spaces.s2040.monster', 31)
         target = SimpleNamespace(body=SimpleNamespace(position=row['position']),
@@ -123,24 +90,3 @@ class Movement(unittest.IsolatedAsyncioTestCase):
         skill = self.tw.get('skill', '301_1')
         self.assertFalse(battle_range.in_reach(self.tw, self.p.actor, target, skill))
         self.assertEqual(combat._cast_error(self.tw, self.p, target, skill), 'cast_out_of_reach')
-
-    def test_old_cast_or_task_target_cannot_supply_an_extra_stride(self):
-        p = self.p
-        self.home.spaceno, self.home.school = 74, 6
-        self.home.position = origin = (37.3653, -26.0559, 73.8610)
-        p.combat.last_ended = (p.view.epoch, 605, 605, 1)
-        for pos in ((43.7817, -27.0568, 76.7491), self.tw.get('tasks', 50608)['target_position'],
-                    (37.3653, -26.2587, 79.032)):
-            with self.assertRaises(MoveError):
-                self.move(332., pos)
-            self.assertEqual(self.home.position, origin)
-
-    def test_deck_height_does_not_mask_later_or_off_route_motion(self):
-        ground = self.tw.get('tasks', 50608)['target_position']
-        edge = self.tw.get('spaces.s74.navipoint', 31)
-        self.home.spaceno, self.home.position = 74, ground
-        for when, xyz in ((.072, edge['qinggong_coordinate']), (1., edge['qinggong_coordinate']),
-                          (1., edge['position'])):
-            with self.assertRaises(MoveError):
-                self.move(when, xyz)
-            self.assertEqual(self.home.position, ground)

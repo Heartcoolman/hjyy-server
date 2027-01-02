@@ -11,13 +11,26 @@ class Space:
     number: int
     id: bytes = field(default_factory=new_id)
     occupants: dict[bytes, Character] = field(default_factory=dict)
+    players: dict | None = field(default=None, repr=False, compare=False)
 
     def matches(self, player):
         """Login and return transfers use the same instance. Private copies do not."""
         return player.actor.body.spaceno == self.number and player.space_id == self.id
 
     def updates(self):
-        return [(*char.position, char.yaw, pid) for pid, char in self.occupants.items()]
+        from .airborne import save_position
+        players = self.players or {}
+        by_char = {p.session.char.id: p for p in players.values()
+                   if getattr(p.session, 'char', None) is not None}
+        rows = []
+        for pid, char in self.occupants.items():
+            player = by_char.get(pid)
+            if player is not None and player.session.char is char:
+                pos, yaw = save_position(player)
+            else:
+                pos, yaw = char.position, char.yaw
+            rows.append((*pos, yaw, pid))
+        return rows
 
 
 def read_move(entity, char, msg):

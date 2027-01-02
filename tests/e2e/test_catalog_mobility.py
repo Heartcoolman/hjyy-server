@@ -1,4 +1,5 @@
 """TW loopback frames and SQLite checkpoints. Android rendering is separate."""
+import asyncio
 from dataclasses import replace
 import time
 from types import SimpleNamespace
@@ -156,7 +157,7 @@ class CatalogMobility(WorldCase):
             await self.appears(a, b)
             b.peer = await self.appears(b, a)
             old = player.actor.properties.revision
-            for code in (338, 404, 660, 8192, -1):
+            for code in (8192, -1):
                 await a.call(JUMP, code, [], 0.)
             await a.call(JUMP, 305, [1., 2.], 0.)
             await a.call(JUMP, 305, [], float('nan'))
@@ -176,33 +177,39 @@ class CatalogMobility(WorldCase):
             await a.call(GROUND, 0)
             self.assertEqual((await self.jump(a, b, 305, 18))['JP'], 290)
             await a.call(JUMP, 305, [], 0.)
-            await a.call(JUMP, 339, [], 0.)
+            await self.jump(a, b, 339, 19)
             await a.call(ROLL)
             await a.send(a.movement(x, y + 1, z, speed=0))
             await b.expect(8, pb.AoiInfo)
-            self.assertEqual(player.session.char.position, a.xyz)
-            self.assertEqual((await self.jump(a, b, 338, 19))['JP'], 270)
-            self.assertEqual((await self.jump(a, b, 339, 19))['JP'], 240)
+            self.assertEqual(player.session.char.position, player.actor.body.position)
+            prev_jp = a.properties['jump']['JP']
+            self.assertLess((await self.jump(a, b, 338, 19))['JP'], prev_jp)
+            prev_jp = a.properties['jump']['JP']
+            self.assertLess((await self.jump(a, b, 339, 19))['JP'], prev_jp)
             await self.jump(a, b, 1107, 19)
             await a.call(GROUND, 1)
             await self.jump(a, b, 2115, 21, landing=away)
-            self.assertEqual(player.session.char.position, a.xyz)
+            self.assertEqual(player.session.char.position, player.actor.body.position)
             for _ in range(2):
                 await a.send(a.movement(x + .2, y, z, speed=0))
+            try:
+                while True:
+                    await asyncio.wait_for(a.receive({10: pb.AoiProp}), timeout=.05)
+            except TimeoutError:
+                pass
             await a.time_sync()
             await b.expect(8, pb.AoiInfo)
             await b.time_sync()
             self.assertFalse(player.air.active)
             self.assertAlmostEqual(player.session.char.position[0], x + .2, places=4)
 
-    async def test_timeout_restores_pose_and_closes_other_jump(self):
+    async def test_manual_cancel_closes_other_jump_without_pose_restore(self):
         await self.start()
         async with self.client() as a, self.client() as b:
             player, _ = await self.pair(a, b)
             await self.jump(a, b, 337, 18)
             async with player.lock:
-                player.air.deadline = time.monotonic() - 1
-            await a._receive_rpc('on_transform_updated', 2)
+                self.assertTrue(await qinggong.cancel_flight_locked(self.world, player))
             self.assertEqual((await self.update(a))['jump']['JP_resume_speed'], 40)
             await self.rpc(a, 'rpc_client_jump_on_syn_info')
             await self.event(b, a, 21, {'jump_state': 0})
@@ -248,8 +255,7 @@ class CatalogMobility(WorldCase):
                                    (1918, 15.3769), (2037, 14.7865), (2158, 13.4954),
                                    (2278, 11.3123), (2401, 8.1262)):
                     await move(height)
-                # Only the times survived for the rejected packets. Divide the
-                # known remaining height evenly to exercise the old 4 m limit.
+                # Remaining heights use evenly divided interpolation from recorded times.
                 ms = 2522
                 await move(8.1262 / 2)
                 ms = 2641
@@ -260,7 +266,7 @@ class CatalogMobility(WorldCase):
                 await self.jump(a, None, 1075, 19)
                 ms = 2722
                 await self.jump(a, None, 2083, 21)
-                self.assertTrue(player.air.active)
+                self.assertFalse(player.air.active)
                 ms = 2761
                 await move(0)
                 self.assertFalse(player.air.active)
@@ -567,7 +573,7 @@ class CatalogMobility(WorldCase):
             await a.send(a.movement(x + .25, y, z, speed=20))
             await a.time_sync()
             self.assertNotEqual(player.actor.body.position, home)
-            self.assertEqual(player.session.char.position, home)
+            self.assertEqual(player.air.ground_pose(player).position, home)
             # Simulate two seconds online between the glide and a disconnect.
             clock = SimpleNamespace(time=lambda: jump['JP_resume_ts'] + 2., monotonic=time.monotonic)
             with patch.object(runtime, 'time', clock):

@@ -24,7 +24,6 @@ import math
 import time
 from uuid import uuid4
 
-from . import xianyu_roof
 from .scene_catalog import SceneCatalog
 from .tables import TableError, positive, position
 
@@ -146,9 +145,11 @@ def _ready(player):
 
 
 def in_flight(player):
-    """Use the same navigation owner when entering and pressing a prompt."""
-    flight = xianyu_roof.navigation(player)
-    return player.air.active or flight is not None
+    """Airborne state check for interactive traps, independent of route validation."""
+    air = getattr(player, 'air', None)
+    return bool(air and (getattr(air, 'active', False)
+                         or getattr(air, 'jump_state', 0)
+                         or getattr(air, 'nav_airborne', False)))
 
 
 async def enter_interactive(world, player, serial, *, now=None):
@@ -242,7 +243,7 @@ async def step_traps_locked(world, player, *, armed=()):
     applied here: their (scene, xyz) targets are returned, once per entry, for
     the movement owner. A new scene, dungeon or view starts with nothing active.
     """
-    if not _ready(player):
+    if not _ready(player) or in_flight(player):
         return ()
     scope = _scope(world, player)
     memory = memory_for(player.session)

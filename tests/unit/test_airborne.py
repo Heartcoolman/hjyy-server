@@ -1,184 +1,295 @@
-"""Ground confirmation never consumes a client-proposed landing point."""
-from dataclasses import replace
+"""Airborne is a lightweight state container without parabola checks or ground rollback."""
+import asyncio
+from collections import Counter
+from copy import deepcopy
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
-from hjyy.services.airborne import Airborne, FLIGHT_TIMEOUT
-from hjyy.services.movement import Limits, MoveError, Travel
+from hjyy.services import actions, mounts, qinggong, world_traps
+from hjyy.services.airborne import Airborne, save_position
+from hjyy.services.movement import Limits, Motion, Travel
+from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
-from tests.unit import test_jinling_air
-from hjyy.services.visibility import Actor
+from hjyy.services.world import Space
 from hjyy.storage.models import Character
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import CATALOG, LIVE_VERSION
+from hjyy.sync.schema import View
+from tests.unit.test_school_skills_p1a import _World, _character
 
 
-class AirborneTests(unittest.IsolatedAsyncioTestCase):
+class AirborneState(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.home = Character(b'1' * 12, '地面', 1, 1, 1, {}, 74, (3., 2., 1.), 0.7, 1)
-        self.actor = Actor(None, None, self.home)
+        self.body = SimpleNamespace(position=(0.0, 10.0, 0.0), yaw=0.0, spaceno=74, school=4, body_type=1)
+        self.travel = Travel.start(Limits((-1000,) * 3, (1000,) * 3, 14, 4), 0.0)
+        self.player = SimpleNamespace(
+            actor=SimpleNamespace(body=self.body, stop_run=lambda *a, **k: None),
+            travel=self.travel, view=SimpleNamespace(epoch=1), pending=False,
+            session=SimpleNamespace(), story_movie=None,
+        )
         self.air = Airborne()
-        travel = Travel.start(Limits((-50, -50, -50), (50, 50, 50), 10, 4), 1)
-        self.player = SimpleNamespace(actor=self.actor, air=self.air, travel=travel, pending=False,
-                                      combat=SimpleNamespace(cast=None),
-                                      session=SimpleNamespace(char=self.home, log=Mock(), conn=Mock(),
-                                                              reply=AsyncMock()))
+        self.player.air = self.air
 
-    def sample(self, when, x, y):
-        self.actor.body.position, self.actor.body.yaw = (x, y, 1.), 1.75
-        return self.air.observe(self.player, when)
-
-    def test_drop_final_sample_after_ground_notice_is_vertical_and_single_use(self):
-        # Reproduce the observed 67.525 -> 62.647 m descent relative to takeoff.
-        air, p = self.air, self.player
-        air.begin(p, 1)
-        air.on_land = False
-        self.sample(1.3, 3., 2. + 4.878)
-        air.land(p, 1.4)
-        ground = self.home.position
-        self.assertFalse(air.covers_motion(p, ground, 1.5, 0.))
-        air.confirm_drop()
-        self.assertFalse(air.covers_motion(p, ground, 1.5, 0.))
-        air.contact(p, True, 1.5)
-        for pos in ((3.1, 2., 1.), (3., 1.4, 1.), (3., 3., 1.)):
-            self.assertFalse(air.covers_motion(p, pos, 1.5, 0.))
-        self.assertFalse(air.covers_motion(p, ground, air.deadline, 0.))
-        self.assertTrue(air.covers_motion(p, ground, 1.5, 0.))
-        self.assertFalse(self.sample(1.5, 3., 2.))
-        self.assertFalse(air.covers_motion(p, (3., 1.99, 1.), 1.55, 0.))
-        self.assertTrue(self.sample(1.6, 3., 2.))
-        self.assertIs(self.actor.body, self.home)
-
-    async def test_vertical_return_spends_only_actual_horizontal_distance(self):
-        # Jinling 305–307. The sender turns during descent, before LAND.
-        replay = test_jinling_air.JinlingAir()
-        replay.tw = TwData.load()
-        replay.setUp()
-        p = replay.p
-        x, y, z = replay.home.position
-        await replay.jump(1., 305)
-        p.air.contact(p, False, 1.01)
-        replay.move(1.3, (x, y+2., z))
-        await replay.jump(1.4, 306)
-        replay.move(1.8, (x, y+5., z))
-        await replay.jump(1.9, 307)
-        replay.move(2.4, (x, y+10., z))
-        await replay.jump(2.5, 1075)
-        limit = p.travel.limits
-        def balance():
-            return p.air.axis_credit(p, 2.75, limit.max_speed, limit.burst)[0]
-        before = balance()
-        for pos in ((x+before+1, y+5., z), (x, y+11., z), (x, y-100., z)):
-            with self.assertRaisesRegex(MoveError, 'distance_limit'):
-                replay.move(2.75, pos)
-            self.assertEqual(balance(), before)
-        self.assertFalse(replay.move(2.75, (x+.01, y+5., z)))
-        self.assertAlmostEqual(balance(), before-.01)
-        self.assertEqual(replay.home.position, (x, y, z))
-
-    def test_early_end_waits_for_two_near_ground_samples(self):
-        self.assertTrue(self.air.begin(self.player, 1))
-        self.assertIsNot(self.actor.body, self.home)
-        self.air.contact(self.player, False, 1.1)
-        self.assertFalse(self.sample(1.25, 3, 4.6))
-        self.air.contact(self.player, True, 1.4)
-        self.assertFalse(self.air.land(self.player, 1.45))
-        # The apex can look stable. Repeated high samples must stay transient.
-        self.assertFalse(self.sample(1.47, 3, 4.6))
-        self.assertFalse(self.sample(1.48, 3, 4.6))
-        self.assertFalse(self.sample(1.55, 3, 2.01))
-        self.assertEqual((self.home.position, self.home.yaw), ((3., 2., 1.), 0.7))
-        self.assertTrue(self.sample(1.58, 3, 2.003))
-        self.assertIs(self.actor.body, self.home)
-        self.assertEqual((self.home.position, self.home.yaw), ((3., 2.003, 1.), 1.75))
-        self.assertFalse(self.air.land(self.player, 1.59))
-
-    def test_ground_samples_may_arrive_first_and_must_be_consecutive(self):
-        self.air.begin(self.player, 1)
-        self.air.contact(self.player, False, 1.1)
-        self.sample(1.25, 3, 4.3)
-        self.air.contact(self.player, True, 1.45)
-        self.sample(1.50, 4, 2.09)
-        self.sample(1.52, 4, 2.03)
-        self.sample(1.55, 4, 2.95)
-        self.sample(1.61, 4, 2.30)
-        self.assertFalse(self.air.land(self.player, 1.63))
-        self.assertFalse(self.sample(1.66, 4, 2.10))
-        self.assertTrue(self.sample(1.70, 4, 2.11))
-        self.air.begin(self.player, 3)
-        self.air.contact(self.player, False, 3.1)
-        self.sample(3.25, 4, 4.71)
-        self.air.contact(self.player, True, 3.6)
-        self.sample(3.64, 4, 2.11)
-        self.sample(3.68, 4, 2.11)
+    async def test_jump_observe_and_land_never_reject_or_restore_ground_position(self):
+        now = time.monotonic()
+        self.air.begin(self.player, now)
+        self.air.jump_state = 403
         self.assertTrue(self.air.active)
-        self.assertTrue(self.air.land(self.player, 3.7))
-        self.assertIs(self.actor.body, self.home)
-
-    def test_duplicate_start_and_idle_ground_do_not_replace_anchor_or_restart_timer(self):
-        self.assertFalse(self.air.land(self.player, 0))
-        self.player.pending = True
-        self.assertFalse(self.air.begin(self.player, 0))
-        self.player.pending = False
-        self.player.travel, original = None, self.player.travel
-        self.assertFalse(self.air.begin(self.player, 0))
-        self.player.travel = original
-        self.air.begin(self.player, 1)
-        self.sample(1.01, 3, 2)
-        self.sample(1.02, 3, 2)
-        self.assertFalse(self.air.land(self.player, 1.03))
-        self.sample(1.5, 3, 4.65)
-        self.assertFalse(self.air.begin(self.player, 2))
-        self.assertEqual(self.air.deadline, 1 + FLIGHT_TIMEOUT)
-        self.assertTrue(self.air.cancel(self.player, 2.5))
-        self.assertIs(self.actor.body, self.home)
-        self.assertEqual(self.actor.pose, (3., 2., 1., 0.7))
-        self.assertFalse(self.air.cancel(self.player, 2.6))
-
-    def test_guest_landing_and_cancel_do_not_replace_home(self):
-        guest = replace(self.home, spaceno=2104, position=(9., 11., 3.))
-        self.actor.body = guest
-        self.air.begin(self.player, 1)
-        self.air.contact(self.player, False, 1.1)
-        self.sample(1.24, 9, 13.6)
-        self.air.contact(self.player, True, 1.6)
-        self.air.land(self.player, 1.61)
-        self.sample(1.62, 9, 11)
-        self.assertTrue(self.sample(1.65, 9, 11))
-        self.assertIs(self.actor.body, guest)
-        self.assertEqual(guest.position, (9, 11, 1.))
-        self.air.begin(self.player, 2)
-        self.actor.body.level = 3
-        self.sample(2.2, 9, 13)
-        self.assertTrue(self.air.cancel(self.player, 2.3))
-        self.assertIs(self.actor.body, guest)
-        self.assertEqual((guest.position, guest.level), ((9, 11, 1.), 3))
-        self.assertEqual((self.home.spaceno, self.home.position), (74, (3., 2., 1.)))
-
-    async def test_timeout_restores_ground_once_and_blocks_late_height(self):
-        self.air.begin(self.player, 1)
-        deadline = self.air.deadline
-        self.assertGreaterEqual(deadline - 1, 3)
-        self.sample(1.25, 3, 4.65)
-        self.actor.set_speed(8, deadline - 0.1)
-        self.assertFalse(await self.air.tick(self.player, deadline - 0.001))
-        self.assertTrue(await self.air.tick(self.player, deadline))
-        self.assertFalse(await self.air.tick(self.player, deadline + 0.5))
-        self.assertIs(self.actor.body, self.home)
-        self.assertEqual(self.actor.motion(deadline), (3., 2., 1., 0.7, 0.0))
-        self.player.session.reply.assert_awaited_once_with('on_transform_updated', [3., 2., 1.], 0.7)
-        with self.assertRaisesRegex(MoveError, 'stale_airborne_position'):
-            self.air.check(self.player, (3, 4.65, 1), deadline + 0.5)
-        self.air.check(self.player, (3.3, 2, 1), deadline + 0.5)
-        self.air.begin(self.player, deadline + 0.6)
-        self.air.check(self.player, (3, 4.65, 1), deadline + 0.7)
-
-    async def test_cancel_is_durable_if_owner_correction_fails(self):
-        self.air.begin(self.player, 1)
-        self.sample(1.25, 3, 4.65)
-        self.player.session.reply.side_effect = ConnectionError
-        with self.assertRaises(ConnectionError):
-            await self.air.recover(self.player, 1.3, 'interrupted')
-        self.player.session.conn.abort.assert_called_once_with()
+        self.assertEqual(self.air.mode(self.player, now), Motion.FREE_JUMP)
+        for pos in ((500.0, 900.0, -500.0), (0.0, -400.0, 0.0), (50.0, 25.0, 60.0)):
+            self.body.position = pos
+            self.assertFalse(self.air.observe(self.player, now + 0.01))
+            self.assertEqual(self.body.position, pos)
+        self.body.position = (50.0, 12.0, 60.0)
+        self.assertTrue(self.air.land(self.player, now + 1.0))
         self.assertFalse(self.air.active)
-        self.assertIs(self.actor.body, self.home)
-        self.assertEqual(self.actor.pose, (3., 2., 1., 0.7))
+        self.assertEqual(self.air.jump_state, 0)
+        self.assertTrue(self.air.on_land)
+        self.assertEqual(self.air.mode(self.player, now + 1.1), Motion.GROUND)
+        self.assertEqual(self.body.position, (50.0, 12.0, 60.0))
+        self.assertIsNotNone(self.travel.landing)
+        self.assertEqual(self.travel.landing.scene, 74)
+        self.assertAlmostEqual(self.travel.landing.height, 900.0 - 12.0, places=1)
+
+    async def test_recover_cancel_and_contact_keep_current_client_position(self):
+        now = time.monotonic()
+        self.air.begin(self.player, now)
+        self.air.jump_state = 401
+        self.body.position = (30.0, 40.0, 50.0)
+        self.assertTrue(await self.air.recover(self.player, now + 0.1, 'mount_forbidden'))
+        self.assertFalse(self.air.active)
+        self.assertEqual(self.air.jump_state, 0)
+        self.assertEqual(self.body.position, (30.0, 40.0, 50.0))
+        self.air.begin(self.player, now)
+        self.air.jump_state = 402
+        self.assertTrue(self.air.cancel(self.player, now + 0.2))
+        self.assertFalse(self.air.active)
+        self.assertEqual(self.air.jump_state, 0)
+        self.assertEqual(self.body.position, (30.0, 40.0, 50.0))
+        self.air.on_land = False
+        self.air.contact(self.player, 1, now + 0.3)
+        self.assertTrue(self.air.on_land)
+
+    async def test_cutscene_playback_controls_mode_and_expires(self):
+        now = time.monotonic()
+        self.air.play(self.player, 9, b'cb', now, flow=None)
+        self.player.story_movie = SimpleNamespace(number=9, client_id=b'cb', epoch=1)
+        self.assertEqual(self.air.mode(self.player, now), Motion.CUTSCENE)
+        expired = self.air.expire_playback(self.player, now + 1000.0)
+        self.assertIsNone(self.player.air.playback)
+        self.assertEqual(self.air.mode(self.player, now + 1000.1), Motion.GROUND)
+        self.assertEqual(expired.number, 9)
+
+
+    async def test_ground_snapshot_save_position_periodic_and_guest_protection(self):
+        body = Character(b'c' * 12, '轻功', 40, 4, 1, {}, 74, (10.0, 20.0, 30.0), 0.5, 1)
+        self.player.actor.body = body
+        self.player.session = SimpleNamespace(char=body)
+        self.player.space_id = b'space-1'
+
+        self.assertTrue(self.air.begin(self.player, 100.0))
+        self.assertIsNotNone(self.air.last_ground_pose)
+        # Multi-stage jump does not overwrite first pre-takeoff snapshot and returns False.
+        body.position = (12.0, 25.0, 32.0)
+        self.assertFalse(self.air.begin(self.player, 100.5))
+        body.position = (40.0, 90.0, 50.0)
+        body.yaw = -0.75
+        self.air.contact(self.player, False, 100.6)  # airborne off ground
+
+        gp = self.air.ground_pose(self.player)
+        self.assertIsNot(gp, body)
+        self.assertIsInstance(gp, Character)
+        self.assertEqual(tuple(gp.position), (10.0, 20.0, 30.0))
+        self.assertEqual(gp.yaw, 0.5)
+        self.assertEqual(gp.spaceno, 74)
+        gp.position = (0.0, 0.0, 0.0)  # mutating copy never touches snapshot
+        self.assertEqual(self.air.last_ground_pose.position, (10.0, 20.0, 30.0))
+
+        # Save position reads snapshot and never mutates live airborne XYZ.
+        self.assertEqual(save_position(self.player), ((10.0, 20.0, 30.0), 0.5))
+        self.assertEqual(body.position, (40.0, 90.0, 50.0))
+        space = Space(number=74, id=b'space-1', occupants={body.id: body},
+                      players={123: self.player})
+        self.assertEqual(space.updates(), [(10.0, 20.0, 30.0, 0.5, body.id)])
+
+        # nav_airborne also protects ground save snapshot even when not active.
+        self.air.active = False
+        self.air.on_land = True
+        self.air.nav_airborne = True
+        self.assertEqual(save_position(self.player), ((10.0, 20.0, 30.0), 0.5))
+        self.assertFalse(world_traps.in_flight(self.player) and self.air.active)
+        self.air.nav_airborne = False
+
+        # Guest scene must never overwrite home scene char coordinates.
+        home = Character(b'h' * 12, '轻功', 40, 4, 1, {}, 74, (11.0, 22.0, 33.0), 1.0, 1)
+        guest = Character(b'g' * 12, '轻功', 40, 4, 1, {}, 2104, (500.0, 3.0, 500.0), 2.0, 1)
+        self.player.actor.body = guest
+        self.player.session.char = home
+        self.air.active = True
+        self.assertEqual(save_position(self.player), ((11.0, 22.0, 33.0), 1.0))
+        self.assertEqual(home.position, (11.0, 22.0, 33.0))
+        space_guest = Space(number=74, id=b'space-1', occupants={home.id: home},
+                            players={123: self.player})
+        self.assertEqual(space_guest.updates(), [(11.0, 22.0, 33.0, 1.0, home.id)])
+        # Guest body remains excluded from home char overwrite even after landing.
+        self.air.land(self.player, 200.0)
+        self.assertIsNone(self.air.last_ground_pose)
+        self.assertEqual(save_position(self.player), ((11.0, 22.0, 33.0), 1.0))
+        # Same-scene non-airborne body saves its live position directly.
+        self.player.actor.body = home
+        home.position = (15.0, 22.0, 35.0)
+        self.assertEqual(save_position(self.player), ((15.0, 22.0, 35.0), 1.0))
+
+    async def test_pending_landing_receipt_out_of_order_and_stale_cleared(self):
+        now = time.monotonic()
+        self.body.position = (0.0, 10.0, 0.0)
+        self.air.begin(self.player, now)
+        self.body.position = (0.0, 30.0, 0.0)
+        self.air.observe(self.player, now + 0.1)  # peak = 30
+        # Ground contact RPC arrives before explicit Y descent frame: no drop yet.
+        self.assertTrue(self.air.contact(self.player, True, now + 0.2))
+        self.assertIsNone(self.travel.landing)
+        # Late explicit Y frame supplies real landing height (30 -> 14 = 16m drop).
+        self.body.position = (0.0, 14.0, 0.0)
+        self.air.observe(self.player, now + 0.25)
+        self.assertIsNotNone(self.travel.landing)
+        self.assertAlmostEqual(self.travel.landing.height, 16.0, places=4)
+        self.assertEqual(self.travel.landing.epoch, self.player.view.epoch)
+        self.assertEqual(self.travel.landing.scene, 74)
+        # Pending window settles only once: later lower Y does not rewrite receipt.
+        self.body.position = (0.0, 5.0, 0.0)
+        self.air.observe(self.player, now + 0.3)
+        self.assertAlmostEqual(self.travel.landing.height, 16.0, places=4)
+
+        # New takeoff and active teleport clear stale landing receipt.
+        self.air.begin(self.player, now + 1.0)
+        self.assertIsNone(self.travel.landing)
+        self.travel.landing = None
+        self.body.position = (0.0, 40.0, 0.0)
+        self.air.begin(self.player, now + 1.0)
+        self.air.observe(self.player, now + 1.1)
+        self.body.position = (0.0, 12.0, 0.0)
+        self.air.land(self.player, now + 1.2)
+        self.assertIsNotNone(self.travel.landing)
+        self.travel.relocate(now + 1.3, source=(0.0, 10.0, 0.0), anchor=(50.0, 0.0, 50.0))
+        self.assertIsNone(self.travel.landing)
+        # Zero-height normal landing also clears any previous landing.
+        self.body.position = (0.0, 0.0, 0.0)
+        self.air.begin(self.player, now + 2.0)
+        self.air.observe(self.player, now + 2.05)
+        self.assertTrue(self.air.land(self.player, now + 2.1))
+        self.assertIsNone(self.travel.landing)
+
+    async def test_begin_return_and_actions_notice_non_catalog_jump(self):
+        now = time.monotonic()
+        self.assertTrue(self.air.begin(self.player, now))
+        self.assertFalse(self.air.begin(self.player, now + 0.1))
+        self.air.land(self.player, now + 0.2)
+        self.assertTrue(self.air.begin(self.player, now + 0.3))
+        self.air.cancel(self.player, now + 0.4)
+
+        body = Character(b'n' * 12, '轻功', 40, 4, 1, {}, 74, (0.0, 5.0, 0.0), 0.0, 1)
+        session = SimpleNamespace(
+            app=SimpleNamespace(config=SimpleNamespace(travel_checks=True, catalog_items=False)),
+            entity=SimpleNamespace(guid=77), state='IN_GAME', frame_received_at=now + 1.0,
+            log=Mock(),
+        )
+        activity = actions.Activity()
+        player = SimpleNamespace(
+            session=session, actor=SimpleNamespace(body=body, activity=activity),
+            lock=asyncio.Lock(), pending=False, air=self.air, travel=self.travel,
+            view=SimpleNamespace(epoch=1), combat=SimpleNamespace(),
+        )
+        self.air = Airborne()
+        player.air = self.air
+        session.app.world = SimpleNamespace(players={77: player})
+        await actions.notice(session, actions.JUMP, [actions.TAKEOFF, [], 0.0])
+        self.assertTrue(player.air.active)
+        self.assertEqual(activity.kind, 'jump')
+        self.assertEqual(body.position, (0.0, 5.0, 0.0))  # notice never moves or pulls back
+        # Repeat takeoff while already active must not restart action sequence.
+        seq = activity.seq
+        await actions.notice(session, actions.JUMP, [actions.TAKEOFF, [], 0.0])
+        self.assertEqual(activity.seq, seq)
+        await actions.notice(session, actions.GROUND, [1])
+        self.assertFalse(player.air.active)
+        self.assertIsNone(activity.kind)
+
+    def _real_props_player(self):
+        tw = TwData.load()
+        world = _World(tw)
+        p = _character(tw, school=4, scene=7, level=40)
+        qinggong.initialize(p.state, tw, time.time(), schema=CATALOG)
+        mounts.initialize(p.state, tw, 7, time.time())
+        body = Character(b'r' * 12, '轻功', 40, 4, 1, {}, 7, (3.0, 4.0, 5.0), 0.0, 1)
+        p.actor.body = body
+        p.session.char = body
+        p.session.app.world = world
+        p.session.app.counters = Counter()
+        p.session.reply = AsyncMock()
+        p.actor.activity = actions.Activity()
+        p.air = Airborne()
+        p.travel = Travel.start(Limits((-500,) * 3, (500,) * 3, 14, 4), 0.0)
+        roots = {k: deepcopy(p.state[k]) for k in ('attr', 'jump', 'mount')}
+        p.actor.properties = Properties(p.guid, CATALOG, LIVE_VERSION, roots, entity_id=body.id)
+        world.players[p.guid] = p
+        world.change_locked = AsyncMock(side_effect=AssertionError('hot SQL write forbidden'))
+        return tw, world, p
+
+    async def test_timeout_recover_cancel_jumpend_once_and_jp_rate_no_sql(self):
+        tw, world, p = self._real_props_player()
+        jend = sync_event('JumpEnd')
+        count = lambda: sum(1 for ev, _ in p.synced if ev == jend)
+        attrs = p.actor.properties.snapshot_root('attr', View.OWNER)
+        normal_rate = qinggong.resume_speed(tw, 4, attrs, 0, p.combat.in_battle)
+
+        # 1) Pure airborne timeout keeps long glide and settles once without touching XYZ.
+        now = time.monotonic()
+        self.assertTrue(p.air.begin(p, now))
+        p.air.jump_state = 401
+        p.air.glide_until = now + 60.0
+        p.air.deadline = now - 1
+        p.air.nav_airborne = True
+        self.assertFalse(await p.air.tick(p, now))  # glide_until still active
+        p.air.glide_until = 0.0
+        async with p.lock:
+            self.assertTrue(await p.air.tick(p, now))
+            self.assertFalse(p.air.active)
+            self.assertTrue(p.air.on_land)
+            self.assertEqual(p.air.jump_state, 0)
+            self.assertFalse(p.air.nav_airborne)
+            self.assertEqual(tuple(p.actor.body.position), (3.0, 4.0, 5.0))
+            self.assertEqual(count(), 1)
+            rate = p.actor.properties.snapshot_root('jump', View.OWNER)['JP_resume_speed']
+            self.assertEqual(rate, normal_rate)
+            # Repeated tick / explicit cancel after timeout never re-broadcasts JumpEnd.
+            await qinggong.tick_locked(world, p, now + 1.0, interrupted=True, realtime=True)
+            self.assertFalse(await p.air.tick(p, now + 1.0))
+            self.assertEqual(count(), 1)
+        world.change_locked.assert_not_awaited()
+
+        # 2) Sync cancel remembers ended jump; qinggong settlement emits exactly one JumpEnd.
+        self.assertTrue(p.air.begin(p, now + 2.0))
+        p.air.jump_state = 337
+        self.assertTrue(p.air.cancel(p, now + 2.1))
+        self.assertFalse(p.air.cancel(p, now + 2.2))
+        async with p.lock:
+            await qinggong.tick_locked(world, p, now + 2.1, interrupted=True, realtime=True)
+            self.assertEqual(count(), 2)
+            await qinggong.tick_locked(world, p, now + 2.2, interrupted=True, realtime=True)
+            self.assertEqual(count(), 2)
+
+        # 3) recover settles JumpEnd + JP rate in memory and never SQL-writes position.
+        self.assertTrue(p.air.begin(p, now + 3.0))
+        p.air.jump_state = 305
+        async with p.lock:
+            self.assertTrue(await p.air.recover(p, now + 3.1, 'test_cancel'))
+            self.assertFalse(await p.air.recover(p, now + 3.2, 'test_cancel'))
+        self.assertEqual(count(), 3)
+        self.assertEqual(tuple(p.actor.body.position), (3.0, 4.0, 5.0))
+        world.change_locked.assert_not_awaited()
+
+if __name__ == '__main__':
+    unittest.main()

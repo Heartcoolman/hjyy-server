@@ -155,10 +155,10 @@ class Schedule(ClosedHours):
                else self.tw.get(key + '_space', 1))
         segments = [crossing(airwalls.scene(scene)[n]) for n in cfg['barrier']]
         self.assertTrue(segments)
-        self.assertTrue(all(movement.blocked_segment(self.players[0], *s) for s in segments))
+        self.assertTrue(all(airwalls.blocked_segment(self.world, scene, self.players[0].space_id, *s) for s in segments))
         await self.pvp_tick(room.starts - self.now)
         self.assertEqual(room.phase, pvp.FIGHT)
-        self.assertFalse(any(movement.blocked_segment(self.players[0], *s) for s in segments))
+        self.assertFalse(any(airwalls.blocked_segment(self.world, scene, self.players[0].space_id, *s) for s in segments))
         name = 'arena_do_event' if key in fair.MODES else key + '_do_event'
         for peer in self.peers:
             notice, = await peer.wait_rpc(name, lambda args: 'barrier' in args[0]['data'])

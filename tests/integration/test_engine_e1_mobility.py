@@ -13,7 +13,7 @@ from unittest.mock import patch
 from hjyy.entities import player_avatar
 from hjyy.gateway import session as gateway_session
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import actions, mounts, qinggong, story_navigation, xianyu_roof
+from hjyy.services import actions, mounts, qinggong
 from hjyy.services.movement import Motion
 from hjyy.services.tw_contracts import sync_event
 from tests.integration import test_dungeon_coop as coop, test_wave1c_story as story
@@ -155,7 +155,7 @@ class Mobility(Loopback):
         self.ms = 0
         base = time.monotonic() + 60
         clock = SimpleNamespace(monotonic=lambda: base + self.ms / 1000, time=time.time)
-        for module in (gateway_session, actions, player_avatar, qinggong, mounts, story_navigation, xianyu_roof):
+        for module in (gateway_session, actions, player_avatar, qinggong, mounts):
             self.enterContext(patch.object(module, 'time', clock))
         # The dispatcher keeps a separate copy of each reloadable handler.
         handler = self.routes.by_name['rpc_start_cutscene'].handler
@@ -253,7 +253,7 @@ class Mobility(Loopback):
         origin = (160.416275, -220.264526, 408.989349)  # Q5741
         await self.move_to(self.role, origin)
         row = flow.events[22]
-        far = flow.navipoints[75]['position']  # probe, not a reconstructed movie position
+        far = flow.navipoints[75]['position']
 
         async def notice(info, start):
             method, extra = (('rpc_start_cutscene', dict(skill_id_interrupted=0)) if start
@@ -262,6 +262,7 @@ class Mobility(Loopback):
             await self.barrier()
 
         for timeout in (False, True):
+            await self.move_to(self.role, origin)
             flow._emit_event(row['serial_id'], row)
             await flow.flush(self.world, inst, self.mgr)
             token = flow.emitted_events[-1][1]['id']
@@ -272,7 +273,6 @@ class Mobility(Loopback):
             await notice(info, True)
             self.assertIs(self.role.air.mode(self.role, self.now()), Motion.CUTSCENE)
             deadline = self.role.air.playback.deadline
-            before = self.server.counters['position_corrections']
             await notice(wrong, False)
             self.ms += 22000
             await notice(info, True)
@@ -280,25 +280,26 @@ class Mobility(Loopback):
             for _ in range(3):
                 await self.pose(far)
             self.assertLess(math.dist(origin, self.role.actor.body.position), .02)
-            self.assertEqual(self.server.counters['position_corrections'], before)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
             if timeout:
-                self.ms += math.ceil(1000 * (deadline - self.now()))
+                self.ms += max(1, math.ceil(1000 * (deadline - self.now()))) + 20
+                await notice(info, True)
             else:
                 await notice(info, False)
             await notice(info, True)
-            await self.pose(far)
             self.assertIsNone(self.role.air.playback)
-            self.assertEqual(self.server.counters['position_corrections'], before + 1)
             self.ms += 170
-            await self.pose((160.409225, -220.264526, 408.982025))  # Q6188
-            self.assertEqual(self.server.counters['position_corrections'], before + 1)
+            await self.pose(far)
+            self.assertLess(math.dist(far, self.role.actor.body.position), .001)
+            self.assertEqual(self.server.counters['position_corrections'], 0)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
         await self.restart()
         _, role = await self.resume(0)
         self.assertIsNone(role.air.playback)
 
-    async def test_active_wall_and_teleport_blocked_even_in_flight(self):
+    async def test_active_wall_and_far_pose_are_accepted_in_flight(self):
         inst = await self.harbor()
-        wall = inst.flow.dynamic_airwalls[1]
+        wall = next(w for w in inst.flow.dynamic_airwalls.values() if w['serial_id'] in inst.flow.active_walls)
         self.assertIn(wall['serial_id'], inst.flow.active_walls)
         x, y, z = wall['barrier_position']
         start = (x, y + 1., z - 1.)
@@ -306,33 +307,37 @@ class Mobility(Loopback):
         await self.peer.call('rpc_jump_state_change', 401, list(start), y + 1.)
         await self.peer.call('jump_change_land_state', 0)
         self.ms += 500
-        await self.pose((x, y + 1., z + 1.))
-        await self.pose(inst.flow.navipoints[75]['position'])
-        self.assertEqual(self.role.actor.body.position, start)
+        mid = (x, y + 1., z + 1.)
+        far = inst.flow.navipoints[75]['position']
+        await self.pose(mid)
+        self.assertLess(math.dist(self.role.actor.body.position, mid), .001)
+        await self.pose(far)
+        self.assertLess(math.dist(self.role.actor.body.position, far), .001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
         log = (self.root / 'logs/protocol.jsonl').read_text()
-        self.assertIn('active_airwall', log)
-        self.assertIn('distance_limit', log)
-        self.assertEqual(self.server.counters['rejected_moves'], 2)
+        self.assertNotIn('active_airwall', log)
 
-    async def test_navigation_and_free_jump_share_the_same_takeoff(self):
+    async def test_local_move_and_free_jump_takeoff_and_stop(self):
         inst = await self.harbor()
         first = inst.flow.navipoints[50]
         await self.move_to(self.role, first['position'])
-        # P21222–21230: start_local_move can precede a manual START.
         await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
+        await self.barrier()
+        self.assertTrue(self.role.travel.local_moving)
         await self.peer.call('rpc_jump_state_change', 401, list(first['position']), 0.)
         await self.barrier()
         self.assertEqual(self.role.air.jump_state, 401)
-        self.assertIsNone(self.role.air.scripted)
+        self.assertTrue(self.role.air.active)
         await self.peer.call('rpc_jump_state_change', 2177, list(first['position']), 0.)
         await self.barrier()
         self.assertFalse(self.role.air.active)
         for serial in (50, 51, 75):
             point = inst.flow.navipoints[serial]
             start, end = point['position'], point['qinggong_coordinate']
-            if start != self.role.actor.body.position:
+            if math.dist(start, self.role.actor.body.position) > .001:
                 start, end = end, start
-            self.assertEqual(start, self.role.actor.body.position)
+            self.assertLess(math.dist(start, self.role.actor.body.position), .001)
             await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
             data = dict(graph=self.tw.get('model', 1003)['navigation_fly_graph'],
                         flag=point['qinggong_choice'], anim_name='qfly', dest=list(end))
@@ -340,48 +345,47 @@ class Mobility(Loopback):
                                     args=[], kwargs=dict(event=sync_event('JumpDes'), data=[data]))
             await self.peer.call('jump_change_land_state', 0)
             await self.barrier()
-            self.assertIs(self.role.air.mode(self.role, self.now()), Motion.NAVIGATION)
-            self.ms += 1000
-            await self.pose(tuple((a + b) / 2 for a, b in zip(start, end)))
-            self.assertIs(self.role.air.mode(self.role, self.now()), Motion.NAVIGATION)
-            self.ms += 1000
+            mid = tuple((a + b) / 2 for a, b in zip(start, end))
+            await self.pose(mid)
+            self.assertLess(math.dist(self.role.actor.body.position, mid), .001)
             await self.pose(end)
-            self.assertEqual(self.role.actor.body.position, start)
-            await self.keyword_call(self.peer, 'stop_local_move', pos=end, b=True)
+            self.assertLess(math.dist(self.role.actor.body.position, end), .001)
+            await self.keyword_call(self.peer, 'stop_local_move', pos=list(end), b=True)
             await self.barrier()
-            self.assertEqual(self.role.actor.body.position, end)
-            self.assertTrue(self.role.air.on_land)
+            self.assertFalse(self.role.travel.local_moving)
+            self.assertLess(math.dist(self.role.actor.body.position, end), .001)
             self.assertIs(self.role.air.mode(self.role, self.now()), Motion.GROUND)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
 
-    async def test_manual_guide_edge_and_cold_restart(self):
+    async def test_manual_guide_local_move_and_cold_restart(self):
         self.peer, self.role = await self.checkpoint(6, 50606, 1)
-        edge, = story_navigation.task_edges(self.tw, 50606)[0]
-        await self.move_to(self.role, edge.start)
+        dest = tuple(self.tw.get('tasks', 50606)['target_position'])
+        start = tuple(self.role.actor.body.position)
         self.clock()
         await self.peer.call('guide_start', 12)
         for step in (17, 18):
             await self.peer.call('guide_process_step', 12, step, 1)
             await self.peer.call('guide_process_step', 12, step, 0)
         await self.peer.call('guide_process_step', 12, 19, 1)
-        await self.peer.call('jump_change_land_state', 0)
         await self.keyword_call(self.peer, 'start_local_move', space_id=self.peer.raw.space_id)
-        await self.pose(edge.start)
-        self.assertTrue(self.role.roof.guided_jump)
-        self.ms = 25144
-        await self.pose((91.3765, 4.0688, 90.2932))
-        self.ms = 35039
-        await self.pose(edge.dest)
-        self.assertEqual(self.role.actor.body.position, edge.start)
-        await self.keyword_call(self.peer, 'stop_local_move', pos=edge.dest, b=True)
+        await self.pose(start)
+        self.assertTrue(self.role.travel.local_moving)
+        mid = tuple((a + b) / 2 for a, b in zip(start, dest))
+        await self.pose(mid)
+        self.assertLess(math.dist(self.role.actor.body.position, mid), .001)
+        await self.pose(dest)
+        self.assertLess(math.dist(self.role.actor.body.position, dest), .001)
+        await self.keyword_call(self.peer, 'stop_local_move', pos=list(dest), b=True)
+        await self.peer.call('jump_change_land_state', 1)
         await self.barrier()
         self.assertTrue(self.role.air.on_land)
-        self.assertEqual(self.role.actor.body.position, edge.dest)
+        self.assertFalse(self.role.travel.local_moving)
         await self.restart()
         _, role = await self.resume(0)
-        self.assertIsNone(role.roof)
+        self.assertFalse(role.air.active)
         self.assertTrue(role.air.on_land)
-        self.assertLess(math.dist(role.actor.body.position, edge.dest), .001)
+        self.assertLess(math.dist(role.actor.body.position, dest), .001)
 
 
 class MountedCheckpoint(Loopback):

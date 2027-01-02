@@ -51,7 +51,6 @@ from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
 from . import assassination, b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
 from . import b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
-from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
 from .tw_data import ChatPrice, TwData
@@ -280,8 +279,6 @@ class Player:
     story_movie: StoryMovie | None = None
     task_arrival: chapter.ArrivalRequest | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
-    roof: Flight | None = None
-    roof_retry: Flight | None = None
     space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
@@ -325,6 +322,8 @@ class World:
     def __init__(self, app):
         self.app = app
         self.players = {}
+        if getattr(app, 'space', None) is not None:
+            app.space.players = self.players
         self.npcs = {}
         self.entrance_npcs = {}
         self.monsters = {}
@@ -756,7 +755,7 @@ class World:
                     trade_props.initialize(data, tw)
                     data.update(stalls)
                     zongmen_draw.initialize(data, tw)
-                    qinggong.initialize(data, tw, now)
+                    qinggong.initialize(data, tw, now, schema=schema)
                     repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
                     repaired |= replace_effects.initialize(data, tw, int(now))
                     repaired |= p8_achieve_book.repair_expired_chat_custom(data, tw, int(now))
@@ -858,12 +857,14 @@ class World:
         scene_id = actor.body.spaceno
         if player.travel:
             player.travel.limits.destination(xyz, yaw)
+        sent_at = time.monotonic()
         async with movement_delivery(session, reversible=True):
             await session.reply('on_transform_updated', list(map(float, xyz)), float(yaw))
         if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
             raise MoveError('expired_player')
         now = time.monotonic()
-        player.air.cancel(player, now)
+        before = tuple(actor.body.position)
+        player.air.cancel(player, now, relocating=True)
         if self.app.config.catalog_items:
             await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
             await mounts.check_ground_locked(self, player)
@@ -873,7 +874,7 @@ class World:
             player.view.collection.observe(actor)
         actor.stop_run(now, landing=True)
         if player.travel:
-            player.travel.relocate(now, settle=True)
+            player.travel.relocate(now, source=before, anchor=xyz, settle=True, sent_at=sent_at)
         session.log('protocol', event='local_relocation', scene=scene_id,
                     position=xyz, yaw=yaw, source=source)
         return dict(map=scene_id, position=xyz, yaw=yaw)
@@ -1016,8 +1017,6 @@ class World:
                     await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
     async def _watch(self, player, login_revision):
-        from hjyy.entities.player_avatar import flush_pending_correction
-
         session = player.session
         try:
             if self.app.config.catalog_items:
@@ -1060,7 +1059,6 @@ class World:
                     if player.arrival_deadline:
                         await self.visits.expire_locked(player)
                     if not player.pending:
-                        await flush_pending_correction(player, now)
                         if self.app.config.catalog_items:
                             stamp = int(time.time())
                             today = day_play.game_day(self.tw, stamp)

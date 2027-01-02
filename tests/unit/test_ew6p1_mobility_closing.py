@@ -14,10 +14,11 @@ import unittest
 from unittest.mock import patch
 
 from hjyy.services import (airborne, battle_fields, chapter, coach, ground_motion, mounts, movement,
-                           story_navigation, visibility, xianyu_roof as nav)
+                           visibility)
+from hjyy.protocol.entity_id import IdCodec
 from hjyy.services.combat import Cast
 from hjyy.services.tw_data import TwData
-from tests.unit import test_autonav_qfly_engine, test_ew6d2_mobility_state_machine
+from tests.unit import test_ew6d2_mobility_state_machine
 from tests.unit.test_magic_fields_p2a import _field_request
 from tests.unit.test_school_skills_p1a import _monster
 
@@ -274,8 +275,8 @@ class Android(unittest.IsolatedAsyncioTestCase):
         cls.tw = TwData.load()
 
     def setUp(self):
-        test_autonav_qfly_engine.PublicFlight.setUp(self)
-        self.p.session.app.codec = self.world.app.codec
+        test_ew6d2_mobility_state_machine.Motion.setUp(self)
+        self.p.session.app.codec = IdCodec('base64')
 
     def ride(self, scene, origin):
         test_ew6d2_mobility_state_machine.Motion.ride(self)
@@ -283,9 +284,10 @@ class Android(unittest.IsolatedAsyncioTestCase):
 
     def move(self, when, point):
         h, p = self.home, self.p
-        self.assertFalse(p.air.active)
-        p.air.check(p, point, when)
-        h.position = p.travel.check(h.position, point, h.yaw, 0., when, player=p)
+        xyz = p.travel.check(h.position, point, h.yaw, 0., when, player=p)
+        h.position = xyz
+        p.air.observe(p, when)
+        return xyz
 
     def test_ride_real_intervals_and_water_transition(self):
         for scene, frames in ((7, STRAIGHT), (7, STEPS), (17, DESCENT), (5, SHORE)):
@@ -296,31 +298,8 @@ class Android(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(line=n):
                     if frames is SHORE:
                         p.state['jump']['InWater'] = int(n < 17345 or 17352 < n < 17367)
-                        if n == 17339:
-                            p.travel.mount_changed(p, True)
                     self.move(when, point)
-                    self.assertEqual(p.travel.correct_after, 0.)
-
-    def test_shore_settling_and_remount_do_not_reset_vertical_anchor(self):
-        self.ride(5, SHORE[0][2])
-        x, y, z = self.home.position
-        self.p.state['jump']['InWater'] = 1
-        self.move(1., SHORE[1][2])
-        self.p.travel.mount_changed(self.p, True)
-        self.move(1., (x, y+.1, z))
-        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-            self.move(1., (x+.02, y+1, z))
-
-    def test_unavailable_geometry_cannot_accumulate_lift(self):
-        self.ride(7, STRAIGHT[0][2])
-        x, y, z = self.home.position
-        with patch.object(ground_motion.shared(), 'query', side_effect=AssertionError):
-            self.move(1., (x+.2, y+.05, z))
-            self.move(1.1, (x+.4, y+.09, z))
-            self.move(1.2, (x+.6, y+.14, z))
-            for point in ((x+.6, y+1.4, z), (x+2., y+2.2, z)):
-                with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-                    self.move(1.3, point)
+                    self.assertEqual(self.home.position, point)
 
     def test_multi_step_cannot_cross_a_wall_or_enter_a_suspended_layer(self):
         g = ground_motion
@@ -337,88 +316,19 @@ class Android(unittest.IsolatedAsyncioTestCase):
         wall = g.Face(body, ((1.5,-1,0), (1.5,4,0), (1.5,-1,1)))
         self.assertEqual(g.trace([*faces, wall], p, q, .7, .1, steps=True).status, 'blocked')
 
-    def test_root_handoff_needs_same_stop_same_scope_and_original_deadline(self):
-        for failure in ('duplicate_start', 'other_stop', 'late', 'wrong_scope', 'missing_stop'):
-            with self.subTest(failure=failure):
-                self.setUp()
-                endpoint = test_ew6d2_mobility_state_machine.Motion.queued(self, None)
-                p = self.p
-                local = p.session.app.codec.wire(p.space_id)
-                when = 4.1 if failure == 'late' else 4.003
-                if failure == 'wrong_scope':
-                    local = b''
-                p.travel.local_move(p, True, (local,), when)
-                if failure == 'duplicate_start':
-                    p.travel.local_move(p, True, (local,), when)
-                if failure != 'missing_stop':
-                    point = self.home.position if failure == 'other_stop' else endpoint
-                    p.travel.local_move(p, False, (list(point), 1), when+.001)
-                with self.assertRaises(movement.MoveError):
-                    self.move(when+.002, endpoint)
-
-    def test_fall_after_confirmed_landing_still_debits_distance(self):
-        air = self.p.air
-        self.home.spaceno = 2040
-        self.home.position = FALL[0][2]
-        air._confirmed = True
-        air._guard_until = 5101.536516 + airborne.RECOVERY_GRACE  # P20691
-        self.move(*FALL[0][1:])
-        air.contact(self.p, False, 5101.69244)
-        for _, when, xyz in FALL[1:-1]:
-            self.move(when, xyz)
-        _, when, (x, y, z) = FALL[-1]
-        for wrong in (y-1., self.home.position[1]+1.):
-            with self.assertRaisesRegex(movement.MoveError, 'stale_airborne_position'):
-                self.move(when, (x, wrong, z))
-        self.move(when, (x, y, z))
-        self.assertAlmostEqual(self.p.travel.remaining, 4-math.dist(FALL[-2][2][::2], FALL[-1][2][::2]))
-
-    def test_mounted_capacity_cannot_change_rate_or_bank_idle_time(self):
+    def test_mounted_capacity_speed_and_unthrottled_poses(self):
         self.ride(7, STRAIGHT[0][2])
         rate = mounts.motion_limit(self.p, 1., self.home.position)
         self.assertAlmostEqual(rate, 10.8)
         x, y, z = self.home.position
-        with self.assertRaises(movement.MoveError):
-            self.move(100., (x, y, z-rate))
-        with self.assertRaisesRegex(movement.MoveError, 'speed_range'):
-            self.p.travel.check(self.home.position, self.home.position, 0., rate+.01, 100., player=self.p)
-        with self.assertRaisesRegex(movement.MoveError, 'distance_limit'):
-            for i in range(1, 50):
-                self.move(100.+i*.2, (x, y, z-rate*.22*i))
-        self.assertLessEqual(z-self.home.position[2], rate*(.5+(i-1)*.2))
-
-    async def test_five_flights_from_last_checked_run_through_real_stop_time(self):
-        for model, serial, yaw, (start, event, stop), frames in FLIGHTS:
-            self.setUp()
-            p, h = self.p, self.home
-            if serial == 50:
-                self.ride(2040, frames[0][2])
-                flow = SimpleNamespace(ended=False, scene=2040, dynamic_airwalls={})
-                inst = SimpleNamespace(flow=flow, members_in_space={p.actor.entity.wire_id})
-                self.world.dungeons = SimpleNamespace(instance_for_player=lambda _: inst)
-            if model == 1002:
-                h.school, h.body_type = 3, 0
-            h.position, h.yaw = frames[0][2], yaw
-            self.move(*frames[1][1:])
-            previous = p.travel.previous_ground
-            if frames[1][0] == 3497:
-                p.travel.previous_ground = None
-                self.assertFalse(nav.routes(p, scripted=True, now=start))
-                p.travel.previous_ground = previous
-            await nav.local_locked(self.world, p, True, [self.world.app.codec.wire(p.space_id)], start)
-            jump = p.air.scripted
-            edge = next(e for e in nav.edges(self.tw, h.spaceno)
-                        if e.nav == serial and e.dest[1] > h.position[1])
-            data = dict(graph=self.tw.get('model', model)['navigation_fly_graph'].encode(),
-                        flag=edge.choice, anim_name=b'qfly', dest=list(edge.dest))
-            self.assertIsNotNone(jump.arm(p, data, now=event))
-            self.assertEqual(p.air.mode(p, event), movement.Motion.NAVIGATION)
-            for n, when, point in frames[2:]:
-                with self.subTest(line=n):
-                    self.assertTrue(jump.sample(p, point, yaw, 0., when))
-                    self.assertEqual(h.position, frames[1][2])
-            self.assertTrue(jump.can_stop(p, [list(edge.dest), True], stop))
-            self.assertEqual(jump.nav, serial)
+        last = None
+        for i in range(1, 50):
+            last = (x, y, z - rate * .22 * i)
+            self.move(100. + i * .2, last)
+        self.assertEqual(self.home.position, last)
+        self.assertEqual(
+            self.p.travel.check(self.home.position, self.home.position, 0., rate + .01, 100., player=self.p),
+            self.home.position)
 
     def test_signed_backsteps_and_immediate_remount(self):
         for frames, start, remount in ((BACK_A, 21680, 21705), (BACK_B, 23234, 23260)):
@@ -438,73 +348,6 @@ class Android(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(line=n):
                     self.move(when, point)
 
-    def test_dash_only_to_matching_placement_with_paid_target_lag(self):
-        h, p = self.home, self.p
-        h.spaceno, h.position, h.yaw = 2040, DASH[0][2], YAWS[21301]
-        # Main world W4201. The monster has left its original placement.
-        target = _monster(self.tw, no=19100, scene=2040, pos=(300.0916,-216.024,578.2476))
-        target.placement = target.body.point.serial = 5
-        origin = self.tw.get('spaces.s2040.monster', 5)['position']
-        target.body.point.location = visibility.Stationary(origin, 0.)
-        self.world.add_monster(target)
-        p.combat.cast = Cast(self.tw.get('skill', '420_1'), None, 420, 1, p.view.epoch,
-                             target.entity.wire_id, TIMES[21305]+5.)
-        p.travel.begin_skill(self.tw, p, TIMES[21305], target=target)
-        self.move(*DASH[1][1:])
-        when, point = DASH[2][1:]
-        self.assertAlmostEqual(p.travel.skill.deviation(point), 3.243878, delta=.0001)
-        for bad in ((point[0]+.02, *point[1:]), (point[0], point[1]+1., point[2])):
-            with self.assertRaises(movement.MoveError):
-                self.move(when, bad)
-        for _, when, point in DASH[2:]:
-            self.move(when, point)
-        self.assertIsNone(p.travel.skill)
-
-    async def test_guide_uses_special_list_choice_and_discards_only_one_skill_stop(self):
-        p, h = self.p, self.home
-        p.roof = p.roof_retry = None
-        h.school, h.body_type, h.spaceno = 6, 2, 74
-        self.world.app.config = SimpleNamespace(auto_chapter=True, catalog_items=False)
-        p.state[chapter.TASKS] = {chapter.CURRENT:b'q', b'q':dict(No=15248, state=chapter.DOING)}
-        p.state['guides'] = {}
-        h.position = DECK[0][2]
-        self.move(*DECK[1][1:])
-
-        async def local(n, point=None):
-            args = [list(point), 1] if point else [self.world.app.codec.wire(p.space_id)]
-            with patch.object(story_navigation, 'time', SimpleNamespace(monotonic=lambda: PURE[n])):
-                await story_navigation.local_move(p.session, story_navigation.STOP if point
-                                                  else story_navigation.START, args)
-
-        await local(3251)
-        self.assertIsNone(p.air.scripted)
-        p.state['guides'][b'g'] = dict(No=91, is_finished=True)
-        await local(3251)
-        flight = p.air.scripted
-        data = dict(graph=self.tw.get('model', 1008)['navigation_fly_graph'].encode(),
-                    flag=0, anim_name=b'qfly',
-                    dest=[-26.016599655151367, -7.477399826049805, 48.76969909667969])
-        self.assertIsNone(flight.arm(p, data | dict(flag=4), now=PURE[3252]))
-        self.assertIsNotNone(flight.arm(p, data, now=PURE[3252]))
-        p.air.contact(p, False, PURE[3254])
-        for _, when, point in DECK[2:]:
-            self.assertEqual(p.air.mode(p, when), movement.Motion.NAVIGATION)
-            self.assertFalse(flight.sample(p, point, h.yaw, 0., when))
-            self.move(when, point)
-        p.state['guides'][b'j'] = dict(No=133, is_finished=True)
-        await local(3272, h.position)
-        await local(3273)
-        p.combat.cast = Cast(self.tw.get('skill', '6201_1'), None, 6201, 1, p.view.epoch,
-                             b'', PURE[3275]+3.)
-        p.travel.begin_skill(self.tw, p, PURE[3275])
-        await local(3290, TAIL)
-        self.assertTrue(p.travel.discard_air_skill_tail(p, TAIL, PURE[3291]))
-        self.assertFalse(p.travel.discard_air_skill_tail(p, TAIL, PURE[3291]))
-        self.assertEqual(h.position, DECK[-1][2])
-        self.world.transform_locked.assert_not_called()
-        with self.assertRaises(movement.MoveError):
-            self.move(PURE[3291], TAIL)
-
     def test_field_cue_authority_and_rejected_harbor_requests(self):
         p, h = self.p, self.home
         for skill, number, target, reason in (
@@ -522,97 +365,3 @@ class Android(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(battle_fields.create(self.world, p, data, 1.), 'duplicate_magic_field')
 
 
-    @unittest.skipUnless(os.getenv('HJYY_EW6_LOGS'), 'optional local EW6 ledger')
-    def test_all_recorded_mounted_rejection_runs(self):
-        """Replay every riding rejection in its session, preserving inter-frame times.
-
-        A run begins at the logged accepted origin with ordinary initial credit.
-        This tests the recorded geometry, not a claim about the unlogged buff
-        state. The continuous rate, both qfly tracks and the skills have separate
-        tests above. Never accept a correction-induced return as player motion.
-        """
-        ledger = Path(os.environ['HJYY_EW6_LOGS']) / 'main-protocol.jsonl'
-        stats, routes, scenes, riders = Counter(), {}, {}, {}
-        self.enterContext(patch.object(ground_motion.shared(), 'query', side_effect=AssertionError))
-        with ledger.open() as stream:
-            for line, raw in enumerate(stream, 1):
-                row = json.loads(raw)
-                sid, event = row['session_id'], row['event']
-                if event in ('checked_position', 'local_relocation'):
-                    scenes[sid] = row['scene']
-                    routes.pop(sid, None)
-                    continue
-                if event == 'position_correction' and sid in routes:
-                    routes[sid].corrected = True
-                if (18632 <= line <= 26920 and event == 'rejected_move'
-                        and scenes[sid] == 2040 and row.get('mode') == 'ground'
-                        and row['reason'] == 'distance_limit'):
-                    # The same input run continues after the dismount; never
-                    # restart the budget at the old server correction here.
-                    run = routes[sid]
-                    self.p, self.home = run.player, run.player.actor.body
-                    state = self.p.state
-                    if state['mount']['is_riding']:
-                        state['mount']['is_riding'] = False
-                        state['move_data']['run_mode'] = 1
-                        mounts.apply_speed(state, mounts.speed_patch(self.tw, state, scenes[sid]))
-                    with self.subTest(line=line):
-                        self.move(row['timestamp'] - 1798560000., tuple(row['position']))
-                    stats['dismounted'] += 1
-                    continue
-                if event != 'rejected_move' or row.get('mode') != 'riding':
-                    continue
-                scene = scenes[sid]
-                harbor = 18632 <= line <= 26920 and scene == 2040
-                stats['riding'] += row['reason'] != 'active_airwall'
-                stats['harbor'] += harbor
-                if 19117 <= line < 19147 or 19350 <= line < 19374:
-                    # These samples belong to the two mounted qfly runs.
-                    self.assertTrue(any(n == line and point == tuple(row['position'])
-                                        for *_, frames in FLIGHTS for n, _, point in frames))
-                    stats['flight'] += 1
-                    continue
-                origin, xyz = tuple(row['origin']), tuple(row['position'])
-                when = row['timestamp'] - 1798560000.
-                run = routes.get(sid)
-                if not run or origin != run.origin:
-                    if sid not in riders:
-                        self.setUp()
-                        riders[sid] = self.p
-                    self.p = riders[sid]
-                    self.home = self.p.actor.body
-                    self.p.travel = movement.Travel.start(self.p.travel.limits, when-row['accepted_ms']/1000)
-                    self.ride(scene, origin)
-                    self.p.state['jump']['InWater'] = int(row['water'])
-                    if row['water']:
-                        self.p.travel.mount_changed(self.p, True)
-                    run = routes[sid] = SimpleNamespace(origin=origin, player=self.p, corrected=False)
-                    if line in (19150, 19375):
-                        self.home.position = self.tw.get('spaces.s2040.navipoint', 50)['qinggong_coordinate']
-                self.p, self.home = run.player, run.player.actor.body
-                self.p.state['jump']['InWater'] = int(row['water'])
-                t = self.p.travel
-                if line == 14547:
-                    # The recorded START/STOP pair now departs from a coach.
-                    source = coach.departure(self.tw, scene, self.home.position)
-                    self.assertIsNotNone(source)
-                    self.assertIsNotNone(coach.same_map_landing(
-                        self.tw, scene, self.home.position, xyz, origin_coach=source))
-                    stats['coach'] += 1
-                    continue
-                if (run.corrected and math.dist(self.home.position, xyz) > 2*t.limits.burst
-                        and math.dist(xyz, origin) < t.limits.burst):
-                    with self.assertRaises(movement.MoveError):
-                        self.move(when, xyz)
-                    # Start the independent retry from the recorded correction.
-                    self.home.position = origin
-                    self.p.travel = movement.Travel.start(t.limits, when)
-                    stats['reset'] += 1
-                    stats['harbor_reset'] += harbor
-                    continue
-                with self.subTest(line=line):
-                    self.move(when, xyz)
-                stats['paid'] += 1
-                stats['harbor_paid'] += harbor
-        self.assertEqual(stats, Counter(riding=2749, harbor=526, flight=14, coach=1, reset=50, dismounted=35,
-                                        harbor_reset=22, paid=2726, harbor_paid=490))

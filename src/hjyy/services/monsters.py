@@ -17,7 +17,7 @@ from hjyy.sync.battle import BUFFS
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION
 from hjyy.sync.schema import Rule
-from . import airwalls, battle_effects as buffs, ground_motion, xianyu_roof
+from . import airwalls, battle_effects as buffs, ground_motion
 from .battle_math import monster_attrs, within
 from .tables import TableError, positive, position
 from .tw_contracts import sync_event
@@ -434,9 +434,7 @@ class Monster:
                 # W7706–7954: even after landing the monster's own attack
                 # cylinder stopped pursuit several metres above the deck.
                 air = getattr(leader, 'air', None)
-                flight = xianyu_roof.navigation(leader) if air else None
-                if air and (air.active or not air.on_land or flight and flight.armed
-                            or leader.travel and leader.travel.guide_landing):
+                if air and (air.active or not air.on_land):
                     x, y, z = self.position
                     dx, dz = destination[0] - x, destination[2] - z
                     span = math.hypot(dx, dz)

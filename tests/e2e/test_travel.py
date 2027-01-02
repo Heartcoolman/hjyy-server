@@ -150,38 +150,56 @@ class TravelLab(OfflineTest):
         world = (await self.start()).world
         async with self.client() as a, self.client() as b:
             first, _ = await self.pair(a, b)
-            session = world.players[first].session.session_id
+            player = world.players[first]
+            session = player.session.session_id
             original, yaw = a.xyz, a.yaw
             x, y, z = original
-            missing_speed = game_frame(7, pb.ForwardPosInfo(entityid=a.entity.id,
-                pos=pb.PositionInfo(pos=pb.Position(x=x+6, z=z), stamp=999999)))
-            foreign = game_frame(7, pb.ForwardPosInfo(entityid=b.entity.id,
-                pos=pb.PositionInfo(pos=pb.Position(x=x+1, z=z))))
-            await a.send(foreign)
-            await a.time_sync()
-            await a.send(missing_speed + a.movement(x+6, y, z, speed=0) +
-                         a.movement(500, y, z) + a.movement(x, y+0.1, z, speed=20) +
-                         a.movement(x, math.nan, z) + a.movement(x, y, z, yaw=math.inf))
-            self.assertEqual(await a.correction(), (original, yaw))
-            await a.time_sync()
-            self.assertEqual(world.players[first].actor.pose, (*original, yaw))
-            self.assertEqual(world.app.counters['position_corrections'], 1)
-            self.assertEqual(world.app.counters['rejected_moves'], 7)
-            await asyncio.sleep(3*self.config.tick_seconds)
-            await b.time_sync()
-            self.assertEqual(world.app.counters['world_positions'], 0)
-            await a.send(a.movement(x+0.5, y, z, speed=3))
-            corrected, = (await b.expect(8, pb.AoiInfo)).pos
-            self.assertEqual(corrected.guid, first)
-            self.assertAlmostEqual(corrected.pos.x, x+0.5, places=4)
+            max_x = player.travel.limits.maximum[0]
+            transforms = []
+            original_reply = player.session.reply
+
+            async def spy(name, *args, **kwargs):
+                if name == 'on_transform_updated':
+                    transforms.append(args)
+                return await original_reply(name, *args, **kwargs)
+
+            with patch.object(player.session, 'reply', spy):
+                # All rejected frames are safety-only refusals; none may pull the owner back.
+                frames = [
+                    game_frame(7, pb.ForwardPosInfo(entityid=b.entity.id, pos=pb.PositionInfo(
+                        pos=pb.Position(x=x+1, y=y, z=z), dir=pb.Direction(yaw=0.5)))),
+                    a.movement(max_x + 100., y, z, speed=1.),
+                    a.movement(x, math.nan, z, speed=1.),
+                    a.movement(x, y, z, yaw=math.inf),
+                    a.movement(x, y, z, yaw=math.tau + .5, speed=1.),
+                    a.movement(x, y, z, speed=-1.),
+                ]
+                rejected_before = world.app.counters['rejected_moves']
+                for frame in frames:
+                    await a.send(frame)
+                await a.time_sync()
+                self.assertEqual(world.app.counters['rejected_moves'] - rejected_before, 6)
+                self.assertEqual(player.actor.pose, (*original, yaw))
+                self.assertEqual(transforms, [])
+                self.assertEqual(world.app.counters['position_corrections'], 0)
+
+                # A subsequent valid move applies immediately and reaches the AOI peer.
+                await a.send(a.movement(x+0.5, y, z, speed=3))
+                await b.time_sync()
+                corrected, = (await b.expect(8, pb.AoiInfo)).pos
+                self.assertEqual(corrected.guid, first)
+                self.assertAlmostEqual(corrected.pos.x, x+0.5, places=4)
+                self.assertAlmostEqual(player.actor.body.position[0], x+0.5, places=4)
+                self.assertEqual(transforms, [])
+                self.assertEqual(world.app.counters['position_corrections'], 0)
         await self.wait_empty()
         summary = travel_report(self.root / 'logs', session)
         self.assertEqual(summary['accepted_moves'], 1)
-        self.assertEqual(summary['rejected_moves'], 7)
-        self.assertEqual(summary['travel']['events'], {'position_correction': 1, 'checked_position': 1})
+        self.assertEqual(summary['rejected_moves'], 6)
+        self.assertNotIn('position_correction', summary['travel']['events'])
         self.assertEqual(summary['travel']['rejected'], {
-            'wrong_entity': 1, 'distance_limit': 2, 'outside_test_area': 1,
-            'speed_range': 1, 'invalid_coordinates': 2})
+            'wrong_entity': 1, 'outside_test_area': 1, 'invalid_coordinates': 2,
+            'invalid_yaw': 1, 'speed_range': 1})
         async with self.client() as a:
             await self.enter(a)
             self.assertAlmostEqual(a.xyz[0], x+0.5, places=4)
@@ -191,33 +209,39 @@ class TravelLab(OfflineTest):
         world = (await self.start()).world
         async with self.client() as a:
             player = world.players[await self.enter(a)]
-            old = a.movement(*a.xyz)
-            started, resume = asyncio.Event(), asyncio.Event()
-            real = player.session.reply
+            transforms = []
+            original_reply = player.session.reply
 
-            async def suspend(*args):
-                started.set()
-                await resume.wait()
-                await real(*args)
+            async def spy(name, *args, **kwargs):
+                if name == 'on_transform_updated':
+                    transforms.append(args)
+                return await original_reply(name, *args, **kwargs)
 
-            async with asyncio.timeout(3):
-                with patch.object(player.session, 'reply', suspend):
-                    change = asyncio.create_task(Console(world).execute('@tp 425 59 324 1.25'))
-                    await started.wait()
-                    try:
-                        await a.send(old)
-                        await asyncio.sleep(0.02)
-                        self.assertEqual(world.app.counters['moves'], 0)
-                    finally:
-                        resume.set()
-                    await change
-                    for _ in range(2):
-                        self.assertEqual(await a.correction(), ((425, 59, 324), 1.25))
-            self.assertEqual(player.actor.pose, (425, 59, 324, 1.25))
-            self.assertEqual(world.app.counters['position_corrections'], 1)
-            await a.send(a.movement(425, 58.875, 324, speed=0))
-            await a.time_sync()
-            self.assertEqual(player.actor.body.position, (425, 58.875, 324))
+            with patch.object(player.session, 'reply', spy):
+                before = tuple(player.actor.body.position)
+                await Console(world).execute('@tp 425 59 324 1.25', guid=a.entity.guid)
+                self.assertEqual(await a.correction(), ((425, 59, 324), 1.25))
+                self.assertEqual(player.actor.pose, (425, 59, 324, 1.25))
+                self.assertEqual(len(transforms), 1)
+                # Inject late same-map echoes from the pre-teleport source plus a queued
+                # old-timestamp frame: neither may revert the destination or push a transform.
+                player.session.frame_received_at = player.travel.relocation_sent_at - 0.05
+                await a.send(a.movement(*before))
+                await a.time_sync()
+                player.session.frame_received_at = None
+                await a.send(a.movement(*before))
+                await a.time_sync()
+                self.assertEqual(player.actor.body.position, (425, 59, 324))
+                self.assertEqual(len(transforms), 1)
+                self.assertEqual(world.app.counters['position_corrections'], 0)
+                self.assertEqual(world.app.counters['rejected_moves'], 0)
+                # Non-source new position releases the handoff and moves normally.
+                await a.send(a.movement(425, 58.875, 324, speed=0))
+                await a.time_sync()
+                self.assertEqual(player.actor.body.position, (425, 58.875, 324))
+                self.assertEqual(len(transforms), 1)
+            self.assertEqual(world.app.counters['position_corrections'], 0)
+            self.assertEqual(world.app.counters['rejected_moves'], 0)
         await self.wait_empty()
         async with self.client() as a:
             await self.enter(a)

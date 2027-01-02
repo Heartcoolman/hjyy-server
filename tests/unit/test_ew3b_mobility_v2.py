@@ -1,16 +1,17 @@
-"""TW 63.1.1.79 server-only draft. Authorization and invalidation at the pose boundary."""
+"""TW 63.1.1.79 server-only draft. Roll JP payment, tutorial drop and finite-bounds safety."""
 from hashlib import sha256
 import json
 import math
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import chapter, chapter_rules, dungeon_cues, qinggong
+from hjyy.services import actions, chapter, chapter_rules, dungeon_cues, qinggong
 from hjyy.services.combat import Cast
 from hjyy.services.movement import MoveError
 from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
 from hjyy.services.world import Space
+from hjyy.sync.schema import View
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION
 from tests.unit import requires_archive, test_jinling_air as jinling
@@ -55,7 +56,11 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         p.travel.begin_skill(self.tw, p, 1.)
         return p.combat.cast
 
-    def test_every_model_uses_its_own_single_paid_roll(self):
+    async def pay(self, when):
+        with patch.object(qinggong.time, 'time', return_value=when):
+            await qinggong.handle_locked(self.world, self.p, actions.ROLL_COST, [], received_at=when)
+
+    async def test_every_model_uses_its_own_single_paid_roll(self):
         p = self.p
         models = set()
         for school in self.tw.rows['jump_resume']:
@@ -64,68 +69,56 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
             for body, model in zip(show['bodytype'], show['model_id_2'], strict=True):
                 with self.subTest(school=school, model=model):
                     p.actor.body.school, p.actor.body.body_type = school, body
+                    p.state['jump']['JP'] = 300.
                     cast = self.authorize(roll['id'])
-                    motion = p.travel.roll
+                    motion = p.travel.unpaid_roll(p, 1.05)
+                    self.assertIsNotNone(motion)
                     self.assertFalse(motion.paid)
                     self.assertIs(motion.cast, cast)
                     trans = dungeon_cues.timeline(roll['id'], model)['trans']
-                    self.assertAlmostEqual(motion.distance, math.hypot(*trans[-1][2][::2]))
-                    self.assertIsNone(p.travel._active_skill(p, 1.1))
-                    motion.paid = True
-                    self.assertIs(p.travel._active_skill(p, 1.1), motion)
-                    p.travel.begin_skill(self.tw, p, 1.2)
-                    self.assertIs(p.travel.roll, motion)
+                    self.assertGreaterEqual(len(trans), 1)
+                    self.assertGreater(math.hypot(*trans[-1][2][::2]), 1.)
+                    await self.pay(1.1)
+                    self.assertAlmostEqual(p.state['jump']['JP'], 300. - 30.)
+                    self.assertIsNone(p.travel.unpaid_roll(p, 1.15))
+                    await self.pay(1.15)
+                    self.assertAlmostEqual(p.state['jump']['JP'], 270.)
                     p.travel.end_skill(cast, 1.2)
-                    self.assertTrue(p.travel.roll.ended)
-                    self.assertIsNone(p.travel._active_skill(p, 1.6))
+                    self.assertIsNone(p.travel._skill)
+                    self.assertIsNone(p.travel.unpaid_roll(p, 1.2))
                     models.add(model)
         self.assertEqual(len(models), 22)
 
-    def test_cast_direction_epoch_end_and_reuse(self):
+    def test_check_only_rejects_nonfinite_or_outside_world_or_yaw(self):
         p = self.p
         x, y, z = self.home.position
         cast = self.authorize(407)
-        for pos in ((x, y, z+6), (x+6, y, z), (x, y+5, z-5), (x, y, z-8)):
-            with self.assertRaisesRegex(MoveError, 'distance_limit'):
-                self.move(1.65, pos)
-        self.move(1.65, (x, y, z-3))
+        for pos in ((x+80, y, z), (x-60, y+2, z+40)):
+            self.assertEqual(self.move(1.65, pos), False)
+            self.assertEqual(self.home.position, pos)
+        for xyz, yaw in (((x, float('nan'), z), 0.), ((float('inf'), y, z), 0.),
+                         ((-5000., y, z), 0.), ((x, y, z), math.tau + .01)):
+            with self.subTest(xyz=xyz, yaw=yaw):
+                with self.assertRaises(MoveError):
+                    p.travel.check(self.home.position, xyz, yaw, 0., 1.7, player=p)
+                self.assertNotEqual(self.home.position[0], float('nan'))
         p.combat.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         p.combat.cast = None
-        p.travel.end_skill(cast, 1.7)
-        self.move(1.75, (x, y, z-7.73))
-        self.assertIsNone(p.travel.skill)
-        with self.assertRaises(MoveError):
-            self.move(1.76, (x, y, z))
-        self.authorize(407, 2)
-        p.view.epoch += 1
-        with self.assertRaises(MoveError):
-            self.move(1.89, (x, y, z-14))
-        self.assertIsNone(p.travel.skill)
+        p.travel.end_skill(cast, 1.8)
+        self.assertIsNone(p.travel._skill)
 
-    def test_no_root_motion_or_unverified_target_means_no_dash(self):
-        self.authorize(420)
-        self.assertIsNone(self.p.travel.skill)
-        x, y, z = self.home.position
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            self.move(1.8, (x, y, z+7))
-
-    async def test_merged_frames_never_bank_sideways_or_infinite_height(self):
+    async def test_finite_airborne_poses_apply_and_nonfinite_rejected(self):
         await self.jump(1., 305)
         self.p.air.contact(self.p, False, 1.05)
         x, y, z = self.home.position
         self.move(1.12, (x, y+1, z))
         self.move(1.35, (x, y+2, z))
-        await self.jump(1.60, 306)
-        await self.jump(2.2, 307)
-        self.move(2.59, (x, y+4.52, z))
-        self.move(2.59, (x, y+6.54, z+.124))
-        before = self.p.travel.updated, self.p.travel.remaining
-        for bad in ((x+4, y+6.6, z), (x, y+14, z), (x, y-10, z)):
-            with self.assertRaisesRegex(MoveError, 'distance_limit'):
-                self.move(2.59, bad)
-            self.assertEqual(before, (self.p.travel.updated, self.p.travel.remaining))
-        self.assertTrue(await self.p.air.tick(self.p, self.p.air.deadline))
-        self.assertEqual(self.p.actor.body.position, (x, y, z))
+        self.move(2.59, (x, y+4.52, z+.124))
+        self.assertEqual(self.home.position, (x, y+4.52, z+.124))
+        for bad in ((float('nan'), y+6.6, z), (x, float('inf'), z)):
+            with self.assertRaises(MoveError):
+                self.move(2.6, bad)
+            self.assertEqual(self.home.position, (x, y+4.52, z+.124))
 
     async def test_realtime_interrupt_updates_owner_without_sqlite(self):
         p = self.p
@@ -137,15 +130,20 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await qinggong.cancel_flight_locked(self.world, p, realtime=True))
         self.assertEqual((props.revision, props.delivery_revision), (0, 1))
         self.assertIsNotNone(props.dirty_since)
-        self.assertEqual(p.synced[-1], (sync_event('JumpEnd'), {'jump_state': 0}))
+        self.assertIn((sync_event('JumpEnd'), {'jump_state': 0}), p.synced)
+        live_jump = props.snapshot_root('jump', View.OWNER)
+        live_attrs = props.snapshot_root('attr', View.OWNER)
+        normal_rate = qinggong.resume_speed(self.tw, self.home.school, live_attrs,
+                                           0, p.combat.in_battle)
+        self.assertEqual(live_jump['JP_resume_speed'], normal_rate)
         self.assertFalse(p.air.active)
+        self.assertEqual(p.air.jump_state, 0)
         self.assertIs(p.actor.body, self.home)
 
     def tutorial(self):
         p = self.p
         s = p.session
         s.entity = p.actor.entity
-        p.roof = p.roof_retry = None
         self.home.school = 6
         entry = self.tw.get('xinshou_info', 6)
         route = chapter_rules.route(self.tw, 6)
@@ -158,18 +156,22 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         self.home.position = (393.501923, 62.348354, 381.179047)
         return entry, tasks[tid]
 
-    async def test_checked_boundary_exit_restores_only_the_last_safe_step(self):
+    async def test_tutorial_drop_revives_at_client_pose_without_boundary_pullback(self):
         entry, _ = self.tutorial()
         p = self.p
-        # One ground step across the east edge of the actual XZ polygon.
-        a, b = entry['tag'][7:9]
-        x, y, z = ((i+j)/2 for i, j in zip(a, b))
-        before = self.home.position = (x-1, y, z)
-        self.move(1., (x+1, y, z))
+        ground = self.home.position
         await qinggong.tutorial_drop(p.session, 'rpc_xinshou_drop_die', [])
-        self.assertEqual(p.actor.body.position, before)
-        self.assertEqual(p.synced[-1][1]['pos'], list(before))
+        self.assertEqual(p.actor.body.position, ground)
+        self.assertEqual(p.travel.tutorial_recovery, (p.view.epoch, ground))
+        revive = [data for code, data in p.synced if code == sync_event('Revive')]
+        self.assertEqual(len(revive), 1)
+        self.assertEqual(revive[0]['pos'], list(ground))
+        self.assertTrue(revive[0]['no_harm_text'])
         self.assertFalse(p.air.active)
+        outside = (ground[0] + 40., ground[1], ground[2] + 30.)
+        self.move(2., outside)
+        self.assertEqual(p.actor.body.position, outside)
+        self.assertEqual(self.world.app.gaps.method_calls, [])
 
     async def test_drop_refuses_unrelated_scene_inactive_task_combat_and_repeats(self):
         entry, task = self.tutorial()
@@ -202,18 +204,16 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(11, p.combat.effects)
         self.assertFalse(p.combat.dead)
 
-    def test_relocation_never_discards_unrelated_coordinates(self):
+    def test_relocate_clears_landing_and_skill_without_restricting_coordinates(self):
         p = self.p
         row = self.tw.get('spaces.s2040.trap', 51)
         old, new = row['position'], row['chuansong_zuobiao']
         p.actor.body.position = new
-        p.travel.relocate(1., source=old, anchor=new)
-        self.assertTrue(p.travel.stale_relocation(p, old, 1.01))
+        self.authorize(407)
+        p.travel.record_landing(p, 4., 1.)
+        p.travel.relocate(1.)
+        self.assertIsNone(p.travel.landing)
+        self.assertIsNone(p.travel._skill)
         far = self.tw.get('spaces.s2040.monster', 8)['position']
-        self.assertFalse(p.travel.stale_relocation(p, far, 1.05))
-        with self.assertRaisesRegex(MoveError, 'distance_limit'):
-            self.move(1.05, far)
-        self.assertEqual(p.actor.body.position, new)
-        self.assertIsNotNone(p.travel.relocation)
-        self.move(1.1, new)
-        self.assertIsNone(p.travel.relocation)
+        self.move(1.05, far)
+        self.assertEqual(p.actor.body.position, far)

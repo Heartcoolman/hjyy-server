@@ -81,7 +81,7 @@ class ShaolinJourney(OfflineTest):
         for module in ('gateway.session', 'entities.player_avatar', 'services.actions',
                        'services.runtime', 'services.visits', 'services.qinggong', 'services.combat',
                        'services.task_collection', 'services.visibility', 'services.chapter',
-                       'entities.avatar_members.imp_movement', 'services.story_navigation'):
+                       'entities.avatar_members.imp_movement'):
             self.enterContext(patch(f'hjyy.{module}.time', clock))
         self.completed = []
         self.boss_hits = {}
@@ -197,15 +197,6 @@ class ShaolinJourney(OfflineTest):
         speed = self.tw.get('move_speed', 1)['run']
         yaw = math.atan2(dest[0] - start[0], dest[2] - start[2])
         raw = self.peer.raw
-        rise = dest[1] - start[1]
-        if abs(rise) > movement.GROUND_CLEARANCE + movement.GROUND_GRADE * math.dist(start[::2], dest[::2]):
-            arc = airborne.slow_track(self.tw, self.role.actor.body, 1)
-            hops = max(1, math.ceil(rise / (arc.rise - movement.ARRIVAL_RADIUS)),
-                       math.ceil(length / (self.role.travel.limits.max_speed * airborne.FLIGHT_TIMEOUT / 2)))
-            for i in range(1, hops+1):
-                await self.jump_to(tuple(a + (b-a) * i / hops for a, b in zip(start, dest)), yaw)
-            self.assertLess(math.dist(self.role.actor.body.position, dest), .01)
-            return
         for i in range(1, steps + 1):
             self.now += length / steps / speed + .01
             xyz = [a + (b - a) * i / steps for a, b in zip(start, dest)]

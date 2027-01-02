@@ -70,8 +70,8 @@ async def simulate(world, player, operation):
         if operation == 'roll' and not player.air.active:
             activity.start('roll', now)
         elif operation == 'cancel' and activity.kind is not None:
-            if not await player.air.recover(player, now, 'local_cancel'):
-                activity.finish(cancelled=True)
+            await player.air.recover(player, now, 'local_cancel')
+            activity.finish(cancelled=True)
         else:
             raise ValueError('invalid_action')
         return dict(command=operation, seq=activity.seq)

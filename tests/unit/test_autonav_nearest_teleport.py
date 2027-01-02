@@ -1,12 +1,14 @@
 """TW 63.1.1.79 server-only draft. Locked maps and disposable characters."""
 import math
 import unittest
-from unittest.mock import PropertyMock, patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import asyncio
+from hjyy.services.movement import Limits, Travel
 
 from hjyy.entities.avatar_members.imp_instance import normalize_control
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import coach, xianyu_roof
-from hjyy.services.movement import ARRIVAL_RADIUS
+from hjyy.services import coach
 from tests.unit import test_p5_combat as combat
 
 
@@ -50,90 +52,34 @@ class Destinations(unittest.TestCase):
                 self.assertIsNone(normalize_control(flags | bad, coach_trip=True))
 
 
-class LocalMove(combat.Arena):
-    async def asyncSetUp(self):
-        await super().asyncSetUp()
-        self.tw = self.world.tw
-        self.rows = self.tw.rows['spaces.s5.transportation_npc']
-        self.start = coach.coach_stand_point(self.rows[1])[0]
-        self.stop = list(coach.coach_stand_point(self.rows[7])[0])
-        self.a.actor.body.position = self.start
-        self.sid = self.app.codec.wire(self.a.space_id)
+class LocalMove(unittest.IsolatedAsyncioTestCase):
+    async def test_local_move_toggles_flag_without_teleport_and_respects_pending(self):
+        from hjyy.entities.avatar_members import imp_story_navigation as mod
+        body = SimpleNamespace(position=(100., 20., 300.))
+        travel = Travel.start(Limits((-2000,)*3, (2000,)*3, 14., 4.), 1.)
+        player = SimpleNamespace(session=None, lock=asyncio.Lock(), pending=False,
+                                 combat=SimpleNamespace(dead=False), travel=travel)
+        session = SimpleNamespace(entity=SimpleNamespace(guid=1), state='IN_GAME', app=None)
+        actor = SimpleNamespace(stop_run=Mock())
+        player.actor = actor
+        player.session = session
+        session.app = SimpleNamespace(world=SimpleNamespace(players={1: player}))
+        world = session.app.world
 
-    async def move(self, start, *args, now=1.0):
-        async with self.a.lock:
-            await xianyu_roof.local_locked(self.world, self.a, start, args, now)
+        async def call(name, args):
+            with patch.object(mod, 'time', SimpleNamespace(monotonic=lambda: 2.)):
+                await mod.local_move(session, name, args)
 
-    async def test_stop_is_single_use_and_requires_true_change_flag(self):
-        for flag in (None, False, 0, 1.0, 2, '1'):
-            with self.subTest(flag=flag):
-                await self.move(True, self.sid)
-                self.assertIsNotNone(self.a.air.scripted)
-                await self.move(False, self.stop, flag)
-                await self.move(False, self.stop, 1)
-                self.assertIsNone(self.a.air.scripted)
-                self.assertEqual(self.a.actor.body.position, self.start)
-
-    async def test_scope_anchor_timeout_and_current_state_checked_again_at_stop(self):
-        p = self.a
-        for obj, field, changed in (
-                (p, 'space_id', new_id()), (p.view, 'epoch', p.view.epoch + 1),
-                (p.actor.body, 'spaceno', 7), (p.actor.body, 'position', self.rows[1]['position']),
-                (p, 'arrival_deadline', 2.0), (p, 'story_movie', object()), (p.air, 'on_land', False),
-                (p.combat, 'dead', True), (p.combat, 'in_battle', True)):
-            with self.subTest(field=field):
-                await self.move(True, self.sid)
-                self.assertIsNotNone(p.air.scripted)
-                with patch.object(obj, field, changed):
-                    before = p.actor.body.position
-                    await self.move(False, self.stop, True)
-                    self.assertEqual(p.actor.body.position, before)
-                    self.assertIsNone(p.air.scripted)
-        await self.move(True, self.sid)
-        await self.move(False, self.stop, True, now=6.0)
-        self.assertEqual(p.actor.body.position, self.start)
-
-    async def test_origin_radius_and_strict_local_destination(self):
-        origin = self.rows[1]
-        x, y, z = origin['position']
-        radius = origin['radius'] + ARRIVAL_RADIUS
-        self.assertEqual(coach.departure(self.tw, 5, (x + radius, y, z)), origin)
-        self.a.actor.body.position = (x + radius + .01, y, z)
-        await self.move(True, self.sid)
-        self.assertIsNone(self.a.air.scripted)
-        self.a.actor.body.position = self.start
-        x, y, z = self.rows[7]['position']
-        for pos in (self.start, self.tw.get('spaces.s5.npc', 25)['position'],
-                    (x, y + coach.MAX_DY + .01, z), (x + self.rows[7]['radius'] + coach.SLACK + .01, y, z),
-                    (x, math.nan, z), (x, True, z), (x, z)):
-            with self.subTest(pos=pos):
-                await self.move(True, self.sid)
-                await self.move(False, list(pos), 1)
-                self.assertEqual(self.a.actor.body.position, self.start)
-        self.a.session.reply.assert_not_awaited()
-
-    async def test_occupied_and_controlled_players_cannot_start_or_leave(self):
-        for blocked in (patch('hjyy.services.visits.occupied', return_value=True),
-                        patch.object(self.a.combat, 'dead', True),
-                        patch.object(self.a.combat, 'in_battle', True),
-                        patch.object(type(self.a.combat), 'forbid_move', new_callable=PropertyMock,
-                                     return_value=True),
-                        patch.object(self.a, 'story_movie', object()),
-                        patch.object(self.a.air, '_ground', self.a.session.char),
-                        patch.object(self.a.air, 'on_land', False)):
-            with blocked:
-                await self.move(True, self.sid)
-                self.assertIsNone(self.a.air.scripted)
-                await coach.enter(self.world, self.a.session, 7, b'', {})
-                self.assertEqual(self.a.actor.body.position, self.start)
-                self.assertFalse(self.a.pending)
-
-    async def test_intervening_movement_or_jump_event_consumes_the_warp(self):
-        await self.move(True, self.sid)
-        x, y, z = self.start
-        self.assertFalse(self.a.air.scripted.sample(self.a, (x + .1, y, z), 0., 0., 1.1))
-        self.assertIsNone(self.a.air.scripted)
-        await self.move(True, self.sid)
-        self.assertIsNone(self.a.air.scripted.arm(self.a, {}))
-        await self.move(False, self.stop, True)
-        self.assertEqual(self.a.actor.body.position, self.start)
+        await call(mod.START, [b'sid'])
+        self.assertTrue(travel.local_moving)
+        player.pending = True
+        await call(mod.STOP, [list(body.position), 1])
+        self.assertTrue(travel.local_moving)
+        player.pending = False
+        await call(mod.STOP, [list((1., 2., 3.)), 1])
+        self.assertFalse(travel.local_moving)
+        self.assertEqual(body.position, (100., 20., 300.))
+        self.assertEqual(actor.stop_run.call_count, 1)
+        player.combat.dead = True
+        await call(mod.START, [b'sid'])
+        self.assertFalse(travel.local_moving)

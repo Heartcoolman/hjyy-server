@@ -434,8 +434,6 @@ def publish_event(world, player, event, *, flying=False):
     # Mode changes and dismounts revoke temporary movement permissions. Keep
     # the cooldown, so riding again cannot reset acc_cd.
     from . import p10_scene as scene
-    if getattr(player, 'travel', None):
-        player.travel.mount_changed(player, event[0] == 'Ride' and not flying)
     scene.local(world, player).navigating = 0
     local = getattr(player, 'b3_scene_runtime', {})
     local.pop('boost_mount', None)

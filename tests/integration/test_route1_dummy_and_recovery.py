@@ -4,9 +4,7 @@ import time
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
-from hjyy.entities import player_avatar
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services.movement import Travel
 from hjyy.services.visits import ARRIVAL_TIMEOUT
 from tests.integration import test_dungeon_coop as coop, test_engine_e2_combat as engine
 from tests.integration.lv129_support import Loopback
@@ -82,14 +80,20 @@ class Movement(Loopback):
         self.assertEqual((p.actor.body.position, p.actor.body.yaw), (home, yaw))
         self.assertEqual(peer.transforms, [(home, yaw)])
         self.assertEqual(p.arrival_deadline, deadline)
+        # Stale pre-transfer `point` echo is silently discarded without overwriting `home`;
+        # sending the destination `home` confirms arrival cleanly.
         await peer.raw.send(peer.raw.movement(*point, yaw=yaw, speed=0))
-        await peer.raw.send(peer.raw.movement(*home, yaw=turn, speed=0))
-        await peer.wait_for(lambda: self.server.counters['rejected_moves'] == 2)
+        await peer.call('time_sync', 99)
         self.assertTrue(p.pending)
-        self.assertEqual([r['reason'] for r in self.records('protocol') if r['event'] == 'rejected_move'],
-                         ['arrival_position', 'arrival_direction'])
-        await peer.confirm_arrival()
-        self.assertFalse(p.pending)
+        self.assertEqual(p.actor.body.position, home)
+        await peer.raw.send(peer.raw.movement(*home, yaw=yaw, speed=0))
+        await peer.wait_for(lambda: not p.pending, desc='destination pose confirms arrival')
+        self.assertLess(math.dist(p.actor.body.position, home), .001)
+        await peer.raw.send(peer.raw.movement(*point, yaw=turn, speed=0))
+        await peer.wait_for(lambda: math.dist(p.actor.body.position, point) < .001, desc='second pose applies')
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+        self.assertEqual(peer.transforms, [(home, yaw)])
         self.assertFalse(self.world.p11_team.dummy.rooms)
 
     async def test_normal_transfer_one_hint_and_timeout_return(self):
@@ -114,40 +118,16 @@ class Movement(Loopback):
         await peer.confirm_arrival()
         self.assertFalse(p.pending)
 
-    async def test_deferred_rejection_watchdog_and_stop_share_one_send(self):
+    async def test_invalid_coordinates_count_rejected_moves_without_pullback(self):
         peer, p = await self.new_peer(0)
-        held = True
-        pending = []
-        mark = self.enterContext(patch.object(Travel, 'mark_correction_sent', create=True))
-
-        def record(travel, player, reason, xyz, now):
-            self.assertIs(player, p)
-            self.assertTrue(p.lock.locked())
-            self.assertEqual(reason, 'speed_range')
-            self.assertLess(math.dist(xyz, p.actor.body.position), .001)
-            if pending:
-                return 'suppress'
-            pending.append(reason)
-            return 'defer'
-
-        def take(travel, player, now):
-            self.assertTrue(player.lock.locked())
-            if not held and pending:
-                return pending.pop()
-
-        self.enterContext(patch.object(Travel, 'record_rejection', record, create=True))
-        self.enterContext(patch.object(Travel, 'take_pending_correction', take, create=True))
-        body = p.actor.body
-        for _ in range(2):
-            await peer.raw.send(peer.raw.movement(*body.position, speed=p.travel.limits.max_speed * 2))
-        await peer.wait_for(lambda: self.server.counters['rejected_moves'] == 2)
+        await self.arrive(peer, p, 17)
+        before = tuple(p.actor.body.position)
+        self.assertEqual(peer.transforms, [])
+        bad = (float('nan'), before[1], before[2])
+        await peer.raw.send(peer.raw.movement(*bad, yaw=0., speed=0))
+        await peer.raw.send(peer.raw.movement(*bad, yaw=0., speed=0))
+        await peer.wait_for(lambda: self.server.counters['rejected_moves'] == 2,
+                            desc='two invalid poses rejected')
+        self.assertEqual(tuple(p.actor.body.position), before)
         self.assertEqual(self.server.counters['position_corrections'], 0)
-        self.assertEqual(pending, ['speed_range'])
-        mark.assert_not_called()
-        held = False
-        await peer.wait_for(lambda: peer.transforms, desc='watchdog correction')
-        async with p.lock:
-            self.assertFalse(await player_avatar.flush_pending_correction(p, time.monotonic()))
-        self.assertEqual(self.server.counters['position_corrections'], 1)
-        self.assertEqual(peer.transforms, [(body.position, body.yaw)])
-        mark.assert_called_once()
+        self.assertEqual(peer.transforms, [])
